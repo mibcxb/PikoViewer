@@ -2912,6 +2912,7 @@ dependencies = [
  "rusqlite",
  "sevenz-rust",
  "sha2",
+ "tempfile",
  "zip",
 ]
 
