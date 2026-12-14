@@ -15,17 +15,6 @@ pub(crate) enum SortType {
     LastModified,
 }
 
-impl SortType {
-    pub(crate) fn label(self) -> &'static str {
-        match self {
-            SortType::FileName => "Name",
-            SortType::FileLength => "Size",
-            SortType::CreateTime => "Created",
-            SortType::LastModified => "Modified",
-        }
-    }
-}
-
 #[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
 pub(crate) enum GridSize {
     Small,
@@ -42,21 +31,9 @@ impl GridSize {
             GridSize::Large => 144.0,
         }
     }
-
-    pub(crate) fn step(self, delta: i32) -> GridSize {
-        match (self, delta) {
-            (GridSize::Small, _) if delta < 0 => GridSize::Small,
-            (GridSize::Large, _) if delta > 0 => GridSize::Large,
-            (GridSize::Small, _) => GridSize::Middle,
-            (GridSize::Middle, d) if d < 0 => GridSize::Small,
-            (GridSize::Middle, _) => GridSize::Large,
-            (GridSize::Large, _) => GridSize::Middle,
-        }
-    }
 }
 
 #[allow(dead_code)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DecodeError {
     Unsupported,
     Io,
