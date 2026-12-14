@@ -27,6 +27,9 @@ use paths::{
     is_archive_entry, is_archive_ext, split_archive,
 };
 
+mod model;
+use model::{GifAnim, GridSize, SortType, Work, WorkResult};
+
 const THUMB_SIZE: u32 = 224;
 const MAX_THUMB_CACHE: usize = 300;
 
@@ -60,88 +63,6 @@ macro_rules! dbg_info {
     ($($arg:tt)*) => {
         crate::dbg_fmt(format_args!($($arg)*))
     };
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum SortType {
-    FileName,
-    FileLength,
-    CreateTime,
-    LastModified,
-}
-
-impl SortType {
-    fn label(self) -> &'static str {
-        match self {
-            SortType::FileName => "Name",
-            SortType::FileLength => "Size",
-            SortType::CreateTime => "Created",
-            SortType::LastModified => "Modified",
-        }
-    }
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum GridSize {
-    Small,
-    Middle,
-    Large,
-}
-
-impl GridSize {
-    fn width(self) -> f32 {
-        match self {
-            GridSize::Small => 96.0,
-            GridSize::Middle => 120.0,
-            GridSize::Large => 144.0,
-        }
-    }
-
-    fn step(self, delta: i32) -> GridSize {
-        match (self, delta) {
-            (GridSize::Small, _) if delta < 0 => GridSize::Small,
-            (GridSize::Large, _) if delta > 0 => GridSize::Large,
-            (GridSize::Small, _) => GridSize::Middle,
-            (GridSize::Middle, d) if d < 0 => GridSize::Small,
-            (GridSize::Middle, _) => GridSize::Large,
-            (GridSize::Large, _) => GridSize::Middle,
-        }
-    }
-}
-
-enum Work {
-    Thumb(PathBuf),
-    Full(PathBuf),
-    Gif(PathBuf),
-}
-
-enum WorkResult {
-    Thumb {
-        path: PathBuf,
-        img: Option<ColorImage>,
-    },
-    Full {
-        path: PathBuf,
-        img: Option<ColorImage>,
-        w: usize,
-        h: usize,
-    },
-    Preview {
-        path: PathBuf,
-        img: Option<ColorImage>,
-    },
-    Gif {
-        path: PathBuf,
-        frames: Option<Vec<(Duration, ColorImage)>>,
-    },
-}
-
-struct GifAnim {
-    frames: Vec<(Duration, ColorImage)>,
-    idx: usize,
-    since_start: Duration,
-    last_tick: Instant,
-    tex: Option<TextureHandle>,
 }
 
 fn is_image_ext(path: &Path) -> bool {
