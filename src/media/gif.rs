@@ -39,7 +39,7 @@ pub(crate) fn decode_gif(path: &Path) -> Option<Vec<(Duration, ColorImage)>> {
         } else {
             ColorImage::from_rgba_unmultiplied([w as usize, h as usize], buffer.as_raw())
         };
-        total_bytes += ci.size[0] * ci.size[1] * 4;
+        total_bytes += ci.width() * ci.height() * 4;
         if total_bytes > 256 * 1024 * 1024 {
             break;
         }

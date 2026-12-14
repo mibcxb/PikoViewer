@@ -3,8 +3,37 @@
 use std::collections::HashMap;
 use std::fs;
 
-use egui::{Color32, FontFamily};
-use egui_extras::RetainedImage;
+use egui::{Color32, FontFamily, TextureHandle, Vec2};
+
+pub(crate) const ICON_NAMES: [&str; 12] = [
+    "ic_folder_upward",
+    "ic_refresh",
+    "ic_search",
+    "ic_cancel",
+    "ic_zoom_in",
+    "ic_zoom_out",
+    "ic_sort",
+    "ic_copy",
+    "ic_folder",
+    "ic_file_image",
+    "ic_arrow_circle_left",
+    "ic_arrow_circle_right",
+];
+
+pub(crate) struct IconTex {
+    pub(crate) tex: TextureHandle,
+    pub(crate) size: Vec2,
+}
+
+pub(crate) struct Icons {
+    map: HashMap<String, IconTex>,
+}
+
+impl Icons {
+    pub(crate) fn texture(&self, name: &str) -> Option<&IconTex> {
+        self.map.get(name)
+    }
+}
 
 pub(crate) fn install_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
@@ -33,7 +62,7 @@ pub(crate) fn install_fonts(ctx: &egui::Context) {
         {
             fonts
                 .font_data
-                .insert("cjk".into(), egui::FontData::from_owned(bytes));
+                .insert("cjk".into(), egui::FontData::from_owned(bytes).into());
             for family in [FontFamily::Proportional, FontFamily::Monospace] {
                 fonts.families.entry(family).or_default().push("cjk".into());
             }
@@ -64,7 +93,7 @@ pub(crate) fn install_theme(ctx: &egui::Context) {
         state.bg_fill = white;
         state.fg_stroke = egui::Stroke::new(1.0_f32, fg);
         state.bg_stroke = egui::Stroke::new(1.0_f32, border);
-        state.rounding = egui::Rounding::same(8.0);
+        state.corner_radius = egui::CornerRadius::same(8);
     };
     w(&mut v.widgets.noninteractive);
     w(&mut v.widgets.inactive);
@@ -72,53 +101,57 @@ pub(crate) fn install_theme(ctx: &egui::Context) {
     v.widgets.hovered.bg_fill = Color32::from_rgb(236, 240, 248);
     v.widgets.hovered.fg_stroke = egui::Stroke::new(1.0_f32, fg);
     v.widgets.hovered.bg_stroke = egui::Stroke::new(1.0_f32, Color32::from_rgb(168, 188, 220));
-    v.widgets.hovered.rounding = egui::Rounding::same(8.0);
+    v.widgets.hovered.corner_radius = egui::CornerRadius::same(8);
     v.widgets.active.weak_bg_fill = accent;
     v.widgets.active.bg_fill = accent;
     v.widgets.active.fg_stroke = egui::Stroke::new(1.0_f32, Color32::WHITE);
     v.widgets.active.bg_stroke = egui::Stroke::new(1.0_f32, accent);
-    v.widgets.active.rounding = egui::Rounding::same(8.0);
+    v.widgets.active.corner_radius = egui::CornerRadius::same(8);
     v.widgets.open.bg_fill = accent;
     v.widgets.open.fg_stroke = egui::Stroke::new(1.0_f32, Color32::WHITE);
-    v.widgets.open.rounding = egui::Rounding::same(8.0);
+    v.widgets.open.corner_radius = egui::CornerRadius::same(8);
 
     ctx.set_visuals(v);
-    ctx.style_mut(|s| {
+    ctx.all_styles_mut(|s| {
         s.spacing.item_spacing = egui::vec2(8.0, 8.0);
         s.spacing.button_padding = egui::vec2(12.0, 6.0);
         s.spacing.interact_size.y = 26.0;
-        s.spacing.menu_margin = egui::Margin::same(6.0);
+        s.spacing.menu_margin = egui::Margin::same(6);
         s.animation_time = 0.12;
     });
 }
 
-pub(crate) fn install_icons(ctx: &egui::Context) -> HashMap<String, RetainedImage> {
-    let names = [
-        "ic_folder_upward",
-        "ic_refresh",
-        "ic_search",
-        "ic_cancel",
-        "ic_zoom_in",
-        "ic_zoom_out",
-        "ic_sort",
-        "ic_copy",
-        "ic_folder",
-        "ic_file_image",
-        "ic_arrow_circle_left",
-        "ic_arrow_circle_right",
-    ];
+pub(crate) fn install_icons(ctx: &egui::Context) -> Icons {
     let mut map = HashMap::new();
-    for n in names {
-        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+    for name in ICON_NAMES {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("assets")
             .join("icons")
-            .join(format!("{}.svg", n));
-        if let Ok(bytes) = fs::read(&p)
-            && let Ok(img) = RetainedImage::from_svg_bytes(n, &bytes)
-        {
-            map.insert(n.to_string(), img);
-        }
+            .join(format!("{}.svg", name));
+        let Ok(bytes) = fs::read(&path) else {
+            continue;
+        };
+        let Ok(tree) = resvg::usvg::Tree::from_data(&bytes, &resvg::usvg::Options::default())
+        else {
+            continue;
+        };
+        let mut pixmap = resvg::tiny_skia::Pixmap::new(80, 80).unwrap();
+        let size = tree.size();
+        let scale = 80.0 / size.width().max(size.height());
+        resvg::render(
+            &tree,
+            resvg::tiny_skia::Transform::from_scale(scale, scale),
+            &mut pixmap.as_mut(),
+        );
+        let ci = egui::ColorImage::from_rgba_unmultiplied([80, 80], pixmap.data());
+        let tex = ctx.load_texture(format!("icon:{name}"), ci, egui::TextureOptions::LINEAR);
+        map.insert(
+            name.to_string(),
+            IconTex {
+                tex,
+                size: egui::vec2(80.0, 80.0),
+            },
+        );
     }
-    ctx.request_repaint();
-    map
+    Icons { map }
 }

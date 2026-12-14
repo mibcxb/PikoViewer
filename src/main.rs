@@ -1,5 +1,3 @@
-#![allow(deprecated)]
-
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -11,7 +9,6 @@ use std::time::{Duration, Instant, SystemTime};
 use crossbeam_channel::{Receiver as XReceiver, Sender as XSender, unbounded};
 use eframe::egui;
 use egui::{Align2, Color32, FontId, Key, Sense, TextEdit, TextureHandle, TextureOptions, Vec2};
-use egui_extras::RetainedImage;
 
 mod paths;
 use paths::{
@@ -167,7 +164,7 @@ struct ImageBrowser {
     last_fit: f32,
     thumbs: HashMap<PathBuf, TextureHandle>,
     full: Option<(PathBuf, TextureHandle, (usize, usize))>,
-    icons: HashMap<String, RetainedImage>,
+    icons: ui::theme::Icons,
     subdirs: HashMap<PathBuf, Vec<PathBuf>>,
     work_tx: XSender<Work>,
     work_rx: XReceiver<WorkResult>,
@@ -651,13 +648,12 @@ impl ImageBrowser {
     }
 
     fn icon_button(&self, ui: &mut egui::Ui, name: &str, tip: &str) -> bool {
-        if let Some(ri) = self.icons.get(name) {
+        if let Some(icon) = self.icons.texture(name) {
             let img = egui::Image::new(egui::load::SizedTexture::new(
-                ri.texture_id(ui.ctx()),
-                ri.size_vec2(),
-            ))
-            .max_size(Vec2::splat(20.0));
-            ui.add(egui::ImageButton::new(img))
+                icon.tex.id(),
+                icon.size * 0.25,
+            ));
+            ui.add(egui::Button::image(img))
                 .on_hover_text(tip)
                 .clicked()
         } else {
@@ -665,14 +661,14 @@ impl ImageBrowser {
         }
     }
 
-    fn top_global(&mut self, ctx: &egui::Context) {
-        egui::TopBottomPanel::top("global")
+    fn top_global(&mut self, ui: &mut egui::Ui) {
+        egui::Panel::top("global")
             .frame(
                 egui::Frame::default()
                     .fill(Color32::WHITE)
-                    .inner_margin(egui::Margin::symmetric(12.0, 8.0)),
+                    .inner_margin(egui::Margin::symmetric(12, 8)),
             )
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.add(egui::Label::new(
                         egui::RichText::new("rImageViewer").strong(),
@@ -835,7 +831,7 @@ impl ImageBrowser {
                     if ui.selectable_label(st == t, t.label()).clicked() {
                         self.sort_type = t;
                         self.sort_files();
-                        ui.close_menu();
+                        ui.close();
                     }
                 }
             });
@@ -874,7 +870,7 @@ impl ImageBrowser {
                     Color32::from_rgb(90, 90, 100)
                 });
                 if ui
-                    .add(egui::SelectableLabel::new(is_sel, text))
+                    .add(egui::Button::selectable(is_sel, text))
                     .on_hover_text(format!("{}", p.display()))
                     .clicked()
                 {
@@ -935,8 +931,8 @@ impl ImageBrowser {
             self.thumbs.get(f).cloned()
         };
         let frame = egui::Frame::default()
-            .rounding(10.0)
-            .inner_margin(egui::Margin::same(8.0))
+            .corner_radius(10)
+            .inner_margin(egui::Margin::same(8))
             .stroke(egui::Stroke::new(
                 1.0_f32,
                 if selected {
@@ -947,9 +943,9 @@ impl ImageBrowser {
             ))
             .fill(Color32::WHITE)
             .shadow(egui::epaint::Shadow {
-                offset: egui::vec2(0.0, 1.0),
-                blur: 4.0,
-                spread: 0.0,
+                offset: [0, 1],
+                blur: 4,
+                spread: 0,
                 color: Color32::from_black_alpha(18),
             });
         let fr = frame.show(ui, |ui| {
@@ -965,9 +961,9 @@ impl ImageBrowser {
                     .to_uppercase();
                 let short_ext: String = ext.chars().take(4).collect();
                 if is_dir {
-                    if let Some(ri) = self.icons.get("ic_folder") {
-                        let tex_id = ri.texture_id(ui.ctx());
-                        let ts = ri.size_vec2();
+                    if let Some(icon) = self.icons.texture("ic_folder") {
+                        let tex_id = icon.tex.id();
+                        let ts = icon.size;
                         if ts.y > 0.0 {
                             let scale = 42.0 / ts.y;
                             let disp = ts * scale;
@@ -1007,7 +1003,7 @@ impl ImageBrowser {
                         Color32::from_rgb(90, 100, 120),
                     );
                 } else if let Some(t) = &tex {
-                    let ts = t.size_vec2();
+                    let ts = t.resolution_vec2();
                     if ts.x > 0.0 && ts.y > 0.0 {
                         let scale = (tw / ts.x).min(img_h / ts.y).min(1.0);
                         let disp = ts * scale;
@@ -1060,6 +1056,7 @@ impl ImageBrowser {
                 fr.response.rect,
                 10.0,
                 egui::Stroke::new(1.5_f32, Color32::from_rgb(168, 188, 220)),
+                egui::StrokeKind::Inside,
             );
         }
         if resp.double_clicked() {
@@ -1092,7 +1089,7 @@ impl ImageBrowser {
         let row_h = img_h + 52.0;
         let total_rows = files.len().div_ceil(cols);
         egui::Frame::default()
-            .inner_margin(egui::Margin::symmetric(14.0, 14.0))
+            .inner_margin(egui::Margin::symmetric(14, 14))
             .show(ui, |ui| {
                 egui::ScrollArea::both()
                     .id_salt("thumbs_scroll")
@@ -1125,7 +1122,7 @@ impl ImageBrowser {
     }
 
     fn draw_fitted_in(&self, ui: &egui::Ui, tex: &TextureHandle, box_rect: egui::Rect) {
-        let ts = tex.size_vec2();
+        let ts = tex.resolution_vec2();
         if ts.x <= 0.0 || ts.y <= 0.0 {
             return;
         }
@@ -1176,6 +1173,7 @@ impl ImageBrowser {
                 10.0,
                 Color32::WHITE,
                 egui::Stroke::new(1.0_f32, Color32::from_rgb(230, 230, 237)),
+                egui::StrokeKind::Inside,
             );
             let inner = rect.shrink(8.0);
             painter.rect_filled(inner, 7.0, Color32::from_rgb(238, 238, 243));
@@ -1184,14 +1182,14 @@ impl ImageBrowser {
             } else {
                 "ic_file_image"
             };
-            if let Some(ri) = self.icons.get(icon_name) {
-                let ts = ri.size_vec2();
+            if let Some(icon) = self.icons.texture(icon_name) {
+                let ts = icon.size;
                 if ts.y > 0.0 {
                     let scale = 52.0 / ts.y;
                     let disp = ts * scale;
                     let r = egui::Rect::from_center_size(inner.center(), disp);
                     painter.image(
-                        ri.texture_id(ui.ctx()),
+                        icon.tex.id(),
                         r,
                         egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
                         Color32::from_rgb(190, 195, 205),
@@ -1224,6 +1222,7 @@ impl ImageBrowser {
                 10.0,
                 Color32::WHITE,
                 egui::Stroke::new(1.0_f32, Color32::from_rgb(230, 230, 237)),
+                egui::StrokeKind::Inside,
             );
             let inner = rect.shrink(8.0);
             painter.rect_filled(inner, 7.0, Color32::from_rgb(238, 238, 243));
@@ -1295,6 +1294,7 @@ impl ImageBrowser {
             10.0,
             Color32::WHITE,
             egui::Stroke::new(1.0_f32, Color32::from_rgb(230, 230, 237)),
+            egui::StrokeKind::Inside,
         );
         let inner = rect.shrink(8.0);
         painter.rect_filled(inner, 7.0, Color32::from_rgb(238, 238, 243));
@@ -1355,7 +1355,7 @@ impl ImageBrowser {
             let time = format!("{} / {}", format_ts(pos), format_ts(dur));
             let (rect, _) = ui.allocate_exact_size(Vec2::new(slider_w, 24.0), Sense::hover());
             let resp = ui
-                .allocate_new_ui(egui::UiBuilder::new().max_rect(rect), |ui| {
+                .scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
                     ui.spacing_mut().slider_width = slider_w;
                     ui.add(
                         egui::Slider::new(&mut slider_val, 0.0..=dur)
@@ -1439,8 +1439,7 @@ impl ImageBrowser {
 
     fn handle_wheel_zoom(&mut self, ctx: &egui::Context) {
         let scroll = ctx.input_mut(|i| {
-            let d = i.raw_scroll_delta.y;
-            i.raw_scroll_delta = Vec2::ZERO;
+            let d = i.smooth_scroll_delta.y;
             i.smooth_scroll_delta = Vec2::ZERO;
             d
         });
@@ -1519,17 +1518,17 @@ impl ImageBrowser {
             .gif
             .as_ref()
             .and_then(|a| a.tex.as_ref())
-            .map(|t| t.size_vec2())
+            .map(|t| t.resolution_vec2())
             .unwrap_or(Vec2::new(1.0, 1.0));
         let (w, h) = (frame_size.x as usize, frame_size.y as usize);
         let (disp, disp_scale) = self.fit_disp(ui, w, h);
-        egui::TopBottomPanel::bottom("gif_status")
+        egui::Panel::bottom("gif_status")
             .frame(
                 egui::Frame::default()
                     .fill(Color32::from_rgb(241, 241, 245))
-                    .inner_margin(egui::Margin::symmetric(12.0, 5.0)),
+                    .inner_margin(egui::Margin::symmetric(12, 5)),
             )
-            .show_inside(ui, |ui| {
+            .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(
                         egui::RichText::new(format!(
@@ -1605,13 +1604,13 @@ impl ImageBrowser {
                 });
             }
             Some(ci) => {
-                egui::TopBottomPanel::bottom("video_controls")
+                egui::Panel::bottom("video_controls")
                     .frame(
                         egui::Frame::default()
                             .fill(Color32::from_rgb(30, 30, 34))
-                            .inner_margin(egui::Margin::symmetric(10.0, 6.0)),
+                            .inner_margin(egui::Margin::symmetric(10, 6)),
                     )
-                    .show_inside(ui, |ui| {
+                    .show(ui, |ui| {
                         let (pos, dur, playing) = {
                             let v = self.video.as_ref().unwrap();
                             (v.pos_ms, v.duration_ms.max(1.0), v.playing)
@@ -1639,7 +1638,7 @@ impl ImageBrowser {
                             let (rect, _) =
                                 ui.allocate_exact_size(Vec2::new(slider_w, 24.0), Sense::hover());
                             let resp = ui
-                                .allocate_new_ui(egui::UiBuilder::new().max_rect(rect), |ui| {
+                                .scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
                                     ui.spacing_mut().slider_width = slider_w;
                                     ui.add(
                                         egui::Slider::new(&mut slider_val, 0.0..=dur)
@@ -1676,7 +1675,7 @@ impl ImageBrowser {
                         });
                     });
 
-                let (w, h) = (ci.size[0], ci.size[1]);
+                let (w, h) = (ci.width(), ci.height());
                 let (disp, _disp_scale) = self.fit_disp(ui, w, h);
                 let tex =
                     ui.ctx()
@@ -1731,13 +1730,13 @@ impl ImageBrowser {
         match loaded {
             Some((tex, (w, h))) => {
                 let (disp, disp_scale) = self.fit_disp(ui, w, h);
-                egui::TopBottomPanel::bottom("img_status")
+                egui::Panel::bottom("img_status")
                     .frame(
                         egui::Frame::default()
                             .fill(Color32::from_rgb(241, 241, 245))
-                            .inner_margin(egui::Margin::symmetric(12.0, 5.0)),
+                            .inner_margin(egui::Margin::symmetric(12, 5)),
                     )
-                    .show_inside(ui, |ui| {
+                    .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.label(
                                 egui::RichText::new(format!(
@@ -1773,10 +1772,10 @@ impl ImageBrowser {
         }
     }
 
-    fn detail_strip(&mut self, ctx: &egui::Context) {
-        egui::TopBottomPanel::bottom("strip")
+    fn detail_strip(&mut self, ui: &mut egui::Ui) {
+        egui::Panel::bottom("strip")
             .frame(egui::Frame::default().fill(Color32::from_rgb(30, 30, 34)))
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 ui.add_space(6.0);
                 let files = self.view_files.clone();
                 let mut request: Vec<PathBuf> = Vec::new();
@@ -1814,7 +1813,7 @@ impl ImageBrowser {
                                                 4.0,
                                                 Color32::from_rgb(60, 60, 60),
                                             );
-                                            let ts = t.size_vec2();
+                                            let ts = t.resolution_vec2();
                                             if ts.x > 0.0 && ts.y > 0.0 {
                                                 let scale =
                                                     (100.0 / ts.x).min(75.0 / ts.y).min(1.0);
@@ -1873,9 +1872,10 @@ impl ImageBrowser {
 }
 
 impl eframe::App for ImageBrowser {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.poll_worker(ctx);
-        self.poll_video(ctx);
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        self.poll_worker(&ctx);
+        self.poll_video(&ctx);
 
         if self.view_image.is_some() {
             if ctx.input(|i| i.key_pressed(Key::Escape)) {
@@ -1897,22 +1897,22 @@ impl eframe::App for ImageBrowser {
             }
         }
 
-        self.top_global(ctx);
+        self.top_global(ui);
 
         let single = self.view_image.is_some();
         if single {
-            self.detail_strip(ctx);
+            self.detail_strip(ui);
         } else {
-            let w = (ctx.screen_rect().width() * 0.25).clamp(220.0, 420.0);
-            egui::SidePanel::left("left")
+            let w = (ui.ctx().content_rect().width() * 0.25).clamp(220.0, 420.0);
+            egui::Panel::left("left")
                 .resizable(true)
-                .default_width(w)
+                .default_size(w)
                 .frame(
                     egui::Frame::default()
                         .fill(Color32::WHITE)
-                        .inner_margin(egui::Margin::symmetric(8.0, 6.0)),
+                        .inner_margin(egui::Margin::symmetric(8, 6)),
                 )
-                .show(ctx, |ui| {
+                .show(ui, |ui| {
                     let total = ui.available_height();
                     let tree_h = total * 0.62;
                     egui::ScrollArea::vertical()
@@ -1928,37 +1928,37 @@ impl eframe::App for ImageBrowser {
                 });
         }
 
-        egui::CentralPanel::default().show(ctx, |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             if single {
                 if let Some(p) = self.view_image.clone() {
                     self.single_view(ui, &p);
                 }
             } else {
-                egui::TopBottomPanel::top("func")
+                egui::Panel::top("func")
                     .frame(
                         egui::Frame::default()
                             .fill(Color32::WHITE)
-                            .inner_margin(egui::Margin::symmetric(12.0, 6.0)),
+                            .inner_margin(egui::Margin::symmetric(12, 6)),
                     )
-                    .show_inside(ui, |ui| {
+                    .show(ui, |ui| {
                         self.func_row(ui);
                     });
-                egui::TopBottomPanel::top("path")
+                egui::Panel::top("path")
                     .frame(
                         egui::Frame::default()
                             .fill(Color32::WHITE)
-                            .inner_margin(egui::Margin::symmetric(12.0, 6.0)),
+                            .inner_margin(egui::Margin::symmetric(12, 6)),
                     )
-                    .show_inside(ui, |ui| {
+                    .show(ui, |ui| {
                         self.path_bar(ui);
                     });
-                egui::TopBottomPanel::bottom("footer")
+                egui::Panel::bottom("footer")
                     .frame(
                         egui::Frame::default()
                             .fill(Color32::from_rgb(241, 241, 245))
-                            .inner_margin(egui::Margin::symmetric(12.0, 5.0)),
+                            .inner_margin(egui::Margin::symmetric(12, 5)),
                     )
-                    .show_inside(ui, |ui| {
+                    .show(ui, |ui| {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             ui.label(format!("{} items", self.view_files.len()));
                         });

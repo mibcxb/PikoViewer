@@ -103,8 +103,8 @@ impl ThumbDb {
 }
 
 pub(crate) fn thumb_to_png(ci: &ColorImage) -> Option<Vec<u8>> {
-    let (w, h) = (ci.size[0], ci.size[1]);
-    let raw: Vec<u8> = ci.pixels.iter().flat_map(|c| c.to_array()).collect();
+    let (w, h) = (ci.width(), ci.height());
+    let raw: Vec<u8> = ci.as_raw().to_vec();
     let img = image::RgbaImage::from_raw(w as u32, h as u32, raw)?;
     let mut out = Vec::new();
     image::DynamicImage::ImageRgba8(img)
