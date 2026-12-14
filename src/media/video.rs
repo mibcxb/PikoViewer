@@ -223,7 +223,6 @@ pub(crate) struct VideoUiState {
     pub(crate) failed: Option<String>,
 }
 
-#[allow(unused_assignments)]
 pub(crate) fn video_worker(cmd_rx: XReceiver<VideoCmd>, ev_tx: XSender<VideoEvent>) {
     let mut child: Option<Child> = None;
     let mut frames_rx: Option<XReceiver<Vec<u8>>> = None;
@@ -232,8 +231,8 @@ pub(crate) fn video_worker(cmd_rx: XReceiver<VideoCmd>, ev_tx: XSender<VideoEven
     let mut w: u32 = 0;
     let mut h: u32 = 0;
     let mut fps: f64 = 30.0;
-    let mut duration_ms: f64 = 0.0;
-    let mut pos_ms: f64 = 0.0;
+    let mut duration_ms: f64;
+    let mut pos_ms: f64;
     let mut frame_idx: u64 = 0;
     let mut playing = false;
 
@@ -286,7 +285,6 @@ pub(crate) fn video_worker(cmd_rx: XReceiver<VideoCmd>, ev_tx: XSender<VideoEven
                             h = ((ph as f64 * scale).round() as u32).max(2);
                             fps = pfps;
                             duration_ms = pdur * 1000.0;
-                            pos_ms = 0.0;
                             frame_idx = 0;
                             playing = false;
                             if let Some((c, rx)) = spawn_ffmpeg(&path, 0.0, w, h) {
@@ -383,5 +381,17 @@ pub(crate) fn video_worker(cmd_rx: XReceiver<VideoCmd>, ev_tx: XSender<VideoEven
         } else {
             thread::sleep(Duration::from_millis(15));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_ts;
+
+    #[test]
+    fn format_ts_pads_minutes_and_shows_hours() {
+        assert_eq!(format_ts(0.0), "00:00");
+        assert_eq!(format_ts(65_000.0), "01:05");
+        assert_eq!(format_ts(3_665_000.0), "1:01:05");
     }
 }

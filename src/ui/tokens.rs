@@ -13,7 +13,7 @@ pub(crate) mod light {
     pub(crate) const BORDER_STRONG: Color32 = Color32::from_rgb(0xC9, 0xCE, 0xD6);
     pub(crate) const TEXT: Color32 = Color32::from_rgb(0x1D, 0x21, 0x29);
     pub(crate) const TEXT_2: Color32 = Color32::from_rgb(0x5C, 0x64, 0x70);
-    pub(crate) const TEXT_MUTED: Color32 = Color32::from_rgb(0x6B, 0x72, 0x80);
+    pub(crate) const TEXT_MUTED: Color32 = Color32::from_rgb(0x5F, 0x67, 0x73);
     pub(crate) const ACCENT: Color32 = Color32::from_rgb(0x3B, 0x82, 0xF6);
     pub(crate) const ACCENT_TEXT: Color32 = Color32::from_rgb(0x25, 0x63, 0xEB);
     pub(crate) const ACCENT_HOVER: Color32 = Color32::from_rgb(0x1D, 0x4E, 0xD8);
@@ -90,8 +90,11 @@ mod tests {
         assert!(ratio(light::TEXT, light::SURFACE) >= 4.5);
         assert!(ratio(light::TEXT_2, light::SURFACE) >= 4.5);
         assert!(ratio(light::TEXT_MUTED, light::SURFACE) >= 4.5);
+        assert!(ratio(light::TEXT_MUTED, light::BG) >= 4.5);
         assert!(ratio(dark::TEXT, dark::CANVAS) >= 4.5);
         assert!(ratio(dark::TEXT_2, dark::CANVAS) >= 4.5);
+        assert!(ratio(dark::TEXT_MUTED, dark::CANVAS) >= 4.5);
+        assert!(ratio(dark::ACCENT_TEXT, dark::CANVAS) >= 4.5);
     }
 
     #[test]

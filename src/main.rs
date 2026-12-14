@@ -11,9 +11,7 @@ use eframe::egui;
 use egui::{Align2, Color32, FontId, Key, Sense, TextEdit, TextureHandle, TextureOptions, Vec2};
 
 mod paths;
-use paths::{
-    archive_root_dir, fs_path_components, is_archive_entry, is_archive_ext, split_archive,
-};
+use paths::{archive_root_dir, is_archive_entry, is_archive_ext, split_archive};
 
 mod model;
 use model::{GifAnim, GridSize, SortType, Work, WorkResult};
@@ -25,12 +23,16 @@ use media::{is_gif, is_media_ext, is_video_ext};
 mod archive;
 use archive::list_archive_dir;
 
+mod fs_scan;
+use fs_scan::{hidden_or_system, home_dir, list_fs_dir, name_key, sort_files};
+
 mod decode;
 
 mod thumbnail;
 use thumbnail::{MAX_THUMB_CACHE, ThumbDb, db_path, spawn_preview_worker, spawn_workers};
 
 mod ui;
+use ui::tokens::{dark, light};
 
 static DEBUG_ENABLED: AtomicBool = AtomicBool::new(false);
 
@@ -64,90 +66,12 @@ macro_rules! dbg_info {
     };
 }
 
-#[cfg(windows)]
-fn has_hidden_or_system_attr(p: &Path) -> bool {
-    use std::os::windows::fs::MetadataExt;
-    const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
-    const FILE_ATTRIBUTE_SYSTEM: u32 = 0x4;
-    fs::metadata(p)
-        .map(|m| m.file_attributes() & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM) != 0)
-        .unwrap_or(false)
-}
-
-#[cfg(not(windows))]
-fn has_hidden_or_system_attr(_p: &Path) -> bool {
-    false
-}
-
-fn hidden_or_system(p: &Path) -> bool {
-    if has_hidden_or_system_attr(p) {
-        return true;
-    }
-    let name = p
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or("")
-        .to_string();
-    if name.starts_with('.') {
-        return true;
-    }
-    let upper = name.to_uppercase();
-    const DENY: [&str; 22] = [
-        "$RECYCLE.BIN",
-        "SYSTEM VOLUME INFORMATION",
-        "$WINREAGENT",
-        "RECYCLER",
-        "PAGEFILE.SYS",
-        "HIBERFIL.SYS",
-        "SWAPFILE.SYS",
-        "DUMPSTACK.LOG.TMP",
-        "DESKTOP.INI",
-        "THUMBS.DB",
-        "RECOVERY",
-        "CONFIG.MSI",
-        "SPOTLIGHT-V100",
-        "TRASHES",
-        "FSEVENTSD",
-        "APDISK",
-        "LOCALIZED",
-        "DOCUMENTREVISIONS-V100",
-        "TEMPORARYITEMS",
-        "LOST+FOUND",
-        "NETWORK TRASH FOLDER",
-        "MOBILE COMPUTERS",
-    ];
-    DENY.contains(&upper.as_str())
-}
-
-fn home_dir() -> PathBuf {
-    if let Some(p) = std::env::var_os("USERPROFILE") {
-        PathBuf::from(p)
-    } else if let Some(p) = std::env::var_os("HOME") {
-        PathBuf::from(p)
-    } else if cfg!(windows) {
-        PathBuf::from("C:\\")
-    } else {
-        PathBuf::from("/")
-    }
-}
-
-fn list_fs_dir(dir: &Path) -> (Vec<PathBuf>, HashSet<PathBuf>) {
-    let mut files: Vec<PathBuf> = Vec::new();
-    let mut dirs: HashSet<PathBuf> = HashSet::new();
-    if let Ok(rd) = fs::read_dir(dir) {
-        for e in rd.filter_map(|e| e.ok()) {
-            let p = e.path();
-            if hidden_or_system(&p) {
-                continue;
-            }
-            if p.is_dir() {
-                dirs.insert(p);
-            } else if is_media_ext(&p) || is_archive_ext(&p) {
-                files.push(p);
-            }
-        }
-    }
-    (files, dirs)
+struct Smoke {
+    path: PathBuf,
+    scale: f32,
+    scale_applied: bool,
+    idle_frames: u32,
+    requested: bool,
 }
 
 struct ImageBrowser {
@@ -181,6 +105,7 @@ struct ImageBrowser {
     gif_pending: HashSet<PathBuf>,
     video: Option<VideoUiState>,
     video_open_pending: Option<PathBuf>,
+    smoke: Option<Smoke>,
     video_scrub: Option<f64>,
     video_cmd_tx: XSender<VideoCmd>,
     video_ev_rx: XReceiver<VideoEvent>,
@@ -250,6 +175,7 @@ impl ImageBrowser {
             gif_pending: HashSet::new(),
             video: None,
             video_open_pending: None,
+            smoke: None,
             video_scrub: None,
             video_cmd_tx,
             video_ev_rx,
@@ -273,36 +199,8 @@ impl ImageBrowser {
         }
     }
 
-    fn name_key(p: &Path) -> String {
-        p.file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .to_lowercase()
-    }
-
-    fn time_key<F: Fn(&fs::Metadata) -> Option<SystemTime>>(p: &Path, f: F) -> u128 {
-        fs::metadata(p)
-            .ok()
-            .and_then(|m| f(&m))
-            .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
-            .map(|d| d.as_nanos())
-            .unwrap_or(0)
-    }
-
     fn sort_files(&mut self) {
-        let st = self.sort_type;
-        self.view_files.sort_by(|a, b| match st {
-            SortType::FileName => Self::name_key(a).cmp(&Self::name_key(b)),
-            SortType::FileLength => {
-                let la = fs::metadata(a).map(|m| m.len()).unwrap_or(0);
-                let lb = fs::metadata(b).map(|m| m.len()).unwrap_or(0);
-                la.cmp(&lb)
-            }
-            SortType::CreateTime => Self::time_key(a, |m| m.created().ok())
-                .cmp(&Self::time_key(b, |m| m.created().ok())),
-            SortType::LastModified => Self::time_key(a, |m| m.modified().ok())
-                .cmp(&Self::time_key(b, |m| m.modified().ok())),
-        });
+        sort_files(&mut self.view_files, self.sort_type);
     }
 
     fn refresh_dir(&mut self) {
@@ -413,7 +311,7 @@ impl ImageBrowser {
                     .collect()
             })
             .unwrap_or_default();
-        v.sort_by(|a, b| Self::name_key(a).cmp(&Self::name_key(b)));
+        v.sort_by_key(|a| name_key(a));
         self.subdirs.insert(path.to_path_buf(), v.clone());
         v
     }
@@ -626,6 +524,55 @@ impl ImageBrowser {
         self.video_open_pending = None;
     }
 
+    fn maybe_smoke(&mut self, ctx: &egui::Context) {
+        let pending = !self.thumb_pending.is_empty()
+            || !self.preview_pending.is_empty()
+            || !self.full_pending.is_empty()
+            || !self.gif_pending.is_empty()
+            || self.video_open_pending.is_some();
+        let Some(smoke) = &mut self.smoke else {
+            return;
+        };
+        if !smoke.scale_applied {
+            ctx.set_zoom_factor(smoke.scale);
+            smoke.scale_applied = true;
+        }
+        if pending {
+            smoke.idle_frames = 0;
+            ctx.request_repaint();
+            return;
+        }
+        if smoke.idle_frames < 3 {
+            smoke.idle_frames += 1;
+            ctx.request_repaint();
+            return;
+        }
+        if smoke.requested {
+            return;
+        }
+        smoke.requested = true;
+        let path = smoke.path.clone();
+        let ctx2 = ctx.clone();
+        ctx.request_screenshot(move |image| {
+            let (w, h) = (image.width(), image.height());
+            let rgba: Vec<u8> = image
+                .pixels()
+                .iter()
+                .flat_map(|c| c.to_srgba_unmultiplied())
+                .collect();
+            let _ = image::save_buffer(
+                &path,
+                &rgba,
+                w as u32,
+                h as u32,
+                image::ExtendedColorType::Rgba8,
+            );
+            ctx2.send_viewport_cmd(egui::ViewportCommand::Close);
+            ctx2.request_repaint();
+        });
+        ctx.request_repaint();
+    }
+
     fn next_image(&mut self, delta: isize) {
         let media: Vec<PathBuf> = self
             .view_files
@@ -736,7 +683,7 @@ impl ImageBrowser {
         }
         let res = egui::CollapsingHeader::new(egui::RichText::new(name).color(
             if self.current_dir == path {
-                Color32::from_rgb(0, 110, 255)
+                light::ACCENT_TEXT
             } else {
                 Color32::from_rgb(60, 60, 68)
             },
@@ -754,24 +701,7 @@ impl ImageBrowser {
     }
 
     fn path_components(&self) -> Vec<PathBuf> {
-        if let Some((archive, inner)) = split_archive(&self.current_dir) {
-            let mut parts = fs_path_components(&archive);
-            if let Some(last) = parts.pop() {
-                parts.push(archive_root_dir(&last));
-            }
-            let mut acc = String::new();
-            for comp in inner.split('/').filter(|c| !c.is_empty()) {
-                acc = if acc.is_empty() {
-                    comp.to_string()
-                } else {
-                    format!("{}/{}", acc, comp)
-                };
-                parts.push(PathBuf::from(format!("{}!/{}", archive.display(), acc)));
-            }
-            parts
-        } else {
-            fs_path_components(&self.current_dir)
-        }
+        crate::paths::path_components(&self.current_dir)
     }
 
     fn func_row(&mut self, ui: &mut egui::Ui) {
@@ -855,7 +785,7 @@ impl ImageBrowser {
                     }
                 };
                 let text = egui::RichText::new(label).color(if is_sel {
-                    Color32::from_rgb(0, 110, 255)
+                    light::ACCENT_TEXT
                 } else {
                     Color32::from_rgb(90, 90, 100)
                 });
@@ -926,9 +856,9 @@ impl ImageBrowser {
             .stroke(egui::Stroke::new(
                 1.0_f32,
                 if selected {
-                    Color32::from_rgb(0, 122, 255)
+                    light::ACCENT
                 } else {
-                    Color32::from_rgb(230, 230, 237)
+                    light::BORDER
                 },
             ))
             .fill(Color32::WHITE)
@@ -942,8 +872,7 @@ impl ImageBrowser {
             ui.set_width(tw);
             ui.vertical(|ui| {
                 let (img_rect, _) = ui.allocate_exact_size(Vec2::new(tw, img_h), Sense::hover());
-                ui.painter()
-                    .rect_filled(img_rect, 8.0, Color32::from_rgb(238, 238, 243));
+                ui.painter().rect_filled(img_rect, 8.0, light::SURFACE_2);
                 let ext = f
                     .extension()
                     .and_then(|e| e.to_str())
@@ -1162,11 +1091,11 @@ impl ImageBrowser {
                 rect.shrink(1.0),
                 10.0,
                 Color32::WHITE,
-                egui::Stroke::new(1.0_f32, Color32::from_rgb(230, 230, 237)),
+                egui::Stroke::new(1.0_f32, light::BORDER),
                 egui::StrokeKind::Inside,
             );
             let inner = rect.shrink(8.0);
-            painter.rect_filled(inner, 7.0, Color32::from_rgb(238, 238, 243));
+            painter.rect_filled(inner, 7.0, light::SURFACE_2);
             let icon_name = if is_dir_sel {
                 "ic_folder"
             } else {
@@ -1211,11 +1140,11 @@ impl ImageBrowser {
                 rect.shrink(1.0),
                 10.0,
                 Color32::WHITE,
-                egui::Stroke::new(1.0_f32, Color32::from_rgb(230, 230, 237)),
+                egui::Stroke::new(1.0_f32, light::BORDER),
                 egui::StrokeKind::Inside,
             );
             let inner = rect.shrink(8.0);
-            painter.rect_filled(inner, 7.0, Color32::from_rgb(238, 238, 243));
+            painter.rect_filled(inner, 7.0, light::SURFACE_2);
             if let Some(t) = tex_opt {
                 self.draw_fitted_in(ui, &t, inner);
             } else if let Some(t) = thumb {
@@ -1283,11 +1212,11 @@ impl ImageBrowser {
             rect.shrink(1.0),
             10.0,
             Color32::WHITE,
-            egui::Stroke::new(1.0_f32, Color32::from_rgb(230, 230, 237)),
+            egui::Stroke::new(1.0_f32, light::BORDER),
             egui::StrokeKind::Inside,
         );
         let inner = rect.shrink(8.0);
-        painter.rect_filled(inner, 7.0, Color32::from_rgb(238, 238, 243));
+        painter.rect_filled(inner, 7.0, light::SURFACE_2);
         if let Some(ci) = &frame {
             let tex = ui.ctx().load_texture(
                 String::from("prev-video"),
@@ -1515,7 +1444,7 @@ impl ImageBrowser {
         egui::Panel::bottom("gif_status")
             .frame(
                 egui::Frame::default()
-                    .fill(Color32::from_rgb(241, 241, 245))
+                    .fill(light::SURFACE_2)
                     .inner_margin(egui::Margin::symmetric(12, 5)),
             )
             .show(ui, |ui| {
@@ -1597,7 +1526,7 @@ impl ImageBrowser {
                 egui::Panel::bottom("video_controls")
                     .frame(
                         egui::Frame::default()
-                            .fill(Color32::from_rgb(30, 30, 34))
+                            .fill(dark::PANEL)
                             .inner_margin(egui::Margin::symmetric(10, 6)),
                     )
                     .show(ui, |ui| {
@@ -1723,7 +1652,7 @@ impl ImageBrowser {
                 egui::Panel::bottom("img_status")
                     .frame(
                         egui::Frame::default()
-                            .fill(Color32::from_rgb(241, 241, 245))
+                            .fill(light::SURFACE_2)
                             .inner_margin(egui::Margin::symmetric(12, 5)),
                     )
                     .show(ui, |ui| {
@@ -1764,7 +1693,7 @@ impl ImageBrowser {
 
     fn detail_strip(&mut self, ui: &mut egui::Ui) {
         egui::Panel::bottom("strip")
-            .frame(egui::Frame::default().fill(Color32::from_rgb(30, 30, 34)))
+            .frame(egui::Frame::default().fill(dark::PANEL))
             .show(ui, |ui| {
                 ui.add_space(6.0);
                 let files = self.view_files.clone();
@@ -1785,7 +1714,7 @@ impl ImageBrowser {
                                     egui::Stroke::new(
                                         1.0_f32,
                                         if is_cur {
-                                            Color32::from_rgb(66, 133, 244)
+                                            light::ACCENT
                                         } else {
                                             Color32::from_rgb(90, 90, 90)
                                         },
@@ -1945,7 +1874,7 @@ impl eframe::App for ImageBrowser {
                 egui::Panel::bottom("footer")
                     .frame(
                         egui::Frame::default()
-                            .fill(Color32::from_rgb(241, 241, 245))
+                            .fill(light::SURFACE_2)
                             .inner_margin(egui::Margin::symmetric(12, 5)),
                     )
                     .show(ui, |ui| {
@@ -1956,6 +1885,7 @@ impl eframe::App for ImageBrowser {
                 self.thumbnail_grid(ui);
             }
         });
+        self.maybe_smoke(&ctx);
     }
 }
 
@@ -1964,18 +1894,45 @@ fn main() -> eframe::Result {
     let debug = args.iter().any(|a| a == "--debug");
     DEBUG_ENABLED.store(debug, Ordering::Relaxed);
 
-    let start_dir = args
-        .iter()
-        .skip(1)
-        .find(|a| !a.starts_with('-'))
-        .map(PathBuf::from)
-        .filter(|p| p.is_dir());
+    let mut start_dir: Option<PathBuf> = None;
+    let mut smoke_out: Option<PathBuf> = None;
+    let mut smoke_scale = 1.0_f32;
+    let mut smoke_single = false;
+    let mut smoke_archive = false;
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--debug" => {}
+            "--smoke-screenshot" => {
+                if let Some(v) = args.get(i + 1) {
+                    smoke_out = Some(PathBuf::from(v));
+                    i += 1;
+                }
+            }
+            "--smoke-scale" => {
+                if let Some(v) = args.get(i + 1) {
+                    smoke_scale = v.parse().unwrap_or(1.0);
+                    i += 1;
+                }
+            }
+            "--smoke-single" => smoke_single = true,
+            "--smoke-archive" => smoke_archive = true,
+            a if !a.starts_with('-') => start_dir = Some(PathBuf::from(a)),
+            _ => {}
+        }
+        i += 1;
+    }
+    let start_dir = start_dir.filter(|p| p.is_dir());
 
     dbg_info!("app start (debug={}), start_dir={:?}", debug, start_dir);
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1280.0, 820.0])
+            .with_inner_size(if smoke_out.is_some() {
+                [1280.0 * smoke_scale, 820.0 * smoke_scale]
+            } else {
+                [1280.0, 820.0]
+            })
             .with_title("rImageViewer"),
         ..Default::default()
     };
@@ -1988,20 +1945,34 @@ fn main() -> eframe::Result {
                 app.current_dir = p;
                 app.refresh_dir();
             }
+            if smoke_archive {
+                if let Some(archive) = app
+                    .view_files
+                    .iter()
+                    .find(|p| is_archive_ext(p) && !is_archive_entry(p))
+                    .cloned()
+                {
+                    app.enter_archive(&archive);
+                }
+            } else if smoke_single
+                && let Some(p) = app
+                    .view_files
+                    .iter()
+                    .find(|p| !app.view_dirs.contains(*p))
+                    .cloned()
+            {
+                app.view_image = Some(p);
+            }
+            if let Some(path) = smoke_out {
+                app.smoke = Some(Smoke {
+                    path,
+                    scale: smoke_scale,
+                    scale_applied: false,
+                    idle_frames: 0,
+                    requested: false,
+                });
+            }
             Ok(Box::new(app))
         }),
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn hidden_or_system_matches_names() {
-        assert!(hidden_or_system(Path::new(r"C:\x\desktop.ini")));
-        assert!(hidden_or_system(Path::new(r"C:\x\.git")));
-        assert!(hidden_or_system(Path::new(r"C:\x\$RECYCLE.BIN")));
-        assert!(!hidden_or_system(Path::new(r"C:\x\photo.jpg")));
-    }
 }

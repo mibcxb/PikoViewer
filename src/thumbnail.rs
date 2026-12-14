@@ -23,7 +23,7 @@ pub(crate) fn db_path() -> PathBuf {
         d.push("thumb_cache.db");
         d
     } else {
-        let mut d = crate::home_dir();
+        let mut d = crate::fs_scan::home_dir();
         d.push(".rImageViewer");
         d.push("thumb_cache.db");
         d
@@ -104,7 +104,11 @@ impl ThumbDb {
 
 pub(crate) fn thumb_to_png(ci: &ColorImage) -> Option<Vec<u8>> {
     let (w, h) = (ci.width(), ci.height());
-    let raw: Vec<u8> = ci.as_raw().to_vec();
+    let raw: Vec<u8> = ci
+        .pixels()
+        .iter()
+        .flat_map(|c| c.to_srgba_unmultiplied())
+        .collect();
     let img = image::RgbaImage::from_raw(w as u32, h as u32, raw)?;
     let mut out = Vec::new();
     image::DynamicImage::ImageRgba8(img)
@@ -249,5 +253,16 @@ mod tests {
         let (data, mtime, size, tsize) = db.lookup("h").unwrap();
         assert_eq!(data, b"png");
         assert_eq!((mtime, size, tsize), (1, 2, 224));
+    }
+
+    #[test]
+    fn thumb_png_preserves_alpha() {
+        let ci = ColorImage::new(
+            [1, 1],
+            vec![egui::Color32::from_rgba_unmultiplied(255, 0, 0, 128)],
+        );
+        let png = thumb_to_png(&ci).unwrap();
+        let img = image::load_from_memory(&png).unwrap().to_rgba8();
+        assert_eq!(img.get_pixel(0, 0).0, [255, 0, 0, 128]);
     }
 }

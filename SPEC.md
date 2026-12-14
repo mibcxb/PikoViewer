@@ -87,7 +87,7 @@ rImageViewer 是一个基于 **Rust + egui/eframe** 开发的跨平台图片浏�
 | 缩略图解码 | 3000×2000 PNG ≈20ms;6000×4000 JPEG ≈78ms(进程内实测) |
 | 解码并发 | 4 个并行解码 worker + 独立预览/视频线程 |
 | 磁盘缓存 | SQLite 持久化,避免重复解码 |
-| 二进制体积 | Windows release 约 13.7MB(含 LTO;egui 0.38 + glow + resvg) |
+| 二进制体积 | Windows release 约 12.4MB(含 LTO;egui 0.38 + glow + resvg) |
 | 跨平台 | Windows / macOS / Linux;无运行时依赖(视频需系统 FFmpeg) |
 
 ---

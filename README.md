@@ -26,6 +26,24 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
+## 截图冒烟（开发用）
+
+用于验证真实渲染（会等待缩略图/解码完成后再截图并退出）：
+
+```powershell
+# 浏览页，100%
+rImageViewer.exe --smoke-screenshot out-browse.png "D:\Pictures"
+
+# 150% 缩放（窗口同比放大，模拟 150% DPI）
+rImageViewer.exe --smoke-screenshot out-150.png --smoke-scale 1.5 "D:\Pictures"
+
+# 打开目录中第一张图
+rImageViewer.exe --smoke-screenshot out-single.png --smoke-single "D:\Pictures"
+
+# 进入第一个压缩包
+rImageViewer.exe --smoke-screenshot out-archive.png --smoke-archive "D:\Pictures"
+```
+
 ## 视频支持
 
 视频播放与缩略图依赖系统 FFmpeg：

@@ -145,7 +145,7 @@ pub(crate) fn install_icons(ctx: &egui::Context) -> Icons {
             resvg::tiny_skia::Transform::from_scale(scale, scale),
             &mut pixmap.as_mut(),
         );
-        let ci = egui::ColorImage::from_rgba_unmultiplied([80, 80], pixmap.data());
+        let ci = egui::ColorImage::from_rgba_premultiplied([80, 80], pixmap.data());
         let tex = ctx.load_texture(format!("icon:{name}"), ci, egui::TextureOptions::LINEAR);
         map.insert(
             name.to_string(),

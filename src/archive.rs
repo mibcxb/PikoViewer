@@ -168,15 +168,29 @@ mod tests {
             zw.add_directory("sub/", opts).unwrap();
             zw.start_file("sub/img.png", opts).unwrap();
             zw.write_all(b"hello").unwrap();
+            zw.start_file("root.jpg", opts).unwrap();
+            zw.write_all(b"root").unwrap();
             zw.finish().unwrap();
         }
 
         let (files, dirs) = list_archive_dir(&zip_path, "");
         assert!(dirs.iter().any(|p| p.to_string_lossy().contains("sub")));
-        assert!(files.is_empty());
+        assert!(
+            files
+                .iter()
+                .any(|p| p.to_string_lossy().ends_with("root.jpg"))
+        );
         assert_eq!(
             read_entry_bytes(&zip_path, "sub/img.png").unwrap(),
             b"hello"
+        );
+
+        let (inner_files, inner_dirs) = list_archive_dir(&zip_path, "sub");
+        assert!(inner_dirs.is_empty());
+        assert!(
+            inner_files
+                .iter()
+                .any(|p| p.to_string_lossy().ends_with("img.png"))
         );
     }
 }

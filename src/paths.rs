@@ -88,6 +88,28 @@ pub(crate) fn fs_path_components(p: &Path) -> Vec<PathBuf> {
     parts
 }
 
+/// Breadcrumb components for a filesystem directory or an archive entry.
+pub(crate) fn path_components(current_dir: &Path) -> Vec<PathBuf> {
+    if let Some((archive, inner)) = split_archive(current_dir) {
+        let mut parts = fs_path_components(&archive);
+        if let Some(last) = parts.pop() {
+            parts.push(archive_root_dir(&last));
+        }
+        let mut acc = String::new();
+        for comp in inner.split('/').filter(|c| !c.is_empty()) {
+            acc = if acc.is_empty() {
+                comp.to_string()
+            } else {
+                format!("{}/{}", acc, comp)
+            };
+            parts.push(PathBuf::from(format!("{}!/{}", archive.display(), acc)));
+        }
+        parts
+    } else {
+        fs_path_components(current_dir)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -121,6 +143,33 @@ mod tests {
         assert_eq!(
             archive_entry_path(a, "sub/", "c.png"),
             PathBuf::from("a.zip!/sub/c.png")
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn fs_path_components_walks_from_drive_root() {
+        assert_eq!(
+            fs_path_components(Path::new(r"C:\pics\sub")),
+            vec![
+                PathBuf::from(r"C:\"),
+                PathBuf::from(r"C:\pics"),
+                PathBuf::from(r"C:\pics\sub"),
+            ]
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn archive_path_components_include_root_and_inner() {
+        assert_eq!(
+            path_components(Path::new(r"C:\pics\a.zip!/sub")),
+            vec![
+                PathBuf::from(r"C:\"),
+                PathBuf::from(r"C:\pics"),
+                PathBuf::from(r"C:\pics\a.zip!/"),
+                PathBuf::from(r"C:\pics\a.zip!/sub"),
+            ]
         );
     }
 }
