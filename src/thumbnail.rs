@@ -1,18 +1,20 @@
 //! SQLite-backed thumbnail cache and decode worker pool.
 
+use std::collections::HashMap;
 use std::fs;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 use crossbeam_channel::{Receiver as XReceiver, Sender as XSender};
 use egui::ColorImage;
 use rusqlite::{Connection, params};
 use sha2::{Digest, Sha256};
 
+use crate::archive::ArchiveService;
 use crate::decode::{THUMB_SIZE, decode_preview, decode_thumb};
-use crate::model::{Work, WorkResult};
+use crate::model::{DecodeError, Work, WorkResult};
 
 pub(crate) const MAX_THUMB_CACHE: usize = 300;
 
@@ -31,7 +33,7 @@ pub(crate) fn db_path() -> PathBuf {
 }
 
 pub(crate) fn path_hash(p: &Path) -> String {
-    let canon = fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let canon = crate::paths::normalize_path(p);
     let s = canon.to_string_lossy();
     let mut hasher = Sha256::new();
     hasher.update(s.as_bytes());
@@ -54,6 +56,7 @@ impl ThumbDb {
             let _ = fs::create_dir_all(parent);
         }
         let conn = Connection::open(path).ok()?;
+        let _ = conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;");
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS thumb_cache (
                 hash TEXT PRIMARY KEY,
@@ -61,19 +64,29 @@ impl ThumbDb {
                 data BLOB NOT NULL,
                 mtime INTEGER NOT NULL,
                 size INTEGER NOT NULL,
-                tsize INTEGER NOT NULL DEFAULT 0
+                tsize INTEGER NOT NULL DEFAULT 0,
+                last_used INTEGER NOT NULL DEFAULT 0
             );",
         )
         .ok()?;
         let _ = conn
             .execute_batch("ALTER TABLE thumb_cache ADD COLUMN tsize INTEGER NOT NULL DEFAULT 0");
-        Some(ThumbDb {
+        let _ = conn.execute_batch(
+            "ALTER TABLE thumb_cache ADD COLUMN last_used INTEGER NOT NULL DEFAULT 0",
+        );
+        let db = ThumbDb {
             conn: Mutex::new(conn),
-        })
+        };
+        db.evict_above(20_000);
+        Some(db)
     }
 
     pub(crate) fn lookup(&self, hash: &str) -> Option<(Vec<u8>, i64, i64, i64)> {
         let conn = self.conn.lock().ok()?;
+        let _ = conn.execute(
+            "UPDATE thumb_cache SET last_used = ?2 WHERE hash = ?1",
+            params![hash, now_secs()],
+        );
         conn.query_row(
             "SELECT data, mtime, size, tsize FROM thumb_cache WHERE hash = ?1",
             params![hash],
@@ -93,13 +106,48 @@ impl ThumbDb {
     ) {
         if let Ok(conn) = self.conn.lock() {
             let _ = conn.execute(
-                "INSERT INTO thumb_cache (hash, path, data, mtime, size, tsize)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-                 ON CONFLICT(hash) DO UPDATE SET data = ?3, mtime = ?4, size = ?5, tsize = ?6",
-                params![hash, path, data, mtime, size, tsize],
+                "INSERT INTO thumb_cache (hash, path, data, mtime, size, tsize, last_used)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                 ON CONFLICT(hash) DO UPDATE SET data = ?3, mtime = ?4, size = ?5, tsize = ?6, last_used = ?7",
+                params![hash, path, data, mtime, size, tsize, now_secs()],
             );
         }
     }
+
+    pub(crate) fn evict_above(&self, max_rows: i64) {
+        if let Ok(conn) = self.conn.lock() {
+            let count: i64 = conn
+                .query_row("SELECT COUNT(*) FROM thumb_cache", [], |r| r.get(0))
+                .unwrap_or(0);
+            if count > max_rows {
+                let _ = conn.execute(
+                    "DELETE FROM thumb_cache WHERE hash IN (
+                        SELECT hash FROM thumb_cache ORDER BY last_used ASC LIMIT ?1
+                    )",
+                    params![count - max_rows],
+                );
+            }
+        }
+    }
+
+    #[cfg(test)]
+    fn row_count(&self) -> i64 {
+        self.conn
+            .lock()
+            .ok()
+            .and_then(|c| {
+                c.query_row("SELECT COUNT(*) FROM thumb_cache", [], |r| r.get(0))
+                    .ok()
+            })
+            .unwrap_or(0)
+    }
+}
+
+fn now_secs() -> i64 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
 }
 
 pub(crate) fn thumb_to_png(ci: &ColorImage) -> Option<Vec<u8>> {
@@ -117,9 +165,27 @@ pub(crate) fn thumb_to_png(ci: &ColorImage) -> Option<Vec<u8>> {
     Some(out)
 }
 
-pub(crate) fn cache_or_decode_thumb(path: &Path, db: &ThumbDb) -> Option<ColorImage> {
+pub(crate) fn should_skip_failed(
+    failed: &HashMap<PathBuf, (Instant, u64, u64)>,
+    path: &Path,
+    stamp: (u64, u64),
+    now: Instant,
+) -> bool {
+    failed
+        .get(path)
+        .map(|(when, mtime, size)| {
+            now.duration_since(*when) < Duration::from_secs(30) && (*mtime, *size) == stamp
+        })
+        .unwrap_or(false)
+}
+
+pub(crate) fn cache_or_decode_thumb(
+    path: &Path,
+    db: &ThumbDb,
+    archive: &ArchiveService,
+) -> Option<ColorImage> {
     if crate::paths::is_archive_entry(path) {
-        return decode_thumb(path);
+        return decode_thumb(path, archive);
     }
     let meta = fs::metadata(path).ok()?;
     let mtime = meta
@@ -147,7 +213,7 @@ pub(crate) fn cache_or_decode_thumb(path: &Path, db: &ThumbDb) -> Option<ColorIm
         }
     }
 
-    let ci = decode_thumb(path)?;
+    let ci = decode_thumb(path, archive)?;
     if let Some(png) = thumb_to_png(&ci) {
         db.upsert(
             &hash,
@@ -166,34 +232,57 @@ pub(crate) fn spawn_workers(
     res: XSender<WorkResult>,
     n: usize,
     db: Option<Arc<ThumbDb>>,
+    archive: ArchiveService,
 ) {
     for _ in 0..n {
         let req = req.clone();
         let res = res.clone();
         let db = db.clone();
+        let archive = archive.clone();
         std::thread::Builder::new()
             .name("img-worker".into())
             .spawn(move || {
                 while let Ok(work) = req.recv() {
                     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match work {
-                        Work::Thumb(path) => {
+                        Work::Thumb {
+                            path,
+                            request_id,
+                            generation,
+                        } => {
                             let img = match &db {
-                                Some(d) => cache_or_decode_thumb(&path, d),
-                                None => decode_thumb(&path),
-                            };
-                            WorkResult::Thumb { path, img }
+                                Some(d) => cache_or_decode_thumb(&path, d, &archive),
+                                None => decode_thumb(&path, &archive),
+                            }
+                            .ok_or(DecodeError::Decode);
+                            WorkResult::Thumb {
+                                path,
+                                request_id,
+                                generation,
+                                img,
+                            }
                         }
-                        Work::Full(path) => {
-                            let r = crate::decode::decode_full(&path);
+                        Work::Full { path, request_id } => {
+                            let r = crate::decode::decode_full(&path, &archive);
                             let (img, w, h) = match r {
-                                Some((i, w, h)) => (Some(i), w, h),
-                                None => (None, 0, 0),
+                                Some((i, w, h)) => (Ok(i), w, h),
+                                None => (Err(DecodeError::Decode), 0, 0),
                             };
-                            WorkResult::Full { path, img, w, h }
+                            WorkResult::Full {
+                                path,
+                                request_id,
+                                img,
+                                w,
+                                h,
+                            }
                         }
-                        Work::Gif(path) => {
-                            let frames = crate::media::gif::decode_gif(&path);
-                            WorkResult::Gif { path, frames }
+                        Work::Gif { path, request_id } => {
+                            let frames =
+                                crate::media::gif::decode_gif(&path).ok_or(DecodeError::Decode);
+                            WorkResult::Gif {
+                                path,
+                                request_id,
+                                frames,
+                            }
                         }
                     }));
                     match r {
@@ -215,17 +304,25 @@ pub(crate) fn spawn_workers(
     }
 }
 
-pub(crate) fn spawn_preview_worker(req: XReceiver<PathBuf>, res: XSender<WorkResult>) {
+pub(crate) fn spawn_preview_worker(
+    req: XReceiver<(PathBuf, u64)>,
+    res: XSender<WorkResult>,
+    archive: ArchiveService,
+) {
     std::thread::Builder::new()
         .name("prev-worker".into())
         .spawn(move || {
-            while let Ok(path) = req.recv() {
+            while let Ok((path, request_id)) = req.recv() {
                 let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    (path.clone(), decode_preview(&path))
+                    (path.clone(), decode_preview(&path, &archive))
                 }));
                 match r {
                     Ok((path, img)) => {
-                        let _ = res.send(WorkResult::Preview { path, img });
+                        let _ = res.send(WorkResult::Preview {
+                            path,
+                            request_id,
+                            img: img.ok_or(DecodeError::Decode),
+                        });
                     }
                     Err(p) => {
                         let msg = p
@@ -264,5 +361,42 @@ mod tests {
         let png = thumb_to_png(&ci).unwrap();
         let img = image::load_from_memory(&png).unwrap().to_rgba8();
         assert_eq!(img.get_pixel(0, 0).0, [255, 0, 0, 128]);
+    }
+
+    #[test]
+    fn thumb_db_evicts_above_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = ThumbDb::open(&dir.path().join("t.db")).unwrap();
+        db.upsert("h1", "C:\\a.jpg", b"1", 1, 1, 224);
+        db.upsert("h2", "C:\\b.jpg", b"2", 1, 1, 224);
+        db.upsert("h3", "C:\\c.jpg", b"3", 1, 1, 224);
+        db.evict_above(2);
+        assert_eq!(db.row_count(), 2);
+    }
+
+    #[test]
+    fn failed_thumb_backs_off_until_file_changes() {
+        let now = Instant::now();
+        let path = PathBuf::from("C:\\x\\bad.jpg");
+        let mut failed = HashMap::new();
+        failed.insert(path.clone(), (now, 10, 100));
+        assert!(should_skip_failed(
+            &failed,
+            &path,
+            (10, 100),
+            now + Duration::from_secs(5)
+        ));
+        assert!(!should_skip_failed(
+            &failed,
+            &path,
+            (11, 100),
+            now + Duration::from_secs(5)
+        ));
+        assert!(!should_skip_failed(
+            &failed,
+            &path,
+            (10, 100),
+            now + Duration::from_secs(31)
+        ));
     }
 }

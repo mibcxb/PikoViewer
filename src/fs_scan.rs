@@ -5,9 +5,49 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use crate::archive::ArchiveService;
 use crate::media::is_media_ext;
 use crate::model::SortType;
-use crate::paths::is_archive_ext;
+use crate::paths::{is_archive_ext, split_archive};
+
+use crossbeam_channel::{Receiver as XReceiver, Sender as XSender};
+
+pub(crate) struct ScanRequest {
+    pub(crate) dir: PathBuf,
+    pub(crate) generation: u64,
+}
+
+pub(crate) struct ScanResult {
+    pub(crate) dir: PathBuf,
+    pub(crate) generation: u64,
+    pub(crate) files: Vec<PathBuf>,
+    pub(crate) dirs: HashSet<PathBuf>,
+}
+
+pub(crate) fn spawn_scan_worker(
+    req: XReceiver<ScanRequest>,
+    res: XSender<ScanResult>,
+    archive: ArchiveService,
+) {
+    std::thread::Builder::new()
+        .name("scan-worker".into())
+        .spawn(move || {
+            while let Ok(r) = req.recv() {
+                let (files, dirs) = if let Some((archive_path, inner)) = split_archive(&r.dir) {
+                    archive.list_archive_dir(&archive_path, &inner)
+                } else {
+                    list_fs_dir(&r.dir)
+                };
+                let _ = res.send(ScanResult {
+                    dir: r.dir,
+                    generation: r.generation,
+                    files,
+                    dirs,
+                });
+            }
+        })
+        .ok();
+}
 
 #[cfg(windows)]
 fn has_hidden_or_system_attr(p: &Path) -> bool {

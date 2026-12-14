@@ -1,71 +1,291 @@
 //! Reading and listing zip/7z archives through virtual paths.
+//!
+//! All archive I/O runs on a single service thread. Callers send requests and
+//! wait for a reply, so open zip handles are never shared across threads.
 
-use std::collections::{HashMap, HashSet};
-use std::fs;
-use std::io::{Cursor, Read};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::fs::{self, File};
+use std::io::{Cursor, Read, Seek};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Sender as StdSender, channel};
+use std::thread;
+use std::time::{Duration, SystemTime};
+
+use crossbeam_channel::{Sender, unbounded};
 
 use crate::media::is_media_ext;
 use crate::paths::{ArcFormat, arc_format, archive_entry_path, is_archive_ext, split_archive};
 
-pub(crate) fn read_archive_bytes(archive: &Path) -> Option<Vec<u8>> {
-    if let Some((outer, inner)) = split_archive(archive) {
-        if inner.is_empty() {
-            fs::read(&outer).ok()
-        } else {
-            read_entry_bytes(&outer, &inner)
+type ListResult = (Vec<PathBuf>, HashSet<PathBuf>);
+
+enum ArchiveReq {
+    List {
+        archive: PathBuf,
+        inner: String,
+        reply: StdSender<ListResult>,
+    },
+    ReadPath {
+        path: PathBuf,
+        reply: StdSender<Option<Vec<u8>>>,
+    },
+}
+
+#[derive(Clone)]
+pub(crate) struct ArchiveService {
+    tx: Sender<ArchiveReq>,
+}
+
+impl ArchiveService {
+    pub(crate) fn new() -> Self {
+        let (tx, rx) = unbounded::<ArchiveReq>();
+        thread::Builder::new()
+            .name("archive-service".into())
+            .spawn(move || {
+                let mut store = Store::default();
+                while let Ok(req) = rx.recv() {
+                    match req {
+                        ArchiveReq::List {
+                            archive,
+                            inner,
+                            reply,
+                        } => {
+                            let r = store.list_archive_dir(&archive, &inner);
+                            let _ = reply.send(r);
+                        }
+                        ArchiveReq::ReadPath { path, reply } => {
+                            let r = store.read_entry_bytes_of_path(&path);
+                            let _ = reply.send(r);
+                        }
+                    }
+                }
+            })
+            .ok();
+        Self { tx }
+    }
+
+    pub(crate) fn list_archive_dir(&self, archive: &Path, inner: &str) -> ListResult {
+        let (tx, rx) = channel();
+        if self
+            .tx
+            .send(ArchiveReq::List {
+                archive: archive.to_path_buf(),
+                inner: inner.to_string(),
+                reply: tx,
+            })
+            .is_ok()
+            && let Ok(r) = rx.recv_timeout(Duration::from_secs(20))
+        {
+            return r;
         }
-    } else {
-        fs::read(archive).ok()
+        (Vec::new(), HashSet::new())
+    }
+
+    pub(crate) fn read_entry_bytes_of_path(&self, path: &Path) -> Option<Vec<u8>> {
+        let (tx, rx) = channel();
+        if self
+            .tx
+            .send(ArchiveReq::ReadPath {
+                path: path.to_path_buf(),
+                reply: tx,
+            })
+            .is_ok()
+        {
+            return rx.recv_timeout(Duration::from_secs(20)).ok().flatten();
+        }
+        None
     }
 }
 
-pub(crate) fn read_entry_bytes(archive: &Path, entry: &str) -> Option<Vec<u8>> {
-    match arc_format(archive)? {
-        ArcFormat::Zip => {
-            let bytes = read_archive_bytes(archive)?;
-            let mut z = zip::ZipArchive::new(Cursor::new(bytes)).ok()?;
-            let variants = [entry.to_string(), entry.replace('/', "\\")];
-            for v in variants.iter() {
-                if let Ok(mut f) = z.by_name(v) {
-                    let mut out = Vec::new();
-                    f.read_to_end(&mut out).ok()?;
-                    return Some(out);
+struct CachedZip {
+    len: u64,
+    mtime: u64,
+    zip: zip::ZipArchive<File>,
+}
+
+#[derive(Default)]
+struct Store {
+    /// Real filesystem zips only. Nested archives are parsed from bytes per request.
+    zips: HashMap<PathBuf, CachedZip>,
+    order: VecDeque<PathBuf>,
+}
+
+const MAX_NESTED_BYTES: u64 = 128 * 1024 * 1024;
+
+impl Store {
+    fn file_stamp(path: &Path) -> Option<(u64, u64)> {
+        let meta = fs::metadata(path).ok()?;
+        let mtime = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0);
+        Some((meta.len(), mtime))
+    }
+
+    fn list_archive_dir(&mut self, archive: &Path, inner: &str) -> ListResult {
+        let prefix = if inner.is_empty() {
+            String::new()
+        } else {
+            format!("{}/", inner.trim_end_matches('/'))
+        };
+        let list: Option<Vec<(String, bool, u64)>> = if archive.to_string_lossy().contains("!/") {
+            let Some(bytes) = self.read_archive_bytes(archive) else {
+                return (Vec::new(), HashSet::new());
+            };
+            let lossy = archive.to_string_lossy();
+            let format_path = Path::new(lossy.rsplit("!/").next().unwrap_or(""));
+            match arc_format(format_path) {
+                Some(ArcFormat::Zip) => list_zip_entries(Cursor::new(bytes), &prefix),
+                Some(ArcFormat::SevenZ) => list_7z_entries_from_bytes(&bytes, &prefix),
+                None => None,
+            }
+        } else {
+            match arc_format(archive) {
+                Some(ArcFormat::Zip) => self
+                    .with_zip(archive, |z| list_zip_entries_archive(z, &prefix))
+                    .flatten(),
+                Some(ArcFormat::SevenZ) => self
+                    .with_7z(archive, |r| {
+                        Some(list_7z_entries(&r.archive().files, &prefix))
+                    })
+                    .flatten(),
+                None => None,
+            }
+        };
+
+        let mut files: Vec<PathBuf> = Vec::new();
+        let mut dirs: HashSet<PathBuf> = HashSet::new();
+        if let Some(list) = list {
+            for (name, is_dir, _size) in list {
+                let p = archive_entry_path(archive, inner, &name);
+                if is_dir {
+                    dirs.insert(p);
+                } else if is_media_ext(&p) || is_archive_ext(&p) {
+                    files.push(p);
                 }
             }
+        }
+        (files, dirs)
+    }
+
+    fn read_entry_bytes(&mut self, archive: &Path, entry: &str) -> Option<Vec<u8>> {
+        if archive.to_string_lossy().contains("!/") {
+            let bytes = self.read_archive_bytes(archive)?;
+            let lossy = archive.to_string_lossy();
+            let format_path = Path::new(lossy.rsplit("!/").next().unwrap_or(""));
+            return match arc_format(format_path)? {
+                ArcFormat::Zip => read_zip_entry_from_bytes(bytes, entry),
+                ArcFormat::SevenZ => read_7z_file(&bytes, entry),
+            };
+        }
+        match arc_format(archive)? {
+            ArcFormat::Zip => self
+                .with_zip(archive, |z| read_zip_entry(z, entry))
+                .flatten(),
+            ArcFormat::SevenZ => self.with_7z(archive, |r| read_7z_entry(r, entry)).flatten(),
+        }
+    }
+
+    fn read_entry_bytes_of_path(&mut self, path: &Path) -> Option<Vec<u8>> {
+        let (archive, inner) = split_archive(path)?;
+        if inner.is_empty() {
             None
+        } else {
+            self.read_entry_bytes(&archive, &inner)
         }
-        ArcFormat::SevenZ => {
-            let bytes = read_archive_bytes(archive)?;
-            read_7z_file(&bytes, entry)
+    }
+
+    fn read_archive_bytes(&mut self, archive: &Path) -> Option<Vec<u8>> {
+        if let Some((outer, inner)) = split_archive(archive) {
+            if inner.is_empty() {
+                fs::read(&outer).ok()
+            } else {
+                let meta = fs::metadata(&outer).ok()?;
+                if meta.len() > MAX_NESTED_BYTES {
+                    return None;
+                }
+                self.read_entry_bytes(&outer, &inner)
+            }
+        } else {
+            fs::read(archive).ok()
         }
+    }
+
+    fn with_zip<R>(
+        &mut self,
+        archive: &Path,
+        f: impl FnOnce(&mut zip::ZipArchive<File>) -> R,
+    ) -> Option<R> {
+        let (len, mtime) = Self::file_stamp(archive)?;
+        let need_open = match self.zips.get(archive) {
+            Some(c) => c.len != len || c.mtime != mtime,
+            None => true,
+        };
+        if need_open {
+            let file = File::open(archive).ok()?;
+            let zip = zip::ZipArchive::new(file).ok()?;
+            self.zips
+                .insert(archive.to_path_buf(), CachedZip { len, mtime, zip });
+            self.order.retain(|p| p != archive);
+            self.order.push_back(archive.to_path_buf());
+            while self.order.len() > 4 {
+                if let Some(old) = self.order.pop_front() {
+                    self.zips.remove(&old);
+                }
+            }
+        } else {
+            // Refresh LRU position.
+            self.order.retain(|p| p != archive);
+            self.order.push_back(archive.to_path_buf());
+        }
+        let cached = self.zips.get_mut(archive)?;
+        Some(f(&mut cached.zip))
+    }
+
+    fn with_7z<R>(
+        &mut self,
+        archive: &Path,
+        f: impl FnOnce(&mut sevenz_rust::SevenZReader<File>) -> R,
+    ) -> Option<R> {
+        use sevenz_rust::{Password, SevenZReader};
+        let file = File::open(archive).ok()?;
+        let len = file.metadata().ok()?.len();
+        let mut reader = SevenZReader::new(file, len, Password::empty()).ok()?;
+        Some(f(&mut reader))
     }
 }
 
-pub(crate) fn read_7z_file(bytes: &[u8], entry: &str) -> Option<Vec<u8>> {
-    use sevenz_rust::{Password, SevenZReader};
-    let mut r =
-        SevenZReader::new(Cursor::new(bytes), bytes.len() as u64, Password::empty()).ok()?;
-    let mut out: Option<Vec<u8>> = None;
-    r.for_each_entries(|e, rd| {
-        if e.name == entry && !e.is_directory {
-            let mut v = Vec::new();
-            let _ = rd.read_to_end(&mut v);
-            out = Some(v);
-            Ok(false)
-        } else {
-            Ok(true)
-        }
-    })
-    .ok()?;
-    out
-}
-
-pub(crate) fn list_zip_entries<R: std::io::Read + std::io::Seek>(
-    source: R,
+fn list_zip_entries_archive(
+    z: &mut zip::ZipArchive<File>,
     prefix: &str,
 ) -> Option<Vec<(String, bool, u64)>> {
-    let mut z = zip::ZipArchive::new(source).ok()?;
+    let mut map: HashMap<String, (bool, u64)> = HashMap::new();
+    for i in 0..z.len() {
+        let e = z.by_index(i).ok()?;
+        let name = e.name().replace('\\', "/");
+        if !name.starts_with(prefix) {
+            continue;
+        }
+        let rest = &name[prefix.len()..];
+        if rest.is_empty() {
+            continue;
+        }
+        let comp = rest.split('/').next().unwrap_or("").to_string();
+        if comp.is_empty() {
+            continue;
+        }
+        let comp_is_dir = rest.contains('/') || rest.ends_with('/') || e.is_dir();
+        map.entry(comp).or_insert((comp_is_dir, e.size()));
+    }
+    Some(map.into_iter().map(|(n, (d, s))| (n, d, s)).collect())
+}
+
+pub(crate) fn list_zip_entries<R: Read + Seek>(
+    mut source: R,
+    prefix: &str,
+) -> Option<Vec<(String, bool, u64)>> {
+    let mut z = zip::ZipArchive::new(&mut source).ok()?;
     let mut map: HashMap<String, (bool, u64)> = HashMap::new();
     for i in 0..z.len() {
         let e = z.by_index(i).ok()?;
@@ -111,45 +331,74 @@ pub(crate) fn list_7z_entries(
     map.into_iter().map(|(n, (d, s))| (n, d, s)).collect()
 }
 
-pub(crate) fn list_archive_dir(archive: &Path, inner: &str) -> (Vec<PathBuf>, HashSet<PathBuf>) {
-    let prefix = if inner.is_empty() {
-        String::new()
-    } else {
-        format!("{}/", inner.trim_end_matches('/'))
-    };
-    let list: Option<Vec<(String, bool, u64)>> = match arc_format(archive) {
-        Some(ArcFormat::Zip) => {
-            read_archive_bytes(archive).and_then(|b| list_zip_entries(Cursor::new(b), &prefix))
-        }
-        Some(ArcFormat::SevenZ) => read_archive_bytes(archive).and_then(|b| {
-            use sevenz_rust::{Password, SevenZReader};
-            let r = SevenZReader::new(Cursor::new(&b), b.len() as u64, Password::empty()).ok()?;
-            Some(list_7z_entries(&r.archive().files, &prefix))
-        }),
-        None => None,
-    };
-    let mut files: Vec<PathBuf> = Vec::new();
-    let mut dirs: HashSet<PathBuf> = HashSet::new();
-    if let Some(list) = list {
-        for (name, is_dir, _size) in list {
-            let p = archive_entry_path(archive, inner, &name);
-            if is_dir {
-                dirs.insert(p);
-            } else if is_media_ext(&p) || is_archive_ext(&p) {
-                files.push(p);
-            }
-        }
-    }
-    (files, dirs)
+fn list_7z_entries_from_bytes(bytes: &[u8], prefix: &str) -> Option<Vec<(String, bool, u64)>> {
+    use sevenz_rust::{Password, SevenZReader};
+    let r = SevenZReader::new(Cursor::new(bytes), bytes.len() as u64, Password::empty()).ok()?;
+    Some(list_7z_entries(&r.archive().files, prefix))
 }
 
-pub(crate) fn read_entry_bytes_of_path(path: &Path) -> Option<Vec<u8>> {
-    let (archive, inner) = split_archive(path)?;
-    if inner.is_empty() {
-        None
-    } else {
-        read_entry_bytes(&archive, &inner)
+fn read_zip_entry(z: &mut zip::ZipArchive<File>, entry: &str) -> Option<Vec<u8>> {
+    let direct = z.by_name(entry).ok().map(|_| ());
+    if direct.is_some() {
+        let mut f = z.by_name(entry).ok()?;
+        let mut out = Vec::new();
+        f.read_to_end(&mut out).ok()?;
+        return Some(out);
     }
+    let alt = entry.replace('/', "\\");
+    let mut f = z.by_name(&alt).ok()?;
+    let mut out = Vec::new();
+    f.read_to_end(&mut out).ok()?;
+    Some(out)
+}
+
+fn read_zip_entry_from_bytes(bytes: Vec<u8>, entry: &str) -> Option<Vec<u8>> {
+    let mut z = zip::ZipArchive::new(Cursor::new(bytes)).ok()?;
+    let alt = entry.replace('/', "\\");
+    for name in [entry.to_string(), alt] {
+        if let Ok(mut f) = z.by_name(&name) {
+            let mut out = Vec::new();
+            f.read_to_end(&mut out).ok()?;
+            return Some(out);
+        }
+    }
+    None
+}
+
+fn read_7z_entry(reader: &mut sevenz_rust::SevenZReader<File>, entry: &str) -> Option<Vec<u8>> {
+    let mut out: Option<Vec<u8>> = None;
+    reader
+        .for_each_entries(|e, rd| {
+            if e.name == entry && !e.is_directory {
+                let mut v = Vec::new();
+                let _ = rd.read_to_end(&mut v);
+                out = Some(v);
+                Ok(false)
+            } else {
+                Ok(true)
+            }
+        })
+        .ok()?;
+    out
+}
+
+fn read_7z_file(bytes: &[u8], entry: &str) -> Option<Vec<u8>> {
+    use sevenz_rust::{Password, SevenZReader};
+    let mut r =
+        SevenZReader::new(Cursor::new(bytes), bytes.len() as u64, Password::empty()).ok()?;
+    let mut out: Option<Vec<u8>> = None;
+    r.for_each_entries(|e, rd| {
+        if e.name == entry && !e.is_directory {
+            let mut v = Vec::new();
+            let _ = rd.read_to_end(&mut v);
+            out = Some(v);
+            Ok(false)
+        } else {
+            Ok(true)
+        }
+    })
+    .ok()?;
+    out
 }
 
 #[cfg(test)]
@@ -173,7 +422,8 @@ mod tests {
             zw.finish().unwrap();
         }
 
-        let (files, dirs) = list_archive_dir(&zip_path, "");
+        let svc = ArchiveService::new();
+        let (files, dirs) = svc.list_archive_dir(&zip_path, "");
         assert!(dirs.iter().any(|p| p.to_string_lossy().contains("sub")));
         assert!(
             files
@@ -181,16 +431,22 @@ mod tests {
                 .any(|p| p.to_string_lossy().ends_with("root.jpg"))
         );
         assert_eq!(
-            read_entry_bytes(&zip_path, "sub/img.png").unwrap(),
+            svc.read_entry_bytes_of_path(&archive_entry_path(&zip_path, "sub", "img.png"))
+                .unwrap(),
             b"hello"
         );
 
-        let (inner_files, inner_dirs) = list_archive_dir(&zip_path, "sub");
+        let (inner_files, inner_dirs) = svc.list_archive_dir(&zip_path, "sub");
         assert!(inner_dirs.is_empty());
         assert!(
             inner_files
                 .iter()
                 .any(|p| p.to_string_lossy().ends_with("img.png"))
+        );
+        assert_eq!(
+            svc.read_entry_bytes_of_path(&archive_entry_path(&zip_path, "sub", "img.png"))
+                .unwrap(),
+            b"hello"
         );
     }
 }

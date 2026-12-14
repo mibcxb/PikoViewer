@@ -9,6 +9,8 @@ eframe = { version = "0.38", default-features = false, features = ["accesskit", 
 egui = "0.38"
 resvg = { version = "0.50", default-features = false }
 ab_glyph = "0.2"
+kamadak-exif = "0.6"
+dunce = "1"
 crossbeam-channel = "0.5"
 rusqlite = { version = "0.31", features = ["bundled"] }
 sha2 = "0.10"

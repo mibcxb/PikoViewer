@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use egui::{ColorImage, TextureHandle};
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) enum SortType {
     FileName,
     FileLength,
@@ -52,30 +52,67 @@ impl GridSize {
     }
 }
 
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DecodeError {
+    Unsupported,
+    Io,
+    Decode,
+    TooLarge,
+    NotFound,
+}
+
+impl DecodeError {
+    pub(crate) fn message(self) -> &'static str {
+        match self {
+            DecodeError::Unsupported => "Unsupported format",
+            DecodeError::Io => "Cannot read file",
+            DecodeError::Decode => "Cannot decode image",
+            DecodeError::TooLarge => "Image too large",
+            DecodeError::NotFound => "File not found",
+        }
+    }
+}
+
 pub(crate) enum Work {
-    Thumb(PathBuf),
-    Full(PathBuf),
-    Gif(PathBuf),
+    Thumb {
+        path: PathBuf,
+        request_id: u64,
+        generation: u64,
+    },
+    Full {
+        path: PathBuf,
+        request_id: u64,
+    },
+    Gif {
+        path: PathBuf,
+        request_id: u64,
+    },
 }
 
 pub(crate) enum WorkResult {
     Thumb {
         path: PathBuf,
-        img: Option<ColorImage>,
+        request_id: u64,
+        generation: u64,
+        img: Result<ColorImage, DecodeError>,
     },
     Full {
         path: PathBuf,
-        img: Option<ColorImage>,
+        request_id: u64,
+        img: Result<ColorImage, DecodeError>,
         w: usize,
         h: usize,
     },
     Preview {
         path: PathBuf,
-        img: Option<ColorImage>,
+        request_id: u64,
+        img: Result<ColorImage, DecodeError>,
     },
     Gif {
         path: PathBuf,
-        frames: Option<Vec<(Duration, ColorImage)>>,
+        request_id: u64,
+        frames: Result<Vec<(Duration, ColorImage)>, DecodeError>,
     },
 }
 
@@ -85,4 +122,5 @@ pub(crate) struct GifAnim {
     pub(crate) since_start: Duration,
     pub(crate) last_tick: Instant,
     pub(crate) tex: Option<TextureHandle>,
+    pub(crate) drawn_idx: Option<usize>,
 }

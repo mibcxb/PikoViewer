@@ -88,6 +88,27 @@ pub(crate) fn fs_path_components(p: &Path) -> Vec<PathBuf> {
     parts
 }
 
+/// Normalize a path for cache keys: resolve when possible and strip Windows `\\?\`.
+pub(crate) fn normalize_path(p: &Path) -> PathBuf {
+    match dunce::canonicalize(p) {
+        Ok(c) => strip_verbatim(&c),
+        Err(_) => strip_verbatim(p),
+    }
+}
+
+pub(crate) fn strip_verbatim(p: &Path) -> PathBuf {
+    let s = p.to_string_lossy();
+    if let Some(rest) = s.strip_prefix(r"\\?\") {
+        if rest.len() >= 2 && rest.as_bytes().get(1) == Some(&b':') {
+            return PathBuf::from(rest);
+        }
+        if let Some(unc) = rest.strip_prefix("UNC\\") {
+            return PathBuf::from(format!(r"\\{}", unc));
+        }
+    }
+    p.to_path_buf()
+}
+
 /// Breadcrumb components for a filesystem directory or an archive entry.
 pub(crate) fn path_components(current_dir: &Path) -> Vec<PathBuf> {
     if let Some((archive, inner)) = split_archive(current_dir) {
@@ -170,6 +191,22 @@ mod tests {
                 PathBuf::from(r"C:\pics\a.zip!/"),
                 PathBuf::from(r"C:\pics\a.zip!/sub"),
             ]
+        );
+    }
+
+    #[test]
+    fn strip_verbatim_removes_windows_prefix() {
+        assert_eq!(
+            strip_verbatim(Path::new(r"\\?\C:\pics\a.jpg")),
+            PathBuf::from(r"C:\pics\a.jpg")
+        );
+        assert_eq!(
+            strip_verbatim(Path::new(r"\\?\UNC\srv\share\a.jpg")),
+            PathBuf::from(r"\\srv\share\a.jpg")
+        );
+        assert_eq!(
+            strip_verbatim(Path::new(r"C:\pics\a.jpg")),
+            PathBuf::from(r"C:\pics\a.jpg")
         );
     }
 }

@@ -21,15 +21,19 @@ use media::video::{VideoCmd, VideoEvent, VideoUiState, format_ts, video_worker};
 use media::{is_gif, is_media_ext, is_video_ext};
 
 mod archive;
-use archive::list_archive_dir;
+use archive::ArchiveService;
 
 mod fs_scan;
-use fs_scan::{hidden_or_system, home_dir, list_fs_dir, name_key, sort_files};
+use fs_scan::{
+    ScanRequest, ScanResult, hidden_or_system, home_dir, name_key, sort_files, spawn_scan_worker,
+};
 
 mod decode;
 
 mod thumbnail;
-use thumbnail::{MAX_THUMB_CACHE, ThumbDb, db_path, spawn_preview_worker, spawn_workers};
+use thumbnail::{
+    MAX_THUMB_CACHE, ThumbDb, db_path, should_skip_failed, spawn_preview_worker, spawn_workers,
+};
 
 mod ui;
 use ui::tokens::{dark, light};
@@ -69,6 +73,9 @@ macro_rules! dbg_info {
 struct Smoke {
     path: PathBuf,
     scale: f32,
+    open_single: bool,
+    open_archive: bool,
+    opened: bool,
     scale_applied: bool,
     idle_frames: u32,
     requested: bool,
@@ -92,23 +99,32 @@ struct ImageBrowser {
     subdirs: HashMap<PathBuf, Vec<PathBuf>>,
     work_tx: XSender<Work>,
     work_rx: XReceiver<WorkResult>,
-    prev_tx: XSender<PathBuf>,
+    prev_tx: XSender<(PathBuf, u64)>,
     prev_rx: XReceiver<WorkResult>,
     _db: Option<Arc<ThumbDb>>,
-    thumb_pending: HashSet<PathBuf>,
+    thumb_pending: HashMap<PathBuf, u64>,
+    thumb_failed: HashMap<PathBuf, (Instant, u64, u64)>,
     thumb_order: VecDeque<PathBuf>,
-    full_pending: HashSet<PathBuf>,
+    full_pending: HashMap<PathBuf, u64>,
     previews: HashMap<PathBuf, TextureHandle>,
-    preview_pending: HashSet<PathBuf>,
+    preview_pending: HashMap<PathBuf, u64>,
     gif: Option<GifAnim>,
     gif_path: Option<PathBuf>,
-    gif_pending: HashSet<PathBuf>,
+    gif_pending: HashMap<PathBuf, u64>,
     video: Option<VideoUiState>,
     video_open_pending: Option<PathBuf>,
     smoke: Option<Smoke>,
     video_scrub: Option<f64>,
     video_cmd_tx: XSender<VideoCmd>,
     video_ev_rx: XReceiver<VideoEvent>,
+    video_seq: u64,
+    next_request: u64,
+    dir_gen: u64,
+    scan_tx: XSender<ScanRequest>,
+    scan_rx: XReceiver<ScanResult>,
+    scanning: bool,
+    preview_order: VecDeque<PathBuf>,
+    toast: Option<(String, Instant)>,
 }
 
 impl ImageBrowser {
@@ -118,14 +134,19 @@ impl ImageBrowser {
         ui::theme::install_theme(ctx);
         let icons = ui::theme::install_icons(ctx);
 
+        let archive = ArchiveService::new();
         let (req_tx, req_rx) = unbounded();
         let (res_tx, res_rx) = unbounded();
         let db = ThumbDb::open(&db_path()).map(Arc::new);
-        spawn_workers(req_rx, res_tx, 4, db.clone());
+        spawn_workers(req_rx, res_tx, 4, db.clone(), archive.clone());
 
         let (prev_tx, prev_rx) = unbounded();
         let (prev_res_tx, prev_res_rx) = unbounded();
-        spawn_preview_worker(prev_rx, prev_res_tx);
+        spawn_preview_worker(prev_rx, prev_res_tx, archive.clone());
+
+        let (scan_tx, scan_req_rx) = unbounded();
+        let (scan_res_tx, scan_res_rx) = unbounded();
+        spawn_scan_worker(scan_req_rx, scan_res_tx, archive.clone());
 
         let (video_cmd_tx, video_cmd_rx) = unbounded();
         let (video_ev_tx, video_ev_rx) = unbounded();
@@ -165,20 +186,29 @@ impl ImageBrowser {
             prev_tx,
             prev_rx: prev_res_rx,
             _db: db,
-            thumb_pending: HashSet::new(),
+            thumb_pending: HashMap::new(),
+            thumb_failed: HashMap::new(),
             thumb_order: VecDeque::new(),
-            full_pending: HashSet::new(),
+            full_pending: HashMap::new(),
             previews: HashMap::new(),
-            preview_pending: HashSet::new(),
+            preview_pending: HashMap::new(),
             gif: None,
             gif_path: None,
-            gif_pending: HashSet::new(),
+            gif_pending: HashMap::new(),
             video: None,
             video_open_pending: None,
             smoke: None,
             video_scrub: None,
             video_cmd_tx,
             video_ev_rx,
+            video_seq: 0,
+            next_request: 0,
+            dir_gen: 0,
+            scan_tx,
+            scan_rx: scan_res_rx,
+            scanning: false,
+            preview_order: VecDeque::new(),
+            toast: None,
         };
         b.rebuild_drives();
         b.refresh_dir();
@@ -204,36 +234,25 @@ impl ImageBrowser {
     }
 
     fn refresh_dir(&mut self) {
-        if let Some((archive, inner)) = split_archive(&self.current_dir) {
-            let (files, dirs) = list_archive_dir(&archive, &inner);
-            self.view_dirs = dirs;
-            self.view_files = files;
-        } else {
-            let (files, dirs) = list_fs_dir(&self.current_dir);
-            self.view_dirs = dirs;
-            self.view_files = files;
-        }
-        for d in &self.view_dirs {
-            self.view_files.push(d.clone());
-        }
-        self.sort_files();
-        dbg_info!(
-            "refresh: dir={:?} files={} dirs={}",
-            self.current_dir,
-            self.view_files.len(),
-            self.view_dirs.len()
-        );
-        if let Some(sel) = &self.selected
-            && !self.view_files.contains(sel)
-        {
-            self.selected = None;
-        }
+        self.dir_gen += 1;
+        self.scanning = true;
+        self.view_files.clear();
+        self.view_dirs.clear();
+        self.selected = None;
         self.full = None;
         self.full_pending.clear();
         self.preview_pending.clear();
         self.previews.clear();
+        self.preview_order.clear();
         self.reset_gif();
         self.reset_video();
+        let generation = self.dir_gen;
+        let dir = self.current_dir.clone();
+        let _ = self.scan_tx.send(ScanRequest {
+            dir: dir.clone(),
+            generation,
+        });
+        dbg_info!("scan request: dir={:?} generation={}", dir, generation);
     }
 
     fn refresh_all(&mut self) {
@@ -241,10 +260,12 @@ impl ImageBrowser {
         self.thumbs.clear();
         self.thumb_order.clear();
         self.thumb_pending.clear();
+        self.thumb_failed.clear();
         self.full = None;
         self.full_pending.clear();
         self.preview_pending.clear();
         self.previews.clear();
+        self.preview_order.clear();
         self.rebuild_drives();
         self.refresh_dir();
     }
@@ -332,18 +353,48 @@ impl ImageBrowser {
             .collect()
     }
 
+    fn next_id(&mut self) -> u64 {
+        self.next_request += 1;
+        self.next_request
+    }
+
+    fn thumb_stamp(path: &Path) -> (u64, u64) {
+        let Ok(meta) = fs::metadata(path) else {
+            return (0, 0);
+        };
+        let mtime = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0);
+        (mtime, meta.len())
+    }
+
     fn request_thumbs(&mut self, files: &[PathBuf], ctx: &egui::Context) {
         const MAX_OUT: usize = 24;
+        let now = Instant::now();
+        let generation = self.dir_gen;
         let mut sent = 0;
         for f in files {
             if self.thumb_pending.len() >= MAX_OUT {
                 break;
             }
-            if !self.thumbs.contains_key(f) && !self.thumb_pending.contains(f) {
-                self.thumb_pending.insert(f.clone());
-                let _ = self.work_tx.send(Work::Thumb(f.clone()));
-                sent += 1;
+            if self.thumbs.contains_key(f) || self.thumb_pending.contains_key(f) {
+                continue;
             }
+            let (mtime, size) = Self::thumb_stamp(f);
+            if should_skip_failed(&self.thumb_failed, f, (mtime, size), now) {
+                continue;
+            }
+            let id = self.next_id();
+            self.thumb_pending.insert(f.clone(), id);
+            let _ = self.work_tx.send(Work::Thumb {
+                path: f.clone(),
+                request_id: id,
+                generation,
+            });
+            sent += 1;
         }
         if sent > 0 {
             ctx.request_repaint();
@@ -373,62 +424,133 @@ impl ImageBrowser {
 
     fn handle_result(&mut self, ctx: &egui::Context, r: WorkResult) {
         match r {
-            WorkResult::Thumb { path, img } => {
-                self.thumb_pending.remove(&path);
-                if let Some(ci) = img
-                    && self.parent_is_current(&path)
-                    && !self.thumbs.contains_key(&path)
-                {
-                    if self.thumbs.len() >= MAX_THUMB_CACHE
-                        && let Some(old) = self.thumb_order.pop_front()
-                    {
-                        self.thumbs.remove(&old);
+            WorkResult::Thumb {
+                path,
+                request_id,
+                generation,
+                img,
+            } => {
+                let current = self.thumb_pending.get(&path) == Some(&request_id);
+                if current {
+                    self.thumb_pending.remove(&path);
+                }
+                if generation != self.dir_gen || !current {
+                    return;
+                }
+                match img {
+                    Ok(ci) => {
+                        self.thumb_failed.remove(&path);
+                        if self.parent_is_current(&path) && !self.thumbs.contains_key(&path) {
+                            if self.thumbs.len() >= MAX_THUMB_CACHE
+                                && let Some(old) = self.thumb_order.pop_front()
+                            {
+                                self.thumbs.remove(&old);
+                            }
+                            let tex = ctx.load_texture(
+                                format!("thumb:{}", path.to_string_lossy()),
+                                ci,
+                                TextureOptions::LINEAR,
+                            );
+                            self.thumbs.insert(path.clone(), tex);
+                            self.thumb_order.push_back(path);
+                            ctx.request_repaint();
+                        }
                     }
-                    let tex = ctx.load_texture(
-                        path.to_string_lossy().to_string(),
-                        ci,
-                        TextureOptions::LINEAR,
-                    );
-                    self.thumbs.insert(path.clone(), tex);
-                    self.thumb_order.push_back(path);
+                    Err(_) => {
+                        let (mtime, size) = Self::thumb_stamp(&path);
+                        self.thumb_failed
+                            .insert(path, (Instant::now(), mtime, size));
+                    }
                 }
             }
-            WorkResult::Full { path, img, w, h } => {
-                self.full_pending.remove(&path);
-                if let Some(ci) = img {
-                    let tex = ctx.load_texture(
-                        format!("full:{}", path.to_string_lossy()),
-                        ci,
-                        TextureOptions::LINEAR,
-                    );
-                    self.full = Some((path, tex, (w, h)));
+            WorkResult::Full {
+                path,
+                request_id,
+                img,
+                w,
+                h,
+            } => {
+                let current = self.full_pending.get(&path) == Some(&request_id);
+                if current {
+                    self.full_pending.remove(&path);
+                }
+                if !current || self.view_image.as_deref() != Some(path.as_path()) {
+                    return;
+                }
+                match img {
+                    Ok(ci) => {
+                        let tex = ctx.load_texture(
+                            format!("full:{}", path.to_string_lossy()),
+                            ci,
+                            TextureOptions::LINEAR,
+                        );
+                        self.full = Some((path, tex, (w, h)));
+                        ctx.request_repaint();
+                    }
+                    Err(e) => {
+                        self.full = None;
+                        self.toast = Some((e.message().to_string(), Instant::now()));
+                    }
                 }
             }
-            WorkResult::Preview { path, img } => {
-                self.preview_pending.remove(&path);
-                if let Some(ci) = img {
-                    if self.previews.len() >= 8 {
-                        self.previews.clear();
+            WorkResult::Preview {
+                path,
+                request_id,
+                img,
+            } => {
+                let current = self.preview_pending.get(&path) == Some(&request_id);
+                if current {
+                    self.preview_pending.remove(&path);
+                }
+                if !current {
+                    return;
+                }
+                if let Ok(ci) = img {
+                    if self.previews.len() >= 16
+                        && let Some(old) = self.preview_order.pop_front()
+                    {
+                        self.previews.remove(&old);
                     }
                     let tex = ctx.load_texture(
                         format!("prev:{}", path.to_string_lossy()),
                         ci,
                         TextureOptions::LINEAR,
                     );
-                    self.previews.insert(path, tex);
+                    self.previews.insert(path.clone(), tex);
+                    self.preview_order.push_back(path);
+                    ctx.request_repaint();
                 }
             }
-            WorkResult::Gif { path, frames } => {
-                self.gif_pending.remove(&path);
-                if let Some(frames) = frames {
-                    self.gif_path = Some(path);
-                    self.gif = Some(GifAnim {
-                        frames,
-                        idx: 0,
-                        since_start: Duration::ZERO,
-                        last_tick: Instant::now(),
-                        tex: None,
-                    });
+            WorkResult::Gif {
+                path,
+                request_id,
+                frames,
+            } => {
+                let current = self.gif_pending.get(&path) == Some(&request_id);
+                if current {
+                    self.gif_pending.remove(&path);
+                }
+                if !current || self.view_image.as_deref() != Some(path.as_path()) {
+                    return;
+                }
+                match frames {
+                    Ok(frames) => {
+                        self.gif_path = Some(path);
+                        self.gif = Some(GifAnim {
+                            frames,
+                            idx: 0,
+                            since_start: Duration::ZERO,
+                            last_tick: Instant::now(),
+                            tex: None,
+                            drawn_idx: None,
+                        });
+                        ctx.request_repaint();
+                    }
+                    Err(e) => {
+                        self.gif = None;
+                        self.gif_path = None;
+                        self.toast = Some((e.message().to_string(), Instant::now()));
+                    }
                 }
             }
         }
@@ -437,9 +559,60 @@ impl ImageBrowser {
     fn reset_gif(&mut self) {
         self.gif = None;
         self.gif_path = None;
+        self.gif_pending.clear();
     }
 
     fn poll_worker(&mut self, ctx: &egui::Context) {
+        while let Ok(sr) = self.scan_rx.try_recv() {
+            if sr.generation == self.dir_gen && sr.dir == self.current_dir {
+                self.scanning = false;
+                self.view_dirs = sr.dirs;
+                self.view_files = sr.files;
+                for d in &self.view_dirs {
+                    self.view_files.push(d.clone());
+                }
+                self.sort_files();
+                if let Some(sel) = &self.selected
+                    && !self.view_files.contains(sel)
+                {
+                    self.selected = None;
+                }
+                dbg_info!(
+                    "scan result: dir={:?} files={} dirs={}",
+                    sr.dir,
+                    self.view_files.len(),
+                    self.view_dirs.len()
+                );
+                if let Some((false, open_archive, open_single)) = self
+                    .smoke
+                    .as_ref()
+                    .map(|s| (s.opened, s.open_archive, s.open_single))
+                {
+                    if let Some(smoke) = &mut self.smoke {
+                        smoke.opened = true;
+                    }
+                    if open_archive {
+                        if let Some(archive) = self
+                            .view_files
+                            .iter()
+                            .find(|p| is_archive_ext(p) && !is_archive_entry(p))
+                            .cloned()
+                        {
+                            self.enter_archive(&archive);
+                        }
+                    } else if open_single
+                        && let Some(p) = self
+                            .view_files
+                            .iter()
+                            .find(|p| !self.view_dirs.contains(*p) && is_media_ext(p))
+                            .cloned()
+                    {
+                        self.view_image = Some(p);
+                    }
+                }
+                ctx.request_repaint();
+            }
+        }
         let mut n = 0;
         while n < 16 {
             match self.work_rx.try_recv() {
@@ -460,7 +633,8 @@ impl ImageBrowser {
                 Err(_) => break,
             }
         }
-        if !self.thumb_pending.is_empty()
+        if self.scanning
+            || !self.thumb_pending.is_empty()
             || !self.full_pending.is_empty()
             || !self.preview_pending.is_empty()
             || !self.gif_pending.is_empty()
@@ -473,11 +647,15 @@ impl ImageBrowser {
         while let Ok(ev) = self.video_ev_rx.try_recv() {
             match ev {
                 VideoEvent::Opened {
+                    seq,
                     w,
                     h,
                     duration_ms,
                     fps,
                 } => {
+                    if seq != self.video_seq {
+                        continue;
+                    }
                     if let Some(v) = &mut self.video {
                         v.width = w;
                         v.height = h;
@@ -488,21 +666,30 @@ impl ImageBrowser {
                     }
                     ctx.request_repaint();
                 }
-                VideoEvent::Frame { img, pos_ms } => {
+                VideoEvent::Frame { seq, img, pos_ms } => {
+                    if seq != self.video_seq {
+                        continue;
+                    }
                     if let Some(v) = &mut self.video {
                         v.frame = Some(img);
                         v.pos_ms = pos_ms;
                     }
                     ctx.request_repaint();
                 }
-                VideoEvent::End => {
+                VideoEvent::End { seq } => {
+                    if seq != self.video_seq {
+                        continue;
+                    }
                     if let Some(v) = &mut self.video {
                         v.playing = false;
                         v.pos_ms = v.duration_ms;
                     }
                     ctx.request_repaint();
                 }
-                VideoEvent::Error(msg) => {
+                VideoEvent::Error { seq, msg } => {
+                    if seq != self.video_seq {
+                        continue;
+                    }
                     if let Some(v) = &mut self.video {
                         v.failed = Some(msg);
                         v.playing = false;
@@ -522,10 +709,12 @@ impl ImageBrowser {
         let _ = self.video_cmd_tx.send(VideoCmd::Close);
         self.video = None;
         self.video_open_pending = None;
+        self.video_seq = 0;
     }
 
     fn maybe_smoke(&mut self, ctx: &egui::Context) {
-        let pending = !self.thumb_pending.is_empty()
+        let pending = self.scanning
+            || !self.thumb_pending.is_empty()
             || !self.preview_pending.is_empty()
             || !self.full_pending.is_empty()
             || !self.gif_pending.is_empty()
@@ -577,7 +766,7 @@ impl ImageBrowser {
         let media: Vec<PathBuf> = self
             .view_files
             .iter()
-            .filter(|f| !self.view_dirs.contains(*f))
+            .filter(|f| !self.view_dirs.contains(*f) && is_media_ext(f))
             .cloned()
             .collect();
         if media.is_empty() {
@@ -934,6 +1123,14 @@ impl ImageBrowser {
                             Color32::WHITE,
                         );
                     }
+                } else if self.thumb_failed.contains_key(f) {
+                    ui.painter().text(
+                        img_rect.center(),
+                        Align2::CENTER_CENTER,
+                        "Failed",
+                        FontId::proportional(12.0),
+                        light::DANGER,
+                    );
                 } else {
                     ui.painter().text(
                         img_rect.center(),
@@ -994,6 +1191,13 @@ impl ImageBrowser {
     }
 
     fn thumbnail_grid(&mut self, ui: &mut egui::Ui) {
+        if self.scanning {
+            ui.centered_and_justified(|ui| {
+                ui.spinner();
+                ui.label("Loading...");
+            });
+            return;
+        }
         let files = self.filtered_files();
         if files.is_empty() {
             ui.centered_and_justified(|ui| {
@@ -1150,9 +1354,10 @@ impl ImageBrowser {
             } else if let Some(t) = thumb {
                 self.draw_fitted_in(ui, &t, inner);
             } else {
-                if !self.preview_pending.contains(&sel) {
-                    self.preview_pending.insert(sel.clone());
-                    let _ = self.prev_tx.send(sel.clone());
+                if !self.preview_pending.contains_key(&sel) {
+                    let id = self.next_id();
+                    self.preview_pending.insert(sel.clone(), id);
+                    let _ = self.prev_tx.send((sel.clone(), id));
                     ui.ctx().request_repaint();
                 }
                 painter.text(
@@ -1175,7 +1380,12 @@ impl ImageBrowser {
             .map(|v| v.path != *sel || (v.width == 0 && v.frame.is_none()))
             .unwrap_or(true);
         if need_open && self.video_open_pending.as_deref() != Some(sel.as_path()) {
-            let _ = self.video_cmd_tx.send(VideoCmd::Open(sel.clone()));
+            let seq = self.next_id();
+            self.video_seq = seq;
+            let _ = self.video_cmd_tx.send(VideoCmd::Open {
+                path: sel.clone(),
+                seq,
+            });
             self.video = Some(VideoUiState {
                 path: sel.clone(),
                 width: 0,
@@ -1387,10 +1597,14 @@ impl ImageBrowser {
 
     fn play_gif(&mut self, ui: &mut egui::Ui, path: &Path) {
         if self.gif_path.as_deref() != Some(path) || self.gif.is_none() {
-            if !self.gif_pending.contains(path) {
-                self.gif_pending.insert(path.to_path_buf());
+            if !self.gif_pending.contains_key(path) {
+                let id = self.next_id();
+                self.gif_pending.insert(path.to_path_buf(), id);
                 dbg_info!("request gif decode {:?}", path);
-                let _ = self.work_tx.send(Work::Gif(path.to_path_buf()));
+                let _ = self.work_tx.send(Work::Gif {
+                    path: path.to_path_buf(),
+                    request_id: id,
+                });
                 ui.ctx().request_repaint();
             }
             ui.centered_and_justified(|ui| {
@@ -1420,13 +1634,22 @@ impl ImageBrowser {
             }
             let ci = anim.frames[anim.idx].1.clone();
             let next = anim.frames[anim.idx].0;
-            let tex = ui.ctx().load_texture(
-                format!("gif-frame-{}", anim.idx),
-                ci,
-                TextureOptions::LINEAR,
-            );
-            let id = tex.id();
-            anim.tex = Some(tex);
+            let idx = anim.idx;
+            let id = if let Some(tex) = &mut anim.tex {
+                if anim.drawn_idx != Some(idx) {
+                    tex.set(ci, TextureOptions::LINEAR);
+                    anim.drawn_idx = Some(idx);
+                }
+                tex.id()
+            } else {
+                let tex = ui
+                    .ctx()
+                    .load_texture("gif-frame", ci, TextureOptions::LINEAR);
+                let id = tex.id();
+                anim.tex = Some(tex);
+                anim.drawn_idx = Some(idx);
+                id
+            };
             (id, next, n)
         };
         ui.ctx().request_repaint_after(
@@ -1485,7 +1708,12 @@ impl ImageBrowser {
         if need_open {
             if self.video_open_pending.as_deref() != Some(path) {
                 dbg_info!("request video open {:?}", path);
-                let _ = self.video_cmd_tx.send(VideoCmd::Open(path.to_path_buf()));
+                let seq = self.next_id();
+                self.video_seq = seq;
+                let _ = self.video_cmd_tx.send(VideoCmd::Open {
+                    path: path.to_path_buf(),
+                    seq,
+                });
                 self.video = Some(VideoUiState {
                     path: path.to_path_buf(),
                     width: 0,
@@ -1637,9 +1865,13 @@ impl ImageBrowser {
             .as_ref()
             .map(|(p, _, _)| p != path)
             .unwrap_or(true);
-        if needs_full && !self.full_pending.contains(path) {
-            self.full_pending.insert(path.to_path_buf());
-            let _ = self.work_tx.send(Work::Full(path.to_path_buf()));
+        if needs_full && !self.full_pending.contains_key(path) {
+            let id = self.next_id();
+            self.full_pending.insert(path.to_path_buf(), id);
+            let _ = self.work_tx.send(Work::Full {
+                path: path.to_path_buf(),
+                request_id: id,
+            });
             ui.ctx().request_repaint();
         }
         let loaded = match &self.full {
@@ -1699,7 +1931,7 @@ impl ImageBrowser {
                 let files = self.view_files.clone();
                 let mut request: Vec<PathBuf> = Vec::new();
                 for f in &files {
-                    if !self.thumbs.contains_key(f) && !self.thumb_pending.contains(f) {
+                    if !self.thumbs.contains_key(f) && !self.thumb_pending.contains_key(f) {
                         request.push(f.clone());
                     }
                 }
@@ -1885,6 +2117,25 @@ impl eframe::App for ImageBrowser {
                 self.thumbnail_grid(ui);
             }
         });
+        if let Some((msg, when)) = self.toast.clone() {
+            if when.elapsed() < Duration::from_secs(3) {
+                egui::Area::new(egui::Id::unique("toast"))
+                    .anchor(Align2::RIGHT_BOTTOM, egui::vec2(-16.0, -40.0))
+                    .order(egui::Order::Foreground)
+                    .show(&ctx, |ui| {
+                        egui::Frame::default()
+                            .fill(dark::PANEL)
+                            .corner_radius(10)
+                            .inner_margin(egui::Margin::symmetric(14, 10))
+                            .show(ui, |ui| {
+                                ui.label(egui::RichText::new(msg).color(dark::TEXT).size(12.0));
+                            });
+                    });
+                ctx.request_repaint_after(Duration::from_millis(200));
+            } else {
+                self.toast = None;
+            }
+        }
         self.maybe_smoke(&ctx);
     }
 }
@@ -1945,28 +2196,13 @@ fn main() -> eframe::Result {
                 app.current_dir = p;
                 app.refresh_dir();
             }
-            if smoke_archive {
-                if let Some(archive) = app
-                    .view_files
-                    .iter()
-                    .find(|p| is_archive_ext(p) && !is_archive_entry(p))
-                    .cloned()
-                {
-                    app.enter_archive(&archive);
-                }
-            } else if smoke_single
-                && let Some(p) = app
-                    .view_files
-                    .iter()
-                    .find(|p| !app.view_dirs.contains(*p))
-                    .cloned()
-            {
-                app.view_image = Some(p);
-            }
             if let Some(path) = smoke_out {
                 app.smoke = Some(Smoke {
                     path,
                     scale: smoke_scale,
+                    open_single: smoke_single,
+                    open_archive: smoke_archive,
+                    opened: false,
                     scale_applied: false,
                     idle_frames: 0,
                     requested: false,
