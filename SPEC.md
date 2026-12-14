@@ -1,8 +1,8 @@
 # rImageViewer 软件规格说明书
 
-> 版本:0.1.0  
-> 文档状态:正式版  
-> 最后更新:2026-08-25
+> 版本:0.2.0-dev  
+> 文档状态:改版中（M0 完成）  
+> 最后更新:2026-12-14
 
 ---
 
@@ -10,8 +10,15 @@
 
 rImageViewer 是一个基于 **Rust + egui/eframe** 开发的跨平台图片浏览器,采用**类 FastStone** 布局(左侧目录树 + 右侧缩略图网格 + 底部预览)。除图片浏览外,还支持 **GIF 动画、视频播放、zip/7z 压缩包浏览** 等扩展能力。
 
-- **技术栈**:Rust(edition 2024)、egui 0.29(即时模式 GUI)、image 0.25(图像编解码)、rusqlite(SQLite 缩略图缓存)、zip / sevenz-rust(压缩包)、FFmpeg CLI(视频)。
+- **技术栈**:Rust(edition 2024)、egui/eframe 0.38(glow 渲染)、image 0.25(图像编解码)、rusqlite(SQLite 缩略图缓存)、zip / sevenz-rust(压缩包)、resvg(图标栅格化)、FFmpeg CLI(视频)。
 - **跨平台**:Windows / macOS / Linux 均可编译运行;无 JVM 等运行时依赖,单可执行文件分发。
+
+### 1.1 当前工程状态（M0，2026-12-14）
+
+- 代码已拆分为 `paths` / `model` / `archive` / `decode` / `thumbnail` / `media` / `ui` 模块，入口仍为 `main.rs` 的 UI 编排。
+- 11 个单元测试覆盖虚拟路径、zip 读取、缩略图尺寸、SQLite 往返、隐藏文件规则、设计 token 对比度。
+- egui/eframe 已升级到 0.38.0；因上游 wgpu 30 依赖冲突，当前使用 glow 渲染。
+- 设计 token 与对比度基线已建立；深色看图主题和完整 UI 重做在阶段 2/4。
 
 ---
 
@@ -80,7 +87,7 @@ rImageViewer 是一个基于 **Rust + egui/eframe** 开发的跨平台图片浏�
 | 缩略图解码 | 3000×2000 PNG ≈20ms;6000×4000 JPEG ≈78ms(进程内实测) |
 | 解码并发 | 4 个并行解码 worker + 独立预览/视频线程 |
 | 磁盘缓存 | SQLite 持久化,避免重复解码 |
-| 二进制体积 | Windows release 约 8.7MB(含 LTO) |
+| 二进制体积 | Windows release 约 13.7MB(含 LTO;egui 0.38 + glow + resvg) |
 | 跨平台 | Windows / macOS / Linux;无运行时依赖(视频需系统 FFmpeg) |
 
 ---
@@ -196,7 +203,9 @@ CREATE TABLE IF NOT EXISTS thumb_cache (
 
 ### 5.8 UI 主题
 
-- 现代浅色卡片化主题:浅灰背景 `#F7F7FA` + 白色面板、强调蓝 `#007AFF`、圆角 8px、卡片阴影、悬停描边。
+- 现代浅色卡片化主题:浅灰背景 `#F5F6F8` + 白色面板、强调蓝、圆角 8px、卡片阴影、悬停描边。
+- 设计 token 集中在 `src/ui/tokens.rs`(颜色/间距/圆角/字阶),对比度单测覆盖正文与次要文本;深色看图主题在阶段 2/4 接入。
+- 图标:启动时用 `resvg` 将 SVG 栅格化为 80px 纹理(工具栏显示 20px),避免小尺寸模糊。
 - CJK 字体:按平台尝试系统字体(Windows msyh/simhei、macOS PingFang、Linux Noto/WQY 等),`ab_glyph` 校验可用性。
 
 ---
@@ -246,13 +255,16 @@ cargo run --release -- <目录>  # 发布运行指定目录
 
 ## 9. 未来扩展(建议)
 
-1. 视频音频播放(rodio/cpal 输出)。
-2. 压缩包内视频/GIF 支持。
-3. 深色主题 / 主题切换。
-4. 记住上次浏览目录。
-5. 图片旋转、删除、重命名等编辑操作。
-6. 拖放导入、批量操作。
-7. 缩略图元数据展示(EXIF/拍摄时间)。
+> 改版实施计划见 `docs/rImageViewer-revamp-plan.md`；以下为已立项项，当前版本尚未全部实现。
+
+1. 阶段 1：缩略图负缓存/调度、压缩包服务线程、解码上限、视频/GIF 修复；GIF 内存上限计划调整为 128MB。
+2. 阶段 2：EXIF 方向与元数据、光标锚点缩放/拖拽平移、沉浸式看图、全屏、胶片条虚拟化、设置持久化。
+3. 阶段 3：右键菜单、删除/重命名/多选、拖入、递归搜索、文件监听。
+4. 阶段 4：单行工具栏、右侧信息栏、双主题（浅色浏览 + 深色看图）、网格尺寸档计划调整为 112/144/176。
+5. 视频音频播放(rodio/cpal 输出)。
+6. 压缩包内视频/GIF 支持。
+7. 超大图分块加载、AVIF/HEIC/SVG 支持（P5）。
+8. 安装包、文件关联、单实例。
 
 ---
 
@@ -261,3 +273,4 @@ cargo run --release -- <目录>  # 发布运行指定目录
 | 版本 | 日期 | 变更 |
 |---|---|---|
 | 0.1.0 | 2026-08-25 | 首个完整版本:浏览、查看、GIF、视频、压缩包、SQLite 缓存、现代 UI |
+| 0.2.0-dev | 2026-12-14 | M0 工程基线:模块拆分(paths/model/archive/decode/thumbnail/media/ui)、11 个单测、egui 0.29 → 0.38(glow)、resvg 图标、设计 token |
