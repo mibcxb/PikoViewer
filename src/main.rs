@@ -17,7 +17,6 @@ use egui::{
     TextureOptions, Vec2,
 };
 use egui_extras::RetainedImage;
-use image::imageops::FilterType;
 use rusqlite::{Connection, params};
 use sha2::{Digest, Sha256};
 
@@ -30,13 +29,15 @@ mod model;
 use model::{GifAnim, GridSize, SortType, Work, WorkResult};
 
 mod media;
-use media::video::{decode_video_thumb, ffmpeg_exe, ffprobe_exe, format_ts};
+use media::video::{ffmpeg_exe, ffprobe_exe, format_ts};
 use media::{is_gif, is_media_ext, is_video_ext};
 
 mod archive;
-use archive::{list_archive_dir, read_entry_bytes_of_path};
+use archive::list_archive_dir;
 
-const THUMB_SIZE: u32 = 224;
+mod decode;
+use decode::{THUMB_SIZE, decode_full, decode_preview, decode_thumb};
+
 const MAX_THUMB_CACHE: usize = 300;
 
 static DEBUG_ENABLED: AtomicBool = AtomicBool::new(false);
@@ -69,32 +70,6 @@ macro_rules! dbg_info {
     ($($arg:tt)*) => {
         crate::dbg_fmt(format_args!($($arg)*))
     };
-}
-
-fn load_image_from_path(path: &Path) -> Option<image::DynamicImage> {
-    if is_archive_entry(path) {
-        let bytes = read_entry_bytes_of_path(path)?;
-        image::load_from_memory(&bytes).ok()
-    } else {
-        image::open(path).ok()
-    }
-}
-
-fn thumb_from_image(img: image::DynamicImage) -> Option<ColorImage> {
-    let (w, h) = (img.width(), img.height());
-    if w == 0 || h == 0 {
-        return None;
-    }
-    let (tw, th) = thumb_target(w, h);
-    let small = img.thumbnail(tw, th).to_rgba8();
-    let (ow, oh) = small.dimensions();
-    if ow == 0 || oh == 0 {
-        return None;
-    }
-    Some(ColorImage::from_rgba_unmultiplied(
-        [ow as usize, oh as usize],
-        &small,
-    ))
 }
 
 #[cfg(windows)]
@@ -181,18 +156,6 @@ fn list_fs_dir(dir: &Path) -> (Vec<PathBuf>, HashSet<PathBuf>) {
         }
     }
     (files, dirs)
-}
-
-fn thumb_target(w: u32, h: u32) -> (u32, u32) {
-    if w == 0 || h == 0 {
-        return (1, 1);
-    }
-    let (tw, th) = if w >= h {
-        (THUMB_SIZE, (THUMB_SIZE * h) / w)
-    } else {
-        ((THUMB_SIZE * w) / h, THUMB_SIZE)
-    };
-    (tw.min(w).max(1), th.min(h).max(1))
 }
 
 fn decode_gif(path: &Path) -> Option<Vec<(Duration, ColorImage)>> {
@@ -539,55 +502,6 @@ fn video_worker(cmd_rx: XReceiver<VideoCmd>, ev_tx: XSender<VideoEvent>) {
             thread::sleep(Duration::from_millis(15));
         }
     }
-}
-
-fn decode_thumb(path: &Path) -> Option<ColorImage> {
-    if is_archive_entry(path) {
-        let img = load_image_from_path(path)?;
-        return thumb_from_image(img);
-    }
-    if is_video_ext(path) {
-        return decode_video_thumb(path);
-    }
-    let img = image::open(path).ok()?;
-    thumb_from_image(img)
-}
-
-fn decode_full(path: &Path) -> Option<(ColorImage, usize, usize)> {
-    let img = load_image_from_path(path)?;
-    let rgba = img.to_rgba8();
-    let (w, h) = rgba.dimensions();
-    if w == 0 || h == 0 {
-        return None;
-    }
-    let ci = ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
-    Some((ci, w as usize, h as usize))
-}
-
-fn decode_preview(path: &Path) -> Option<ColorImage> {
-    let img = load_image_from_path(path)?;
-    let (w, h) = (img.width(), img.height());
-    if w == 0 || h == 0 {
-        return None;
-    }
-    const MAX_PX: u32 = 900;
-    let largest = w.max(h);
-    let scale = if largest > MAX_PX {
-        MAX_PX as f64 / largest as f64
-    } else {
-        1.0
-    };
-    let tw = ((w as f64 * scale).round() as u32).max(1);
-    let th = ((h as f64 * scale).round() as u32).max(1);
-    let small = img.resize(tw, th, FilterType::Triangle).to_rgba8();
-    let (ow, oh) = small.dimensions();
-    if ow == 0 || oh == 0 {
-        return None;
-    }
-    Some(ColorImage::from_rgba_unmultiplied(
-        [ow as usize, oh as usize],
-        &small,
-    ))
 }
 
 fn db_path() -> PathBuf {
@@ -2782,13 +2696,5 @@ mod tests {
         assert!(hidden_or_system(Path::new(r"C:\x\.git")));
         assert!(hidden_or_system(Path::new(r"C:\x\$RECYCLE.BIN")));
         assert!(!hidden_or_system(Path::new(r"C:\x\photo.jpg")));
-    }
-
-    #[test]
-    fn thumb_target_never_upscales() {
-        assert_eq!(thumb_target(100, 50), (100, 50));
-        assert_eq!(thumb_target(50, 100), (50, 100));
-        assert_eq!(thumb_target(4000, 3000), (224, 168));
-        assert_eq!(thumb_target(0, 10), (1, 1));
     }
 }
