@@ -30,6 +30,10 @@ use paths::{
 mod model;
 use model::{GifAnim, GridSize, SortType, Work, WorkResult};
 
+mod media;
+use media::video::{decode_video_thumb, ffmpeg_exe, ffprobe_exe, format_ts};
+use media::{is_gif, is_media_ext, is_video_ext};
+
 const THUMB_SIZE: u32 = 224;
 const MAX_THUMB_CACHE: usize = 300;
 
@@ -63,87 +67,6 @@ macro_rules! dbg_info {
     ($($arg:tt)*) => {
         crate::dbg_fmt(format_args!($($arg)*))
     };
-}
-
-fn is_image_ext(path: &Path) -> bool {
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_lowercase();
-    matches!(
-        ext.as_str(),
-        "jpg" | "jpeg" | "png" | "gif" | "bmp" | "webp" | "tiff" | "tif"
-    )
-}
-
-fn is_video_ext(path: &Path) -> bool {
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_lowercase();
-    matches!(
-        ext.as_str(),
-        "mp4"
-            | "mkv"
-            | "avi"
-            | "mov"
-            | "webm"
-            | "flv"
-            | "wmv"
-            | "m4v"
-            | "ts"
-            | "mpg"
-            | "mpeg"
-            | "3gp"
-            | "ogv"
-    )
-}
-
-fn is_media_ext(path: &Path) -> bool {
-    is_image_ext(path) || is_video_ext(path)
-}
-
-fn ffmpeg_bin(name: &str) -> PathBuf {
-    let exe = if cfg!(windows) {
-        format!("{}.exe", name)
-    } else {
-        name.to_string()
-    };
-    let mut candidates: Vec<PathBuf> = Vec::new();
-    if let Ok(dir) = std::env::var("FFMPEG_DIR") {
-        candidates.push(PathBuf::from(&dir).join("bin").join(&exe));
-    }
-    candidates
-        .push(PathBuf::from(r"C:\ffmpeg\ffmpeg-master-latest-win64-gpl-shared\bin").join(&exe));
-    for c in candidates {
-        if c.exists() {
-            return c;
-        }
-    }
-    PathBuf::from(exe)
-}
-
-fn ffmpeg_exe() -> PathBuf {
-    ffmpeg_bin("ffmpeg")
-}
-
-fn ffprobe_exe() -> PathBuf {
-    ffmpeg_bin("ffprobe")
-}
-
-fn format_ts(ms: f64) -> String {
-    let s = (ms / 1000.0).max(0.0);
-    let secs = s as u64;
-    let h = secs / 3600;
-    let m = (secs % 3600) / 60;
-    let sec = secs % 60;
-    if h > 0 {
-        format!("{}:{:02}:{:02}", h, m, sec)
-    } else {
-        format!("{:02}:{:02}", m, sec)
-    }
 }
 
 fn read_archive_bytes(archive: &Path) -> Option<Vec<u8>> {
@@ -414,17 +337,6 @@ fn thumb_target(w: u32, h: u32) -> (u32, u32) {
     (tw.min(w).max(1), th.min(h).max(1))
 }
 
-fn is_gif(path: &Path) -> bool {
-    matches!(
-        path.extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("")
-            .to_lowercase()
-            .as_str(),
-        "gif"
-    )
-}
-
 fn decode_gif(path: &Path) -> Option<Vec<(Duration, ColorImage)>> {
     use image::AnimationDecoder;
     let file = fs::File::open(path).ok()?;
@@ -471,43 +383,6 @@ fn decode_gif(path: &Path) -> Option<Vec<(Duration, ColorImage)>> {
     } else {
         Some(frames)
     }
-}
-
-fn decode_video_thumb(path: &Path) -> Option<ColorImage> {
-    let out = Command::new(ffmpeg_exe())
-        .args([
-            "-loglevel",
-            "error",
-            "-y",
-            "-ss",
-            "0.5",
-            "-i",
-            &path.to_string_lossy().to_string(),
-            "-vf",
-            "scale='min(224,iw)':-2",
-            "-frames:v",
-            "1",
-            "-f",
-            "image2pipe",
-            "-vcodec",
-            "png",
-            "-",
-        ])
-        .output()
-        .ok()?;
-    if !out.status.success() || out.stdout.is_empty() {
-        return None;
-    }
-    let img = image::load_from_memory(&out.stdout).ok()?;
-    let rgba = img.to_rgba8();
-    let (w, h) = rgba.dimensions();
-    if w == 0 || h == 0 {
-        return None;
-    }
-    Some(ColorImage::from_rgba_unmultiplied(
-        [w as usize, h as usize],
-        rgba.as_raw(),
-    ))
 }
 
 fn probe_video(path: &Path) -> Option<(u32, u32, f64, f64)> {
