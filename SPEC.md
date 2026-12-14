@@ -1,24 +1,26 @@
 # rImageViewer 软件规格说明书
 
-> 版本:0.2.0-dev  
-> 文档状态:改版中（M0 完成）  
+> 版本:0.3.0-dev  
+> 文档状态:改版完成，待验收  
 > 最后更新:2026-12-14
 
 ---
 
 ## 1. 概述
 
-rImageViewer 是一个基于 **Rust + egui/eframe** 开发的跨平台图片浏览器,采用**类 FastStone** 布局(左侧目录树 + 右侧缩略图网格 + 底部预览)。除图片浏览外,还支持 **GIF 动画、视频播放、zip/7z 压缩包浏览** 等扩展能力。
+rImageViewer 是一个基于 **Rust + egui/eframe** 开发的跨平台图片浏览器,采用**类 FastStone** 布局(左侧快速访问与目录树 + 中间缩略图网格 + 右侧预览与信息栏)。除图片浏览外,还支持 **GIF 动画、视频播放、zip/7z 压缩包浏览** 等扩展能力。
 
-- **技术栈**:Rust(edition 2024)、egui/eframe 0.38(glow 渲染)、image 0.25(图像编解码)、rusqlite(SQLite 缩略图缓存)、zip / sevenz-rust(压缩包)、resvg(图标栅格化)、FFmpeg CLI(视频)。
+- **技术栈**:Rust(edition 2024)、egui/eframe 0.38(glow 渲染)、image 0.25(图像编解码)、rusqlite(SQLite 缩略图缓存)、zip / sevenz-rust(压缩包)、resvg(图标栅格化)、kamadak-exif(EXIF)、FFmpeg CLI(视频)。
 - **跨平台**:Windows / macOS / Linux 均可编译运行;无 JVM 等运行时依赖,单可执行文件分发。
 
-### 1.1 当前工程状态（M0，2026-12-14）
+### 1.1 当前工程状态（M0–M4，2026-12-14）
 
-- 代码已拆分为 `paths` / `model` / `archive` / `decode` / `thumbnail` / `media` / `ui` 模块，入口仍为 `main.rs` 的 UI 编排。
-- 11 个单元测试覆盖虚拟路径、zip 读取、缩略图尺寸、SQLite 往返、隐藏文件规则、设计 token 对比度。
-- egui/eframe 已升级到 0.38.0；因上游 wgpu 30 依赖冲突，当前使用 glow 渲染。
-- 设计 token 与对比度基线已建立；深色看图主题和完整 UI 重做在阶段 2/4。
+- 模块：`paths` / `model` / `fs_scan` / `archive` / `decode` / `thumbnail` / `media` / `ui` / `config` / `platform`，入口为 `main.rs` 的 UI 编排。
+- 25 个单元测试覆盖虚拟路径、zip 读取、缩略图尺寸与 alpha、SQLite 往返/淘汰、隐藏文件规则、排序、面包屑、EXIF 方向、设计 token 对比度、设置往返。
+- 后台：异步目录扫描、ArchiveService 单线程句柄缓存、4 缩略图 worker + 预览 worker + 视频 worker、递归搜索 worker；缩略图失败负缓存与请求号/目录代次校验。
+- 查看器：EXIF 方向、光标锚点缩放、拖拽平移、双击 Fit/1:1、旋转/翻转、全屏、深色画布、浮动控制条、虚拟化胶片条、幻灯片、信息/EXIF 面板。
+- 浏览与文件操作：中文界面、单行工具栏、快速访问 + 目录树、右侧预览信息栏、去卡片化网格、多选（Ctrl/Shift/Ctrl+A）、右键菜单、删除到回收站、重命名、复制图片/路径、定位、设为桌面背景、拖入文件/文件夹、递归搜索、目录 mtime 监听、设置持久化（`%APPDATA%/rImageViewer/settings.json`）。
+- 已知未完成：缩略图按 DPI 分档、嵌套压缩包与包内 GIF 播放、视频音频、HEIC/AVIF/SVG。
 
 ---
 
@@ -30,7 +32,7 @@ rImageViewer 是一个基于 **Rust + egui/eframe** 开发的跨平台图片浏�
 |---|---|---|
 | F-01 | 目录树浏览 | 左侧盘符 + 递归目录树,单击导航、折叠/展开,当前目录蓝色高亮 |
 | F-02 | 文件系统网格 | 右侧缩略图网格展示当前目录的子文件夹、图片、视频、压缩包 |
-| F-03 | 网格尺寸调节 | SM / MD / LG 三档瓦片尺寸 + 缩小/放大按钮 |
+| F-03 | 网格尺寸调节 | 小 / 中 / 大 三档瓦片（112 / 144 / 176）+ 工具栏“尺寸”菜单 |
 | F-04 | 排序 | 按文件名 / 文件大小 / 创建时间 / 修改时间排序 |
 | F-05 | 搜索过滤 | 按文件名子串过滤(大小写不敏感) |
 | F-06 | 面包屑路径栏 | 可点击路径分段导航 + 复制路径 |
@@ -62,7 +64,7 @@ rImageViewer 是一个基于 **Rust + egui/eframe** 开发的跨平台图片浏�
 
 | 编号 | 功能 | 说明 |
 |---|---|---|
-| F-20 | GIF 动画 | 双击播放,GIF 帧率循环;自动降采样超大帧,上限 300 帧 / 256MB |
+| F-20 | GIF 动画 | 双击播放,GIF 帧率循环;自动降采样超大帧,上限 300 帧 / 128MB;单纹理复用 |
 | F-21 | 视频播放 | 双击播放;Play/Pause、可拖动进度条(seek)、时间显示 |
 | F-22 | 视频缩略图 | ffmpeg 抽取首帧生成,进入 SQLite 缓存 |
 | F-23 | 视频保护 | 解码分辨率限制 ≤1280px;支持 mp4/mkv/avi/mov/webm/flv/wmv/m4v/ts/mpg/mpeg/3gp/ogv |
@@ -87,7 +89,7 @@ rImageViewer 是一个基于 **Rust + egui/eframe** 开发的跨平台图片浏�
 | 缩略图解码 | 3000×2000 PNG ≈20ms;6000×4000 JPEG ≈78ms(进程内实测) |
 | 解码并发 | 4 个并行解码 worker + 独立预览/视频线程 |
 | 磁盘缓存 | SQLite 持久化,避免重复解码 |
-| 二进制体积 | Windows release 约 12.4MB(含 LTO;egui 0.38 + glow + resvg) |
+| 二进制体积 | Windows release 约 13.4MB(含 LTO;egui 0.38 + glow + resvg + 文件操作依赖) |
 | 跨平台 | Windows / macOS / Linux;无运行时依赖(视频需系统 FFmpeg) |
 
 ---
@@ -191,7 +193,7 @@ CREATE TABLE IF NOT EXISTS thumb_cache (
 ### 5.6 GIF
 
 - `GifDecoder::into_frames()` 解码全部帧 + 每帧延迟(最小 100ms)。
-- 超大帧降采样 ≤1000px;总内存上限 256MB;帧数上限 300。
+- 超大帧降采样 ≤1000px;总内存上限 128MB;帧数上限 300。
 - 播放:主线程按累计耗时推进帧索引,`request_repaint_after` 调度下一帧。
 
 ### 5.7 压缩包
@@ -203,8 +205,9 @@ CREATE TABLE IF NOT EXISTS thumb_cache (
 
 ### 5.8 UI 主题
 
-- 现代浅色卡片化主题:浅灰背景 `#F5F6F8` + 白色面板、强调蓝、圆角 8px、卡片阴影、悬停描边。
-- 设计 token 集中在 `src/ui/tokens.rs`(颜色/间距/圆角/字阶),对比度单测覆盖正文与次要文本;深色看图主题在阶段 2/4 接入。
+- 浅色浏览界面：单行工具栏（导航/面包屑/搜索/排序/尺寸/更多）+ 左侧快速访问与目录树 + 中间无卡片缩略图网格 + 右侧预览与信息栏；中文界面。
+- 深色看图界面：深色画布、浮动控制条、虚拟化胶片条、失焦/加载/失败占位与 Toast。
+- 设计 token 集中在 `src/ui/tokens.rs`(颜色/间距/圆角/字阶),对比度单测覆盖正文与次要文本。
 - 图标:启动时用 `resvg` 将 SVG 栅格化为 80px 纹理(工具栏显示 20px),避免小尺寸模糊。
 - CJK 字体:按平台尝试系统字体(Windows msyh/simhei、macOS PingFang、Linux Noto/WQY 等),`ab_glyph` 校验可用性。
 
@@ -273,4 +276,5 @@ cargo run --release -- <目录>  # 发布运行指定目录
 | 版本 | 日期 | 变更 |
 |---|---|---|
 | 0.1.0 | 2026-08-25 | 首个完整版本:浏览、查看、GIF、视频、压缩包、SQLite 缓存、现代 UI |
-| 0.2.0-dev | 2026-12-14 | M0 工程基线:模块拆分(paths/model/archive/decode/thumbnail/media/ui)、11 个单测、egui 0.29 → 0.38(glow)、resvg 图标、设计 token |
+| 0.2.0-dev | 2026-12-14 | M0 工程基线:模块拆分、单测、egui 0.29 → 0.38(glow)、resvg 图标、设计 token |
+| 0.3.0-dev | 2026-12-14 | M1–M4:异步扫描与归档服务、EXIF/大图保护、查看器交互与胶片条、文件操作、递归搜索、中文界面与布局重做 |

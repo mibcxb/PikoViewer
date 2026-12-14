@@ -26,9 +26,9 @@ pub(crate) enum GridSize {
 impl GridSize {
     pub(crate) fn width(self) -> f32 {
         match self {
-            GridSize::Small => 96.0,
-            GridSize::Middle => 120.0,
-            GridSize::Large => 144.0,
+            GridSize::Small => 112.0,
+            GridSize::Middle => 144.0,
+            GridSize::Large => 176.0,
         }
     }
 }

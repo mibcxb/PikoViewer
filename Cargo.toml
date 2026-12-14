@@ -1,6 +1,6 @@
 [package]
 name = "rImageViewer"
-version = "0.2.0-dev"
+version = "0.3.0-dev"
 edition = "2024"
 rust-version = "1.95"
 
