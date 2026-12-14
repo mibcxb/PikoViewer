@@ -1,5 +1,6 @@
 //! Media type detection and FFmpeg-backed video helpers.
 
+pub(crate) mod gif;
 pub(crate) mod video;
 
 use std::path::Path;

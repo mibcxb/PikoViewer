@@ -187,7 +187,7 @@ pub(crate) fn spawn_workers(
                             WorkResult::Full { path, img, w, h }
                         }
                         Work::Gif(path) => {
-                            let frames = crate::decode_gif(&path);
+                            let frames = crate::media::gif::decode_gif(&path);
                             WorkResult::Gif { path, frames }
                         }
                     }));

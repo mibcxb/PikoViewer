@@ -1,0 +1,56 @@
+//! GIF frame decoding.
+
+use std::fs;
+use std::io::BufReader;
+use std::path::Path;
+use std::time::Duration;
+
+use egui::ColorImage;
+
+pub(crate) fn decode_gif(path: &Path) -> Option<Vec<(Duration, ColorImage)>> {
+    use image::AnimationDecoder;
+    let file = fs::File::open(path).ok()?;
+    let dec = image::codecs::gif::GifDecoder::new(BufReader::new(file)).ok()?;
+    let mut frames: Vec<(Duration, ColorImage)> = Vec::new();
+    let mut total_bytes = 0usize;
+    for fr in dec.into_frames() {
+        let f = match fr {
+            Ok(f) => f,
+            Err(_) => break,
+        };
+        let mut delay: Duration = f.delay().into();
+        if delay.is_zero() {
+            delay = Duration::from_millis(100);
+        }
+        let buffer = f.into_buffer();
+        let (w, h) = buffer.dimensions();
+        if w == 0 || h == 0 {
+            continue;
+        }
+        let ci = if w > 1000 || h > 1000 {
+            let (tw, th) = if w >= h {
+                (1000u32, (1000 * h) / w)
+            } else {
+                ((1000 * w) / h, 1000u32)
+            };
+            let sm = image::imageops::thumbnail(&buffer, tw.max(1), th.max(1));
+            let (sw, sh) = sm.dimensions();
+            ColorImage::from_rgba_unmultiplied([sw as usize, sh as usize], sm.as_raw())
+        } else {
+            ColorImage::from_rgba_unmultiplied([w as usize, h as usize], buffer.as_raw())
+        };
+        total_bytes += ci.size[0] * ci.size[1] * 4;
+        if total_bytes > 256 * 1024 * 1024 {
+            break;
+        }
+        frames.push((delay, ci));
+        if frames.len() >= 300 {
+            break;
+        }
+    }
+    if frames.is_empty() {
+        None
+    } else {
+        Some(frames)
+    }
+}

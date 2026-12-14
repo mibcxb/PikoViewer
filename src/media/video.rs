@@ -1,9 +1,13 @@
-//! FFmpeg executable discovery and video thumbnail extraction.
+//! FFmpeg executable discovery, video thumbnails and playback worker.
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command, Stdio};
+use std::thread;
+use std::time::Duration;
 
-use egui::ColorImage;
+use crossbeam_channel::{Receiver as XReceiver, Sender as XSender, unbounded};
+use egui::{ColorImage, TextureHandle};
 
 pub(crate) fn ffmpeg_bin(name: &str) -> PathBuf {
     let exe = if cfg!(windows) {
@@ -81,4 +85,302 @@ pub(crate) fn decode_video_thumb(path: &Path) -> Option<ColorImage> {
         [w as usize, h as usize],
         rgba.as_raw(),
     ))
+}
+
+fn probe_video(path: &Path) -> Option<(u32, u32, f64, f64)> {
+    let out = Command::new(ffprobe_exe())
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=width,height,r_frame_rate",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "json",
+            &path.to_string_lossy().to_string(),
+        ])
+        .output()
+        .ok()?;
+    let s = String::from_utf8_lossy(&out.stdout).to_string();
+    fn num(s: &str, key: &str) -> Option<f64> {
+        let pat = format!("\"{}\"", key);
+        let idx = s.find(&pat)? + pat.len();
+        let rest = &s[idx..];
+        let start = rest.find(':')? + 1;
+        let trimmed = rest[start..].trim_start().trim_start_matches('"');
+        let val: String = trimmed
+            .chars()
+            .take_while(|c| c.is_ascii_digit() || *c == '.' || *c == '/' || *c == '-')
+            .collect();
+        if val.is_empty() {
+            return None;
+        }
+        if let Some((a, b)) = val.split_once('/') {
+            let an: f64 = a.parse().ok()?;
+            let bn: f64 = b.parse().ok()?;
+            if bn > 0.0 {
+                return Some(an / bn);
+            }
+        }
+        val.parse().ok()
+    }
+    let w = num(&s, "width")? as u32;
+    let h = num(&s, "height")? as u32;
+    let fps = num(&s, "r_frame_rate").unwrap_or(30.0).max(1.0);
+    let dur = num(&s, "duration").unwrap_or(0.0);
+    if w == 0 || h == 0 {
+        return None;
+    }
+    Some((w, h, dur, fps))
+}
+
+fn spawn_ffmpeg(path: &Path, seek_sec: f64, w: u32, h: u32) -> Option<(Child, XReceiver<Vec<u8>>)> {
+    let mut cmd = Command::new(ffmpeg_exe());
+    cmd.args(["-loglevel", "error", "-y"]);
+    if seek_sec > 0.0 {
+        cmd.args(["-ss", &format!("{}", seek_sec)]);
+    }
+    cmd.arg("-i")
+        .arg(path)
+        .args([
+            "-an",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgba",
+            "-vf",
+            &format!("scale={}:{}", w, h),
+            "pipe:1",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut child = cmd.spawn().ok()?;
+    let mut stdout = child.stdout.take()?;
+    let (tx, rx) = unbounded();
+    thread::Builder::new()
+        .name("video-reader".into())
+        .spawn(move || {
+            let mut buf = [0u8; 65536];
+            loop {
+                match stdout.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        if tx.send(buf[..n].to_vec()).is_err() {
+                            break;
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+        })
+        .ok();
+    Some((child, rx))
+}
+
+fn kill_child(child: &mut Option<Child>) {
+    if let Some(mut c) = child.take() {
+        let _ = c.kill();
+        let _ = c.wait();
+    }
+}
+
+pub(crate) enum VideoCmd {
+    Open(PathBuf),
+    Play,
+    Pause,
+    Seek(f64),
+    Close,
+}
+
+pub(crate) enum VideoEvent {
+    Opened {
+        w: u32,
+        h: u32,
+        duration_ms: f64,
+        fps: f64,
+    },
+    Frame {
+        img: ColorImage,
+        pos_ms: f64,
+    },
+    End,
+    Error(String),
+}
+
+pub(crate) struct VideoUiState {
+    pub(crate) path: PathBuf,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) duration_ms: f64,
+    pub(crate) fps: f64,
+    pub(crate) playing: bool,
+    pub(crate) pos_ms: f64,
+    pub(crate) frame: Option<ColorImage>,
+    pub(crate) tex: Option<TextureHandle>,
+    pub(crate) failed: Option<String>,
+}
+
+#[allow(unused_assignments)]
+pub(crate) fn video_worker(cmd_rx: XReceiver<VideoCmd>, ev_tx: XSender<VideoEvent>) {
+    let mut child: Option<Child> = None;
+    let mut frames_rx: Option<XReceiver<Vec<u8>>> = None;
+    let mut current_path: Option<PathBuf> = None;
+    let mut bytes: Vec<u8> = Vec::new();
+    let mut w: u32 = 0;
+    let mut h: u32 = 0;
+    let mut fps: f64 = 30.0;
+    let mut duration_ms: f64 = 0.0;
+    let mut pos_ms: f64 = 0.0;
+    let mut frame_idx: u64 = 0;
+    let mut playing = false;
+
+    fn read_one_frame(
+        bytes: &mut Vec<u8>,
+        frames_rx: &XReceiver<Vec<u8>>,
+        frame_len: usize,
+        ev_tx: &XSender<VideoEvent>,
+        w: u32,
+        h: u32,
+        fps: f64,
+        frame_idx: u64,
+    ) {
+        while bytes.len() < frame_len {
+            match frames_rx.recv_timeout(Duration::from_millis(100)) {
+                Ok(chunk) => bytes.extend_from_slice(&chunk),
+                Err(_) => break,
+            }
+        }
+        if bytes.len() >= frame_len {
+            let rgba: Vec<u8> = bytes.drain(..frame_len).collect();
+            let ci = ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
+            let pos = frame_idx as f64 * 1000.0 / fps;
+            let _ = ev_tx.send(VideoEvent::Frame {
+                img: ci,
+                pos_ms: pos,
+            });
+        }
+    }
+
+    loop {
+        while let Ok(cmd) = cmd_rx.try_recv() {
+            match cmd {
+                VideoCmd::Open(path) => {
+                    kill_child(&mut child);
+                    frames_rx = None;
+                    bytes.clear();
+                    current_path = Some(path.clone());
+                    crate::dbg_fmt(format_args!("video worker open {:?}", path));
+                    match probe_video(&path) {
+                        Some((pw, ph, pdur, pfps)) => {
+                            let maxdim = 1280u32;
+                            let scale = if pw.max(ph) > maxdim {
+                                maxdim as f64 / pw.max(ph) as f64
+                            } else {
+                                1.0
+                            };
+                            w = ((pw as f64 * scale).round() as u32).max(2);
+                            h = ((ph as f64 * scale).round() as u32).max(2);
+                            fps = pfps;
+                            duration_ms = pdur * 1000.0;
+                            pos_ms = 0.0;
+                            frame_idx = 0;
+                            playing = false;
+                            if let Some((c, rx)) = spawn_ffmpeg(&path, 0.0, w, h) {
+                                child = Some(c);
+                                frames_rx = Some(rx);
+                            }
+                            let _ = ev_tx.send(VideoEvent::Opened {
+                                w,
+                                h,
+                                duration_ms,
+                                fps,
+                            });
+                            if let Some(rx) = &frames_rx {
+                                read_one_frame(
+                                    &mut bytes,
+                                    rx,
+                                    (w * h * 4) as usize,
+                                    &ev_tx,
+                                    w,
+                                    h,
+                                    fps,
+                                    frame_idx,
+                                );
+                            }
+                        }
+                        None => {
+                            let _ = ev_tx.send(VideoEvent::Error("probe failed".into()));
+                        }
+                    }
+                }
+                VideoCmd::Play => playing = true,
+                VideoCmd::Pause => playing = false,
+                VideoCmd::Seek(ms) => {
+                    if child.is_some() {
+                        kill_child(&mut child);
+                        frames_rx = None;
+                        bytes.clear();
+                        pos_ms = ms.max(0.0);
+                        frame_idx = ((pos_ms / 1000.0) * fps) as u64;
+                        if let Some(cp) = &current_path {
+                            if let Some((c, rx)) = spawn_ffmpeg(cp, pos_ms / 1000.0, w, h) {
+                                child = Some(c);
+                                frames_rx = Some(rx);
+                            }
+                        }
+                        if let Some(rx) = &frames_rx {
+                            read_one_frame(
+                                &mut bytes,
+                                rx,
+                                (w * h * 4) as usize,
+                                &ev_tx,
+                                w,
+                                h,
+                                fps,
+                                frame_idx,
+                            );
+                        }
+                    }
+                }
+                VideoCmd::Close => {
+                    kill_child(&mut child);
+                    frames_rx = None;
+                    bytes.clear();
+                }
+            }
+        }
+
+        if playing {
+            if let Some(rx) = &frames_rx {
+                while let Ok(chunk) = rx.try_recv() {
+                    bytes.extend_from_slice(&chunk);
+                }
+            }
+            let frame_len = (w * h * 4) as usize;
+            if bytes.len() >= frame_len {
+                let rgba: Vec<u8> = bytes.drain(..frame_len).collect();
+                let ci = ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
+                pos_ms = frame_idx as f64 * 1000.0 / fps;
+                frame_idx += 1;
+                let _ = ev_tx.send(VideoEvent::Frame { img: ci, pos_ms });
+                let interval = 1000.0 / fps;
+                thread::sleep(Duration::from_millis((interval / 2.0) as u64));
+            } else if child
+                .as_mut()
+                .and_then(|c| c.try_wait().ok())
+                .flatten()
+                .is_some()
+            {
+                playing = false;
+                let _ = ev_tx.send(VideoEvent::End);
+            } else {
+                thread::sleep(Duration::from_millis(2));
+            }
+        } else {
+            thread::sleep(Duration::from_millis(15));
+        }
+    }
 }
