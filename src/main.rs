@@ -539,11 +539,12 @@ fn thumb_target(w: u32, h: u32) -> (u32, u32) {
     if w == 0 || h == 0 {
         return (1, 1);
     }
-    if w >= h {
+    let (tw, th) = if w >= h {
         (THUMB_SIZE, (THUMB_SIZE * h) / w)
     } else {
         ((THUMB_SIZE * w) / h, THUMB_SIZE)
-    }
+    };
+    (tw.min(w).max(1), th.min(h).max(1))
 }
 
 fn is_gif(path: &Path) -> bool {
@@ -3192,4 +3193,57 @@ fn main() -> eframe::Result {
             Ok(Box::new(app))
         }),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn split_archive_parses_inner_path() {
+        let (archive, inner) = split_archive(Path::new(r"C:\pics\a.zip!/sub/b.png")).unwrap();
+        assert_eq!(archive, PathBuf::from(r"C:\pics\a.zip"));
+        assert_eq!(inner, "sub/b.png");
+    }
+
+    #[test]
+    fn split_archive_accepts_archive_root() {
+        let (archive, inner) = split_archive(Path::new(r"C:\pics\a.zip!/")).unwrap();
+        assert_eq!(archive, PathBuf::from(r"C:\pics\a.zip"));
+        assert_eq!(inner, "");
+    }
+
+    #[test]
+    fn split_archive_rejects_plain_path() {
+        assert!(split_archive(Path::new(r"C:\pics\b.png")).is_none());
+    }
+
+    #[test]
+    fn archive_entry_path_joins_root_and_subdir() {
+        let a = Path::new("a.zip");
+        assert_eq!(
+            archive_entry_path(a, "", "b.png"),
+            PathBuf::from("a.zip!/b.png")
+        );
+        assert_eq!(
+            archive_entry_path(a, "sub/", "c.png"),
+            PathBuf::from("a.zip!/sub/c.png")
+        );
+    }
+
+    #[test]
+    fn hidden_or_system_matches_names() {
+        assert!(hidden_or_system(Path::new(r"C:\x\desktop.ini")));
+        assert!(hidden_or_system(Path::new(r"C:\x\.git")));
+        assert!(hidden_or_system(Path::new(r"C:\x\$RECYCLE.BIN")));
+        assert!(!hidden_or_system(Path::new(r"C:\x\photo.jpg")));
+    }
+
+    #[test]
+    fn thumb_target_never_upscales() {
+        assert_eq!(thumb_target(100, 50), (100, 50));
+        assert_eq!(thumb_target(50, 100), (50, 100));
+        assert_eq!(thumb_target(4000, 3000), (224, 168));
+        assert_eq!(thumb_target(0, 10), (1, 1));
+    }
 }
