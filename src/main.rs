@@ -38,6 +38,9 @@ use thumbnail::{
 mod ui;
 use ui::tokens::{dark, light};
 
+mod config;
+use config::Settings;
+
 static DEBUG_ENABLED: AtomicBool = AtomicBool::new(false);
 
 fn log_time() -> String {
@@ -106,6 +109,7 @@ struct ImageBrowser {
     thumb_failed: HashMap<PathBuf, (Instant, u64, u64)>,
     thumb_order: VecDeque<PathBuf>,
     full_pending: HashMap<PathBuf, u64>,
+    full_failed: HashMap<PathBuf, Instant>,
     previews: HashMap<PathBuf, TextureHandle>,
     preview_pending: HashMap<PathBuf, u64>,
     gif: Option<GifAnim>,
@@ -125,10 +129,19 @@ struct ImageBrowser {
     scanning: bool,
     preview_order: VecDeque<PathBuf>,
     toast: Option<(String, Instant)>,
+    settings: Settings,
+    pan: Vec2,
+    rotation: u16,
+    flip_h: bool,
+    flip_v: bool,
+    fullscreen: bool,
+    slideshow_last: Option<Instant>,
+    show_info: bool,
+    strip_last_image: Option<PathBuf>,
 }
 
 impl ImageBrowser {
-    fn new(cc: &eframe::CreationContext) -> Self {
+    fn new(cc: &eframe::CreationContext, settings: Settings) -> Self {
         let ctx = &cc.egui_ctx;
         ui::theme::install_fonts(ctx);
         ui::theme::install_theme(ctx);
@@ -158,7 +171,12 @@ impl ImageBrowser {
         let home = home_dir();
         let mut pics = home.clone();
         pics.push("Pictures");
-        let start = if pics.is_dir() { pics } else { home };
+        let fallback = if pics.is_dir() { pics } else { home };
+        let start = settings
+            .last_dir
+            .clone()
+            .filter(|p| p.is_dir())
+            .unwrap_or(fallback);
         dbg_info!(
             "init: db={} cache_path={:?} start_dir={:?}",
             db.is_some(),
@@ -173,8 +191,8 @@ impl ImageBrowser {
             view_files: Vec::new(),
             view_dirs: HashSet::new(),
             filter: String::new(),
-            sort_type: SortType::FileName,
-            grid_size: GridSize::Middle,
+            sort_type: settings.sort_type,
+            grid_size: settings.grid_size,
             zoom: 1.0,
             last_fit: 1.0,
             thumbs: HashMap::new(),
@@ -190,6 +208,7 @@ impl ImageBrowser {
             thumb_failed: HashMap::new(),
             thumb_order: VecDeque::new(),
             full_pending: HashMap::new(),
+            full_failed: HashMap::new(),
             previews: HashMap::new(),
             preview_pending: HashMap::new(),
             gif: None,
@@ -209,6 +228,15 @@ impl ImageBrowser {
             scanning: false,
             preview_order: VecDeque::new(),
             toast: None,
+            settings,
+            pan: Vec2::ZERO,
+            rotation: 0,
+            flip_h: false,
+            flip_v: false,
+            fullscreen: false,
+            slideshow_last: None,
+            show_info: false,
+            strip_last_image: None,
         };
         b.rebuild_drives();
         b.refresh_dir();
@@ -241,6 +269,7 @@ impl ImageBrowser {
         self.selected = None;
         self.full = None;
         self.full_pending.clear();
+        self.full_failed.clear();
         self.preview_pending.clear();
         self.previews.clear();
         self.preview_order.clear();
@@ -263,6 +292,7 @@ impl ImageBrowser {
         self.thumb_failed.clear();
         self.full = None;
         self.full_pending.clear();
+        self.full_failed.clear();
         self.preview_pending.clear();
         self.previews.clear();
         self.preview_order.clear();
@@ -276,6 +306,7 @@ impl ImageBrowser {
         }
         dbg_info!("navigate -> {:?}", path);
         self.current_dir = path.to_path_buf();
+        self.settings.last_dir = Some(path.to_path_buf());
         self.selected = None;
         self.view_image = None;
         self.zoom = 1.0;
@@ -489,6 +520,7 @@ impl ImageBrowser {
                     }
                     Err(e) => {
                         self.full = None;
+                        self.full_failed.insert(path, Instant::now());
                         self.toast = Some((e.message().to_string(), Instant::now()));
                     }
                 }
@@ -762,6 +794,16 @@ impl ImageBrowser {
         ctx.request_repaint();
     }
 
+    fn open_viewer(&mut self, p: PathBuf) {
+        self.view_image = Some(p.clone());
+        self.selected = Some(p);
+        self.zoom = 1.0;
+        self.pan = Vec2::ZERO;
+        self.rotation = 0;
+        self.flip_h = false;
+        self.flip_v = false;
+    }
+
     fn next_image(&mut self, delta: isize) {
         let media: Vec<PathBuf> = self
             .view_files
@@ -778,9 +820,7 @@ impl ImageBrowser {
             Some(i) => ((i as isize + delta).rem_euclid(media.len() as isize)) as usize,
             None => 0,
         };
-        self.view_image = Some(media[ni].clone());
-        self.selected = Some(media[ni].clone());
-        self.zoom = 1.0;
+        self.open_viewer(media[ni].clone());
     }
 
     fn icon_button(&self, ui: &mut egui::Ui, name: &str, tip: &str) -> bool {
@@ -914,6 +954,7 @@ impl ImageBrowser {
             ui.separator();
             if self.icon_button(ui, "ic_zoom_out", "Smaller tiles") {
                 self.grid_size = self.grid_size.step(-1);
+                self.settings.grid_size = self.grid_size;
             }
             for (label, gs) in [
                 ("SM", GridSize::Small),
@@ -923,10 +964,12 @@ impl ImageBrowser {
                 let sel = self.grid_size == gs;
                 if ui.selectable_label(sel, label).clicked() {
                     self.grid_size = gs;
+                    self.settings.grid_size = gs;
                 }
             }
             if self.icon_button(ui, "ic_zoom_in", "Larger tiles") {
                 self.grid_size = self.grid_size.step(1);
+                self.settings.grid_size = self.grid_size;
             }
             ui.separator();
             let st = self.sort_type;
@@ -939,6 +982,7 @@ impl ImageBrowser {
                 ] {
                     if ui.selectable_label(st == t, t.label()).clicked() {
                         self.sort_type = t;
+                        self.settings.sort_type = t;
                         self.sort_files();
                         ui.close();
                     }
@@ -1182,8 +1226,7 @@ impl ImageBrowser {
             } else if is_archive_ext(f) {
                 self.enter_archive(f);
             } else if is_media_ext(f) {
-                self.view_image = Some(f.clone());
-                self.zoom = 1.0;
+                self.open_viewer(f.clone());
             }
         } else if resp.clicked() {
             self.selected = Some(f.clone());
@@ -1455,8 +1498,7 @@ impl ImageBrowser {
             );
         }
         if resp.clicked() {
-            self.view_image = Some(sel.clone());
-            self.zoom = 1.0;
+            self.open_viewer(sel.clone());
             ui.ctx().request_repaint();
         }
 
@@ -1849,6 +1891,201 @@ impl ImageBrowser {
         }
     }
 
+    fn media_files(&self) -> Vec<PathBuf> {
+        self.view_files
+            .iter()
+            .filter(|f| !self.view_dirs.contains(*f) && is_media_ext(f))
+            .cloned()
+            .collect()
+    }
+
+    fn viewer_index(&self, path: &Path) -> (usize, usize) {
+        let media = self.media_files();
+        let idx = media.iter().position(|p| p == path).unwrap_or(0);
+        (idx, media.len())
+    }
+
+    fn close_viewer(&mut self, ctx: &egui::Context) {
+        if self.fullscreen {
+            self.fullscreen = false;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+        }
+        self.reset_gif();
+        self.reset_video();
+        self.view_image = None;
+        self.slideshow_last = None;
+        self.pan = Vec2::ZERO;
+        self.zoom = 1.0;
+    }
+
+    fn toggle_fullscreen(&mut self, ctx: &egui::Context) {
+        self.fullscreen = !self.fullscreen;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
+    }
+
+    fn dark_button(ui: &mut egui::Ui, text: &str, tip: &str) -> egui::Response {
+        ui.add(
+            egui::Button::new(egui::RichText::new(text).color(dark::TEXT).size(12.0))
+                .fill(dark::PANEL_2)
+                .stroke(egui::Stroke::new(1.0, dark::BORDER))
+                .corner_radius(8),
+        )
+        .on_hover_text(tip)
+    }
+
+    fn viewer_controls(
+        &mut self,
+        ctx: &egui::Context,
+        path: &Path,
+        w: usize,
+        h: usize,
+        zoom_pct: f32,
+    ) {
+        let (idx, total) = self.viewer_index(path);
+        let fname = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string();
+        let slideshow = self.slideshow_last.is_some();
+        let bottom_offset = if self.settings.filmstrip {
+            -156.0
+        } else {
+            -24.0
+        };
+        egui::Area::new(egui::Id::unique("viewer_controls"))
+            .anchor(Align2::CENTER_BOTTOM, egui::vec2(0.0, bottom_offset))
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                egui::Frame::default()
+                    .fill(dark::PANEL)
+                    .stroke(egui::Stroke::new(1.0, dark::BORDER))
+                    .corner_radius(14)
+                    .inner_margin(egui::Margin::symmetric(12, 8))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            if Self::dark_button(ui, "<", "上一张 (←)").clicked() {
+                                self.next_image(-1);
+                            }
+                            if Self::dark_button(ui, ">", "下一张 (→)").clicked() {
+                                self.next_image(1);
+                            }
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(fname)
+                                        .color(dark::TEXT)
+                                        .size(14.0)
+                                        .strong(),
+                                )
+                                .truncate(),
+                            );
+                            ui.label(
+                                egui::RichText::new(format!("{} / {}", idx + 1, total))
+                                    .color(dark::TEXT_2)
+                                    .size(12.0),
+                            );
+                            ui.label(
+                                egui::RichText::new(format!("{} × {}", w, h))
+                                    .color(dark::TEXT_2)
+                                    .size(12.0),
+                            );
+                            ui.separator();
+                            if Self::dark_button(ui, "−", "缩小 (-)").clicked() {
+                                self.zoom /= 1.25;
+                            }
+                            ui.label(
+                                egui::RichText::new(format!("{:.0}%", zoom_pct * 100.0))
+                                    .color(dark::TEXT)
+                                    .size(12.0),
+                            );
+                            if Self::dark_button(ui, "+", "放大 (+)").clicked() {
+                                self.zoom *= 1.25;
+                            }
+                            if Self::dark_button(ui, "适应", "适应窗口 (0)").clicked() {
+                                self.zoom = 1.0;
+                                self.pan = Vec2::ZERO;
+                            }
+                            if Self::dark_button(ui, "1:1", "原始像素 (1)").clicked() {
+                                self.zoom = 1.0 / self.last_fit.max(0.001);
+                                self.pan = Vec2::ZERO;
+                            }
+                            if Self::dark_button(ui, "旋转", "顺时针旋转 (R)").clicked() {
+                                self.rotation = (self.rotation + 1) % 4;
+                            }
+                            if Self::dark_button(ui, "翻转", "水平翻转 (H)").clicked() {
+                                self.flip_h = !self.flip_h;
+                            }
+                            if Self::dark_button(
+                                ui,
+                                if slideshow { "暂停" } else { "幻灯片" },
+                                "幻灯片 (空格)",
+                            )
+                            .clicked()
+                            {
+                                self.slideshow_last = if slideshow {
+                                    None
+                                } else {
+                                    Some(Instant::now())
+                                };
+                            }
+                            if Self::dark_button(ui, "信息", "EXIF / 文件信息 (I)").clicked()
+                            {
+                                self.show_info = !self.show_info;
+                            }
+                            if Self::dark_button(ui, "关闭", "关闭 (Esc)").clicked() {
+                                self.close_viewer(ctx);
+                            }
+                        });
+                    });
+            });
+    }
+
+    fn viewer_info(&mut self, ctx: &egui::Context, path: &Path) {
+        let meta = image::image_dimensions(path).ok();
+        let size = fs::metadata(path).ok().map(|m| m.len());
+        let exif_text = crate::decode::exif_summary(path);
+        egui::Area::new(egui::Id::unique("viewer_info"))
+            .anchor(Align2::LEFT_TOP, egui::vec2(20.0, 20.0))
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                egui::Frame::default()
+                    .fill(dark::PANEL)
+                    .stroke(egui::Stroke::new(1.0, dark::BORDER))
+                    .corner_radius(12)
+                    .inner_margin(egui::Margin::symmetric(14, 10))
+                    .show(ui, |ui| {
+                        ui.label(
+                            egui::RichText::new(
+                                path.file_name()
+                                    .unwrap_or_default()
+                                    .to_string_lossy()
+                                    .to_string(),
+                            )
+                            .color(dark::TEXT)
+                            .strong(),
+                        );
+                        if let Some((w, h)) = meta {
+                            ui.label(
+                                egui::RichText::new(format!("{} × {} px", w, h))
+                                    .color(dark::TEXT_2)
+                                    .size(12.0),
+                            );
+                        }
+                        if let Some(sz) = size {
+                            ui.label(
+                                egui::RichText::new(format!("{:.1} KB", sz as f64 / 1024.0))
+                                    .color(dark::TEXT_2)
+                                    .size(12.0),
+                            );
+                        }
+                        if let Some(exif) = exif_text {
+                            ui.add_space(6.0);
+                            ui.label(egui::RichText::new(exif).color(dark::TEXT_2).size(12.0));
+                        }
+                    });
+            });
+    }
+
     fn single_view(&mut self, ui: &mut egui::Ui, path: &Path) {
         if is_video_ext(path) {
             self.play_video(ui, path);
@@ -1858,14 +2095,16 @@ impl ImageBrowser {
             self.play_gif(ui, path);
             return;
         }
-        self.handle_wheel_zoom(ui.ctx());
 
         let needs_full = self
             .full
             .as_ref()
             .map(|(p, _, _)| p != path)
             .unwrap_or(true);
-        if needs_full && !self.full_pending.contains_key(path) {
+        if needs_full
+            && !self.full_pending.contains_key(path)
+            && !self.full_failed.contains_key(path)
+        {
             let id = self.next_id();
             self.full_pending.insert(path.to_path_buf(), id);
             let _ = self.work_tx.send(Work::Full {
@@ -1874,165 +2113,278 @@ impl ImageBrowser {
             });
             ui.ctx().request_repaint();
         }
+
+        let ctx = ui.ctx().clone();
+        let avail = ui.available_rect_before_wrap();
+        let resp = ui.allocate_rect(avail, Sense::click_and_drag());
+        let painter = ui.painter_at(avail);
+        painter.rect_filled(avail, 0.0, dark::CANVAS);
+
+        if resp.hovered() {
+            let scroll = ctx.input(|i| i.smooth_scroll_delta.y);
+            if scroll != 0.0 {
+                let factor = (scroll * 0.0025).exp();
+                let old_zoom = self.zoom;
+                let new_zoom = (old_zoom * factor).clamp(0.05, 64.0);
+                if (new_zoom - old_zoom).abs() > f32::EPSILON {
+                    let anchor = ctx
+                        .input(|i| i.pointer.hover_pos())
+                        .unwrap_or(avail.center());
+                    let center = avail.center() + self.pan;
+                    let rel = anchor - center;
+                    let ratio = new_zoom / old_zoom;
+                    self.pan += rel * (1.0 - ratio);
+                    self.zoom = new_zoom;
+                }
+            }
+        }
+        if resp.dragged() {
+            self.pan += resp.drag_delta();
+        }
+        if resp.double_clicked() {
+            if (self.zoom - 1.0).abs() < 0.01 && self.pan.length_sq() < 1.0 {
+                self.zoom = 1.0 / self.last_fit.max(0.001);
+            } else {
+                self.zoom = 1.0;
+                self.pan = Vec2::ZERO;
+            }
+            self.pan = Vec2::ZERO;
+        }
+
         let loaded = match &self.full {
             Some((p, t, d)) if p == path => Some((t.clone(), *d)),
             _ => None,
         };
-        match loaded {
-            Some((tex, (w, h))) => {
-                let (disp, disp_scale) = self.fit_disp(ui, w, h);
-                egui::Panel::bottom("img_status")
-                    .frame(
-                        egui::Frame::default()
-                            .fill(light::SURFACE_2)
-                            .inner_margin(egui::Margin::symmetric(12, 5)),
-                    )
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                egui::RichText::new(format!(
-                                    "{} x {}   zoom {:.0}%",
-                                    w,
-                                    h,
-                                    disp_scale * 100.0
-                                ))
-                                .color(Color32::from_gray(90)),
-                            );
-                        });
-                    });
-                egui::ScrollArea::both()
-                    .id_salt("single_scroll")
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        ui.centered_and_justified(|ui| {
-                            let resp = ui.add(
-                                egui::Image::new(egui::load::SizedTexture::new(tex.id(), disp))
-                                    .sense(Sense::click()),
-                            );
-                            if resp.clicked() {
-                                self.view_image = None;
-                            }
-                        });
-                    });
-            }
-            None => {
-                ui.centered_and_justified(|ui| {
-                    ui.label("Loading...");
-                });
-            }
+        if let Some((tex, (w, h))) = loaded {
+            let rot_swap = self.rotation % 2 == 1;
+            let (ew, eh) = if rot_swap {
+                (h as f32, w as f32)
+            } else {
+                (w as f32, h as f32)
+            };
+            let pad = 24.0;
+            let base = ((avail.width() - pad * 2.0) / ew)
+                .min((avail.height() - pad * 2.0) / eh)
+                .clamp(0.001, 1.0);
+            self.last_fit = base;
+            let scale = (base * self.zoom).max(0.001);
+            let rw = ew * scale;
+            let rh = eh * scale;
+            let max_x = ((rw - avail.width()) / 2.0).max(0.0);
+            let max_y = ((rh - avail.height()) / 2.0).max(0.0);
+            self.pan.x = self.pan.x.clamp(-max_x, max_x);
+            self.pan.y = self.pan.y.clamp(-max_y, max_y);
+            let center = avail.center() + self.pan;
+            let size = Vec2::new(w as f32 * scale, h as f32 * scale);
+            let img_rect = egui::Rect::from_center_size(center, size);
+            let uv = if self.flip_h || self.flip_v {
+                egui::Rect::from_min_max(
+                    egui::pos2(
+                        if self.flip_h { 1.0 } else { 0.0 },
+                        if self.flip_v { 1.0 } else { 0.0 },
+                    ),
+                    egui::pos2(
+                        if self.flip_h { 0.0 } else { 1.0 },
+                        if self.flip_v { 0.0 } else { 1.0 },
+                    ),
+                )
+            } else {
+                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0))
+            };
+            let angle = self.rotation as f32 * std::f32::consts::FRAC_PI_2;
+            egui::Image::new(egui::load::SizedTexture::new(tex.id(), size))
+                .uv(uv)
+                .rotate(angle, Vec2::splat(0.5))
+                .paint_at(ui, img_rect);
+            self.viewer_controls(&ctx, path, w, h, base * self.zoom);
+        } else if self.full_failed.contains_key(path) {
+            painter.text(
+                avail.center(),
+                Align2::CENTER_CENTER,
+                "无法解码这张图片",
+                FontId::proportional(15.0),
+                dark::TEXT_2,
+            );
+            self.viewer_controls(&ctx, path, 0, 0, 1.0);
+        } else {
+            painter.text(
+                avail.center(),
+                Align2::CENTER_CENTER,
+                "正在加载…",
+                FontId::proportional(15.0),
+                dark::TEXT_2,
+            );
+            ctx.request_repaint_after(Duration::from_millis(50));
+        }
+        if self.show_info {
+            self.viewer_info(&ctx, path);
         }
     }
 
     fn detail_strip(&mut self, ui: &mut egui::Ui) {
+        let files = self.media_files();
         egui::Panel::bottom("strip")
             .frame(egui::Frame::default().fill(dark::PANEL))
             .show(ui, |ui| {
                 ui.add_space(6.0);
-                let files = self.view_files.clone();
-                let mut request: Vec<PathBuf> = Vec::new();
-                for f in &files {
-                    if !self.thumbs.contains_key(f) && !self.thumb_pending.contains_key(f) {
-                        request.push(f.clone());
-                    }
-                }
-                self.request_thumbs(&request, ui.ctx());
-                egui::ScrollArea::horizontal()
+                let cell_w = 108.0;
+                let cell_h = 96.0;
+                let cur_idx = self
+                    .view_image
+                    .as_ref()
+                    .and_then(|p| files.iter().position(|f| f == p))
+                    .unwrap_or(0);
+                let viewport_w = ui.available_width();
+                let mut area = egui::ScrollArea::horizontal()
                     .id_salt("strip_scroll")
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            for f in &files {
-                                let is_cur = self.view_image.as_ref() == Some(f);
-                                let frame = egui::Frame::default().inner_margin(2.0).stroke(
-                                    egui::Stroke::new(
-                                        1.0_f32,
-                                        if is_cur {
-                                            light::ACCENT
-                                        } else {
-                                            Color32::from_rgb(90, 90, 90)
-                                        },
+                    .auto_shrink([false, false]);
+                if self.strip_last_image.as_ref() != self.view_image.as_ref() {
+                    let off = (cur_idx as f32 * cell_w - viewport_w / 2.0 + cell_w / 2.0).max(0.0);
+                    area = area.horizontal_scroll_offset(off);
+                    self.strip_last_image = self.view_image.clone();
+                }
+                area.show_viewport(ui, |ui, viewport| {
+                    if files.is_empty() {
+                        return;
+                    }
+                    let total_w = files.len() as f32 * cell_w;
+                    let (full_rect, _) =
+                        ui.allocate_exact_size(Vec2::new(total_w, cell_h), Sense::hover());
+                    let start = ((viewport.min.x / cell_w).floor() as isize).max(0) as usize;
+                    let end = (((viewport.max.x / cell_w).ceil() as usize) + 1).min(files.len());
+                    let vis: Vec<PathBuf> = files[start..end].to_vec();
+                    self.request_thumbs(&vis, ui.ctx());
+                    for (i, f) in files.iter().enumerate().take(end).skip(start) {
+                        let rect = egui::Rect::from_min_size(
+                            full_rect.min + egui::vec2(i as f32 * cell_w, 0.0),
+                            Vec2::new(cell_w - 6.0, cell_h),
+                        );
+                        let is_cur = self.view_image.as_ref() == Some(f);
+                        let resp = ui.interact(
+                            rect,
+                            ui.scope_id().with(("strip_item", i)),
+                            Sense::click(),
+                        );
+                        let painter = ui.painter();
+                        painter.rect_filled(rect, 6.0, dark::PANEL_2);
+                        let img_rect = egui::Rect::from_min_size(
+                            rect.min + egui::vec2(4.0, 4.0),
+                            Vec2::new(rect.width() - 8.0, 68.0),
+                        );
+                        if let Some(t) = self.thumbs.get(f).cloned() {
+                            let ts = t.resolution_vec2();
+                            if ts.x > 0.0 && ts.y > 0.0 {
+                                let scale = (img_rect.width() / ts.x)
+                                    .min(img_rect.height() / ts.y)
+                                    .min(1.0);
+                                let disp = ts * scale;
+                                let r = egui::Rect::from_center_size(img_rect.center(), disp);
+                                painter.image(
+                                    t.id(),
+                                    r,
+                                    egui::Rect::from_min_max(
+                                        egui::pos2(0.0, 0.0),
+                                        egui::pos2(1.0, 1.0),
                                     ),
+                                    Color32::WHITE,
                                 );
-                                let fr = frame.show(ui, |ui| {
-                                    ui.vertical(|ui| {
-                                        if let Some(t) = self.thumbs.get(f).cloned() {
-                                            let (rect, _) = ui.allocate_exact_size(
-                                                Vec2::new(100.0, 75.0),
-                                                Sense::hover(),
-                                            );
-                                            ui.painter().rect_filled(
-                                                rect,
-                                                4.0,
-                                                Color32::from_rgb(60, 60, 60),
-                                            );
-                                            let ts = t.resolution_vec2();
-                                            if ts.x > 0.0 && ts.y > 0.0 {
-                                                let scale =
-                                                    (100.0 / ts.x).min(75.0 / ts.y).min(1.0);
-                                                let disp = ts * scale;
-                                                let r = egui::Rect::from_center_size(
-                                                    rect.center(),
-                                                    disp,
-                                                );
-                                                ui.painter().image(
-                                                    t.id(),
-                                                    r,
-                                                    egui::Rect::from_min_max(
-                                                        egui::pos2(0.0, 0.0),
-                                                        egui::pos2(1.0, 1.0),
-                                                    ),
-                                                    Color32::WHITE,
-                                                );
-                                            }
-                                        } else {
-                                            let (rect, _) = ui.allocate_exact_size(
-                                                Vec2::new(100.0, 75.0),
-                                                Sense::hover(),
-                                            );
-                                            ui.painter().rect_filled(
-                                                rect,
-                                                4.0,
-                                                Color32::from_rgb(70, 70, 70),
-                                            );
-                                        }
-                                        let fname = f
-                                            .file_name()
-                                            .unwrap_or_default()
-                                            .to_string_lossy()
-                                            .to_string();
-                                        ui.add(
-                                            egui::Label::new(
-                                                egui::RichText::new(fname)
-                                                    .color(Color32::WHITE)
-                                                    .size(10.0),
-                                            )
-                                            .truncate(),
-                                        );
-                                    });
-                                });
-                                if fr.response.interact(Sense::click()).clicked() {
-                                    self.view_image = Some(f.clone());
-                                    self.zoom = 1.0;
-                                }
-                                ui.add_space(6.0);
                             }
-                        });
-                    });
+                        } else if self.thumb_failed.contains_key(f) {
+                            painter.text(
+                                img_rect.center(),
+                                Align2::CENTER_CENTER,
+                                "失败",
+                                FontId::proportional(11.0),
+                                dark::TEXT_MUTED,
+                            );
+                        }
+                        let fname = f
+                            .file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .to_string();
+                        let short: String = if fname.chars().count() > 14 {
+                            format!("{}...", fname.chars().take(11).collect::<String>())
+                        } else {
+                            fname
+                        };
+                        painter.text(
+                            egui::pos2(rect.center().x, rect.bottom() - 5.0),
+                            Align2::CENTER_BOTTOM,
+                            short,
+                            FontId::proportional(10.0),
+                            dark::TEXT_2,
+                        );
+                        if is_cur {
+                            painter.rect_stroke(
+                                rect,
+                                6.0,
+                                egui::Stroke::new(2.0, light::ACCENT),
+                                egui::StrokeKind::Inside,
+                            );
+                        }
+                        if resp.clicked() {
+                            self.open_viewer(f.clone());
+                        }
+                    }
+                });
                 ui.add_space(6.0);
             });
+    }
+}
+
+impl Drop for ImageBrowser {
+    fn drop(&mut self) {
+        config::save(&self.settings);
     }
 }
 
 impl eframe::App for ImageBrowser {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        let win = ctx.content_rect();
+        if self.smoke.is_none() {
+            self.settings.window = Some([win.width(), win.height()]);
+        }
         self.poll_worker(&ctx);
         self.poll_video(&ctx);
 
-        if self.view_image.is_some() {
+        // Drag & drop files / folders into the window.
+        let dropped: Vec<PathBuf> = ctx.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .map(|f| f.path().to_path_buf())
+                .collect()
+        });
+        for p in dropped {
+            if p.is_dir() {
+                self.navigate(&p);
+            } else if p.is_file() {
+                if let Some(parent) = p.parent()
+                    && parent != self.current_dir
+                {
+                    self.navigate(parent);
+                }
+                if is_media_ext(&p) {
+                    self.open_viewer(p);
+                } else if is_archive_ext(&p) {
+                    self.enter_archive(&p);
+                }
+            }
+        }
+
+        let single = self.view_image.is_some();
+        if single {
             if ctx.input(|i| i.key_pressed(Key::Escape)) {
-                self.reset_gif();
-                self.reset_video();
-                self.view_image = None;
+                if self.fullscreen {
+                    self.toggle_fullscreen(&ctx);
+                } else {
+                    self.close_viewer(&ctx);
+                }
+            }
+            if ctx.input(|i| i.key_pressed(Key::F11) || i.key_pressed(Key::F)) {
+                self.toggle_fullscreen(&ctx);
             }
             if ctx.input(|i| i.key_pressed(Key::Plus) || i.key_pressed(Key::Equals)) {
                 self.zoom *= 1.25;
@@ -2040,19 +2392,62 @@ impl eframe::App for ImageBrowser {
             if ctx.input(|i| i.key_pressed(Key::Minus)) {
                 self.zoom /= 1.25;
             }
+            if ctx.input(|i| i.key_pressed(Key::Num0)) {
+                self.zoom = 1.0;
+                self.pan = Vec2::ZERO;
+            }
+            if ctx.input(|i| i.key_pressed(Key::Num1)) {
+                self.zoom = 1.0 / self.last_fit.max(0.001);
+                self.pan = Vec2::ZERO;
+            }
+            if ctx.input(|i| i.key_pressed(Key::R)) {
+                self.rotation = (self.rotation + 1) % 4;
+            }
+            if ctx.input(|i| i.key_pressed(Key::H)) {
+                self.flip_h = !self.flip_h;
+            }
+            if ctx.input(|i| i.key_pressed(Key::V)) {
+                self.flip_v = !self.flip_v;
+            }
+            if ctx.input(|i| i.key_pressed(Key::T)) {
+                self.settings.filmstrip = !self.settings.filmstrip;
+            }
+            if ctx.input(|i| i.key_pressed(Key::I)) {
+                self.show_info = !self.show_info;
+            }
+            if ctx.input(|i| i.key_pressed(Key::Space)) {
+                self.slideshow_last = if self.slideshow_last.is_some() {
+                    None
+                } else {
+                    Some(Instant::now())
+                };
+            }
             if ctx.input(|i| i.key_pressed(Key::ArrowRight)) {
                 self.next_image(1);
             }
             if ctx.input(|i| i.key_pressed(Key::ArrowLeft)) {
                 self.next_image(-1);
             }
+            if let Some(last) = self.slideshow_last {
+                let interval = Duration::from_millis(self.settings.slide_interval_ms.max(500));
+                let now = Instant::now();
+                if now.duration_since(last) >= interval {
+                    self.next_image(1);
+                    self.slideshow_last = Some(now);
+                } else {
+                    ctx.request_repaint_after(interval.saturating_sub(now.duration_since(last)));
+                }
+            }
         }
 
-        self.top_global(ui);
+        if !single {
+            self.top_global(ui);
+        }
 
-        let single = self.view_image.is_some();
         if single {
-            self.detail_strip(ui);
+            if self.settings.filmstrip {
+                self.detail_strip(ui);
+            }
         } else {
             let w = (ui.ctx().content_rect().width() * 0.25).clamp(220.0, 420.0);
             egui::Panel::left("left")
@@ -2145,7 +2540,7 @@ fn main() -> eframe::Result {
     let debug = args.iter().any(|a| a == "--debug");
     DEBUG_ENABLED.store(debug, Ordering::Relaxed);
 
-    let mut start_dir: Option<PathBuf> = None;
+    let mut start_path: Option<PathBuf> = None;
     let mut smoke_out: Option<PathBuf> = None;
     let mut smoke_scale = 1.0_f32;
     let mut smoke_single = false;
@@ -2168,21 +2563,32 @@ fn main() -> eframe::Result {
             }
             "--smoke-single" => smoke_single = true,
             "--smoke-archive" => smoke_archive = true,
-            a if !a.starts_with('-') => start_dir = Some(PathBuf::from(a)),
+            a if !a.starts_with('-') => start_path = Some(PathBuf::from(a)),
             _ => {}
         }
         i += 1;
     }
-    let start_dir = start_dir.filter(|p| p.is_dir());
+    let start_dir = start_path.as_ref().filter(|p| p.is_dir()).cloned();
+    let start_file = start_path.as_ref().filter(|p| p.is_file()).cloned();
 
-    dbg_info!("app start (debug={}), start_dir={:?}", debug, start_dir);
+    dbg_info!(
+        "app start (debug={}), start_dir={:?}, start_file={:?}",
+        debug,
+        start_dir,
+        start_file
+    );
 
+    let settings = config::load();
+    let default_size = settings
+        .window
+        .map(config::clamp_window_size)
+        .unwrap_or([1280.0, 820.0]);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size(if smoke_out.is_some() {
                 [1280.0 * smoke_scale, 820.0 * smoke_scale]
             } else {
-                [1280.0, 820.0]
+                default_size
             })
             .with_title("rImageViewer"),
         ..Default::default()
@@ -2191,10 +2597,19 @@ fn main() -> eframe::Result {
         "rImageViewer",
         options,
         Box::new(move |cc| {
-            let mut app = ImageBrowser::new(cc);
+            let mut app = ImageBrowser::new(cc, settings);
             if let Some(p) = start_dir {
                 app.current_dir = p;
                 app.refresh_dir();
+            } else if let Some(f) = start_file {
+                if let Some(parent) = f.parent() {
+                    app.current_dir = parent.to_path_buf();
+                    app.refresh_dir();
+                }
+                if is_media_ext(&f) {
+                    app.selected = Some(f.clone());
+                    app.view_image = Some(f);
+                }
             }
             if let Some(path) = smoke_out {
                 app.smoke = Some(Smoke {

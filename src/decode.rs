@@ -43,6 +43,50 @@ pub(crate) fn apply_orientation(img: DynamicImage, orientation: u32) -> DynamicI
     }
 }
 
+/// Human-readable EXIF summary for files (archive entries are skipped).
+pub(crate) fn exif_summary(path: &Path) -> Option<String> {
+    use exif::{In, Reader, Tag};
+    if is_archive_entry(path) {
+        return None;
+    }
+    let mut reader = BufReader::new(File::open(path).ok()?);
+    let exif = Reader::new().read_from_container(&mut reader).ok()?;
+    let mut parts: Vec<String> = Vec::new();
+    let text = |tag: Tag| -> Option<String> {
+        exif.get_field(tag, In::PRIMARY)
+            .map(|f| f.display_value().with_unit(&exif).to_string())
+            .filter(|s| !s.is_empty() && s != "Unknown")
+    };
+    let mut camera = String::new();
+    if let Some(make) = text(Tag::Make) {
+        camera.push_str(&make);
+        camera.push(' ');
+    }
+    if let Some(model) = text(Tag::Model) {
+        camera.push_str(&model);
+    }
+    if !camera.trim().is_empty() {
+        parts.push(camera.trim().to_string());
+    }
+    for (label, tag) in [
+        ("拍摄时间", Tag::DateTimeOriginal),
+        ("镜头", Tag::LensModel),
+        ("光圈", Tag::FNumber),
+        ("快门", Tag::ExposureTime),
+        ("ISO", Tag::PhotographicSensitivity),
+        ("焦距", Tag::FocalLength),
+    ] {
+        if let Some(v) = text(tag) {
+            parts.push(format!("{}: {}", label, v));
+        }
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join("\n"))
+    }
+}
+
 pub(crate) fn load_image_from_path(path: &Path, archive: &ArchiveService) -> Option<DynamicImage> {
     let (img, orientation) = if is_archive_entry(path) {
         let bytes = archive.read_entry_bytes_of_path(path)?;

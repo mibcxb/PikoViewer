@@ -4,9 +4,11 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use egui::{ColorImage, TextureHandle};
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
 pub(crate) enum SortType {
+    #[default]
     FileName,
     FileLength,
     CreateTime,
@@ -24,9 +26,10 @@ impl SortType {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
 pub(crate) enum GridSize {
     Small,
+    #[default]
     Middle,
     Large,
 }
