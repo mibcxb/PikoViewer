@@ -5,6 +5,8 @@ use std::fs;
 
 use egui::{Color32, FontFamily, TextureHandle, Vec2};
 
+use crate::ui::tokens::{RADIUS_CONTROL, SPACE_2, SPACE_3, light};
+
 pub(crate) const ICON_NAMES: [&str; 12] = [
     "ic_folder_upward",
     "ic_refresh",
@@ -73,48 +75,48 @@ pub(crate) fn install_fonts(ctx: &egui::Context) {
 }
 
 pub(crate) fn install_theme(ctx: &egui::Context) {
-    let accent = Color32::from_rgb(0, 122, 255);
-    let fg = Color32::from_rgb(45, 45, 52);
-    let border = Color32::from_rgb(226, 226, 233);
-    let bg = Color32::from_rgb(247, 247, 250);
-    let white = Color32::WHITE;
+    let accent = light::ACCENT;
+    let fg = light::TEXT;
+    let border = light::BORDER;
+    let bg = light::BG;
+    let white = light::SURFACE;
 
     let mut v = egui::Visuals::light();
     v.window_fill = bg;
     v.panel_fill = bg;
-    v.faint_bg_color = Color32::from_rgb(241, 241, 245);
+    v.faint_bg_color = light::SURFACE_2;
     v.extreme_bg_color = white;
     v.selection.bg_fill = accent;
-    v.selection.stroke = egui::Stroke::new(1.0_f32, Color32::from_rgb(0, 90, 200));
-    v.hyperlink_color = accent;
+    v.selection.stroke = egui::Stroke::new(1.0_f32, light::ACCENT_HOVER);
+    v.hyperlink_color = light::ACCENT_TEXT;
 
     let w = |state: &mut egui::style::WidgetVisuals| {
         state.weak_bg_fill = white;
         state.bg_fill = white;
         state.fg_stroke = egui::Stroke::new(1.0_f32, fg);
         state.bg_stroke = egui::Stroke::new(1.0_f32, border);
-        state.corner_radius = egui::CornerRadius::same(8);
+        state.corner_radius = egui::CornerRadius::same(RADIUS_CONTROL);
     };
     w(&mut v.widgets.noninteractive);
     w(&mut v.widgets.inactive);
-    v.widgets.hovered.weak_bg_fill = Color32::from_rgb(236, 240, 248);
-    v.widgets.hovered.bg_fill = Color32::from_rgb(236, 240, 248);
+    v.widgets.hovered.weak_bg_fill = light::HOVER;
+    v.widgets.hovered.bg_fill = light::HOVER;
     v.widgets.hovered.fg_stroke = egui::Stroke::new(1.0_f32, fg);
-    v.widgets.hovered.bg_stroke = egui::Stroke::new(1.0_f32, Color32::from_rgb(168, 188, 220));
-    v.widgets.hovered.corner_radius = egui::CornerRadius::same(8);
+    v.widgets.hovered.bg_stroke = egui::Stroke::new(1.0_f32, light::BORDER_STRONG);
+    v.widgets.hovered.corner_radius = egui::CornerRadius::same(RADIUS_CONTROL);
     v.widgets.active.weak_bg_fill = accent;
     v.widgets.active.bg_fill = accent;
     v.widgets.active.fg_stroke = egui::Stroke::new(1.0_f32, Color32::WHITE);
     v.widgets.active.bg_stroke = egui::Stroke::new(1.0_f32, accent);
-    v.widgets.active.corner_radius = egui::CornerRadius::same(8);
+    v.widgets.active.corner_radius = egui::CornerRadius::same(RADIUS_CONTROL);
     v.widgets.open.bg_fill = accent;
     v.widgets.open.fg_stroke = egui::Stroke::new(1.0_f32, Color32::WHITE);
-    v.widgets.open.corner_radius = egui::CornerRadius::same(8);
+    v.widgets.open.corner_radius = egui::CornerRadius::same(RADIUS_CONTROL);
 
     ctx.set_visuals(v);
     ctx.all_styles_mut(|s| {
-        s.spacing.item_spacing = egui::vec2(8.0, 8.0);
-        s.spacing.button_padding = egui::vec2(12.0, 6.0);
+        s.spacing.item_spacing = egui::vec2(SPACE_2, SPACE_2);
+        s.spacing.button_padding = egui::vec2(SPACE_3, 6.0);
         s.spacing.interact_size.y = 26.0;
         s.spacing.menu_margin = egui::Margin::same(6);
         s.animation_time = 0.12;

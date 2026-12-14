@@ -648,17 +648,7 @@ impl ImageBrowser {
     }
 
     fn icon_button(&self, ui: &mut egui::Ui, name: &str, tip: &str) -> bool {
-        if let Some(icon) = self.icons.texture(name) {
-            let img = egui::Image::new(egui::load::SizedTexture::new(
-                icon.tex.id(),
-                icon.size * 0.25,
-            ));
-            ui.add(egui::Button::image(img))
-                .on_hover_text(tip)
-                .clicked()
-        } else {
-            ui.add(egui::Button::new(tip)).clicked()
-        }
+        ui::widgets::icon_button(ui, &self.icons, name, tip)
     }
 
     fn top_global(&mut self, ui: &mut egui::Ui) {
