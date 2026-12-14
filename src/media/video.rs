@@ -59,7 +59,7 @@ pub(crate) fn decode_video_thumb(path: &Path) -> Option<ColorImage> {
             "-ss",
             "0.5",
             "-i",
-            &path.to_string_lossy().to_string(),
+            path.to_string_lossy().as_ref(),
             "-vf",
             "scale='min(224,iw)':-2",
             "-frames:v",
@@ -100,7 +100,7 @@ fn probe_video(path: &Path) -> Option<(u32, u32, f64, f64)> {
             "format=duration",
             "-of",
             "json",
-            &path.to_string_lossy().to_string(),
+            path.to_string_lossy().as_ref(),
         ])
         .output()
         .ok()?;
@@ -237,6 +237,7 @@ pub(crate) fn video_worker(cmd_rx: XReceiver<VideoCmd>, ev_tx: XSender<VideoEven
     let mut frame_idx: u64 = 0;
     let mut playing = false;
 
+    #[allow(clippy::too_many_arguments)]
     fn read_one_frame(
         bytes: &mut Vec<u8>,
         frames_rx: &XReceiver<Vec<u8>>,
@@ -325,11 +326,11 @@ pub(crate) fn video_worker(cmd_rx: XReceiver<VideoCmd>, ev_tx: XSender<VideoEven
                         bytes.clear();
                         pos_ms = ms.max(0.0);
                         frame_idx = ((pos_ms / 1000.0) * fps) as u64;
-                        if let Some(cp) = &current_path {
-                            if let Some((c, rx)) = spawn_ffmpeg(cp, pos_ms / 1000.0, w, h) {
-                                child = Some(c);
-                                frames_rx = Some(rx);
-                            }
+                        if let Some(cp) = &current_path
+                            && let Some((c, rx)) = spawn_ffmpeg(cp, pos_ms / 1000.0, w, h)
+                        {
+                            child = Some(c);
+                            frames_rx = Some(rx);
                         }
                         if let Some(rx) = &frames_rx {
                             read_one_frame(

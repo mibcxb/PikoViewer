@@ -127,18 +127,19 @@ pub(crate) fn cache_or_decode_thumb(path: &Path, db: &ThumbDb) -> Option<ColorIm
     let size = meta.len() as i64;
     let hash = path_hash(path);
 
-    if let Some((data, cm, cs, cts)) = db.lookup(&hash) {
-        if cm == mtime && cs == size && cts == THUMB_SIZE as i64 {
-            if let Ok(img) = image::load_from_memory(&data) {
-                let rgba = img.to_rgba8();
-                let (w, h) = rgba.dimensions();
-                if w > 0 && h > 0 {
-                    return Some(ColorImage::from_rgba_unmultiplied(
-                        [w as usize, h as usize],
-                        rgba.as_raw(),
-                    ));
-                }
-            }
+    if let Some((data, cm, cs, cts)) = db.lookup(&hash)
+        && cm == mtime
+        && cs == size
+        && cts == THUMB_SIZE as i64
+        && let Ok(img) = image::load_from_memory(&data)
+    {
+        let rgba = img.to_rgba8();
+        let (w, h) = rgba.dimensions();
+        if w > 0 && h > 0 {
+            return Some(ColorImage::from_rgba_unmultiplied(
+                [w as usize, h as usize],
+                rgba.as_raw(),
+            ));
         }
     }
 

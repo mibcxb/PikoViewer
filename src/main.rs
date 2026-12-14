@@ -328,10 +328,10 @@ impl ImageBrowser {
             self.view_files.len(),
             self.view_dirs.len()
         );
-        if let Some(sel) = &self.selected {
-            if !self.view_files.contains(sel) {
-                self.selected = None;
-            }
+        if let Some(sel) = &self.selected
+            && !self.view_files.contains(sel)
+        {
+            self.selected = None;
         }
         self.full = None;
         self.full_pending.clear();
@@ -355,7 +355,7 @@ impl ImageBrowser {
     }
 
     fn navigate(&mut self, path: &Path) {
-        if path == &self.current_dir {
+        if path == self.current_dir {
             return;
         }
         dbg_info!("navigate -> {:?}", path);
@@ -480,23 +480,22 @@ impl ImageBrowser {
         match r {
             WorkResult::Thumb { path, img } => {
                 self.thumb_pending.remove(&path);
-                if let Some(ci) = img {
-                    if self.parent_is_current(&path) {
-                        if !self.thumbs.contains_key(&path) {
-                            if self.thumbs.len() >= MAX_THUMB_CACHE {
-                                if let Some(old) = self.thumb_order.pop_front() {
-                                    self.thumbs.remove(&old);
-                                }
-                            }
-                            let tex = ctx.load_texture(
-                                path.to_string_lossy().to_string(),
-                                ci,
-                                TextureOptions::LINEAR,
-                            );
-                            self.thumbs.insert(path.clone(), tex);
-                            self.thumb_order.push_back(path);
-                        }
+                if let Some(ci) = img
+                    && self.parent_is_current(&path)
+                    && !self.thumbs.contains_key(&path)
+                {
+                    if self.thumbs.len() >= MAX_THUMB_CACHE
+                        && let Some(old) = self.thumb_order.pop_front()
+                    {
+                        self.thumbs.remove(&old);
                     }
+                    let tex = ctx.load_texture(
+                        path.to_string_lossy().to_string(),
+                        ci,
+                        TextureOptions::LINEAR,
+                    );
+                    self.thumbs.insert(path.clone(), tex);
+                    self.thumb_order.push_back(path);
                 }
             }
             WorkResult::Full { path, img, w, h } => {
@@ -617,10 +616,10 @@ impl ImageBrowser {
                 }
             }
         }
-        if let Some(v) = &mut self.video {
-            if v.duration_ms > 0.0 || v.failed.is_some() {
-                self.video_open_pending = None;
-            }
+        if let Some(v) = &mut self.video
+            && (v.duration_ms > 0.0 || v.failed.is_some())
+        {
+            self.video_open_pending = None;
         }
     }
 
@@ -1257,25 +1256,23 @@ impl ImageBrowser {
             .as_ref()
             .map(|v| v.path != *sel || (v.width == 0 && v.frame.is_none()))
             .unwrap_or(true);
-        if need_open {
-            if self.video_open_pending.as_deref() != Some(sel.as_path()) {
-                let _ = self.video_cmd_tx.send(VideoCmd::Open(sel.clone()));
-                self.video = Some(VideoUiState {
-                    path: sel.clone(),
-                    width: 0,
-                    height: 0,
-                    duration_ms: 0.0,
-                    fps: 30.0,
-                    playing: false,
-                    pos_ms: 0.0,
-                    frame: None,
-                    tex: None,
-                    failed: None,
-                });
-                self.video_open_pending = Some(sel.clone());
-                self.video_scrub = None;
-                ui.ctx().request_repaint();
-            }
+        if need_open && self.video_open_pending.as_deref() != Some(sel.as_path()) {
+            let _ = self.video_cmd_tx.send(VideoCmd::Open(sel.clone()));
+            self.video = Some(VideoUiState {
+                path: sel.clone(),
+                width: 0,
+                height: 0,
+                duration_ms: 0.0,
+                fps: 30.0,
+                playing: false,
+                pos_ms: 0.0,
+                frame: None,
+                tex: None,
+                failed: None,
+            });
+            self.video_open_pending = Some(sel.clone());
+            self.video_scrub = None;
+            ui.ctx().request_repaint();
         }
 
         let (pos, dur, playing) = {
@@ -1311,10 +1308,10 @@ impl ImageBrowser {
                 v.tex = Some(tex.clone());
             }
             self.draw_fitted_in(ui, &tex, inner);
-            if let Some(v) = &self.video {
-                if !v.playing {
-                    self.paint_play_icon(ui, inner.center(), 22.0);
-                }
+            if let Some(v) = &self.video
+                && !v.playing
+            {
+                self.paint_play_icon(ui, inner.center(), 22.0);
             }
         } else if let Some(t) = thumb {
             self.draw_fitted_in(ui, &t, inner);

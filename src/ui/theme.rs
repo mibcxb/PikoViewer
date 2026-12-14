@@ -28,16 +28,16 @@ pub(crate) fn install_fonts(ctx: &egui::Context) {
         "/usr/share/fonts/truetype/arphic/uming.ttc",
     ];
     for c in candidates {
-        if let Ok(bytes) = fs::read(c) {
-            if ab_glyph::FontArc::try_from_vec(bytes.clone()).is_ok() {
-                fonts
-                    .font_data
-                    .insert("cjk".into(), egui::FontData::from_owned(bytes));
-                for family in [FontFamily::Proportional, FontFamily::Monospace] {
-                    fonts.families.entry(family).or_default().push("cjk".into());
-                }
-                break;
+        if let Ok(bytes) = fs::read(c)
+            && ab_glyph::FontArc::try_from_vec(bytes.clone()).is_ok()
+        {
+            fonts
+                .font_data
+                .insert("cjk".into(), egui::FontData::from_owned(bytes));
+            for family in [FontFamily::Proportional, FontFamily::Monospace] {
+                fonts.families.entry(family).or_default().push("cjk".into());
             }
+            break;
         }
     }
     ctx.set_fonts(fonts);
@@ -113,10 +113,10 @@ pub(crate) fn install_icons(ctx: &egui::Context) -> HashMap<String, RetainedImag
             .join("assets")
             .join("icons")
             .join(format!("{}.svg", n));
-        if let Ok(bytes) = fs::read(&p) {
-            if let Ok(img) = RetainedImage::from_svg_bytes(n, &bytes) {
-                map.insert(n.to_string(), img);
-            }
+        if let Ok(bytes) = fs::read(&p)
+            && let Ok(img) = RetainedImage::from_svg_bytes(n, &bytes)
+        {
+            map.insert(n.to_string(), img);
         }
     }
     ctx.request_repaint();
