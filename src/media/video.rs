@@ -10,6 +10,8 @@ use std::time::Duration;
 use crossbeam_channel::{Receiver as XReceiver, Sender as XSender, unbounded};
 use egui::{ColorImage, TextureHandle};
 
+use crate::media::audio::AudioEngine;
+
 pub(crate) fn ffmpeg_bin(name: &str) -> PathBuf {
     let exe = if cfg!(windows) {
         format!("{}.exe", name)
@@ -214,6 +216,8 @@ pub(crate) enum VideoCmd {
     Pause,
     Seek(f64),
     Close,
+    SetVolume(f32),
+    SetMuted(bool),
 }
 
 pub(crate) enum VideoEvent {
@@ -246,6 +250,8 @@ pub(crate) struct VideoUiState {
     pub(crate) fps: f64,
     pub(crate) playing: bool,
     pub(crate) pos_ms: f64,
+    pub(crate) volume: f32,
+    pub(crate) muted: bool,
     pub(crate) tex: Option<TextureHandle>,
     pub(crate) failed: Option<String>,
 }
@@ -259,10 +265,13 @@ pub(crate) fn video_worker(cmd_rx: XReceiver<VideoCmd>, ev_tx: XSender<VideoEven
     let mut h: u32 = 0;
     let mut fps: f64 = 30.0;
     let mut duration_ms: f64;
-    let mut pos_ms: f64;
+    let mut pos_ms: f64 = 0.0;
     let mut frame_idx: u64 = 0;
     let mut playing = false;
     let mut current_seq: u64 = 0;
+    let mut audio: Option<AudioEngine> = None;
+    let mut play_anchor = std::time::Instant::now();
+    let mut play_anchor_pos_ms = 0.0f64;
 
     #[allow(clippy::too_many_arguments)]
     fn read_one_frame(
@@ -301,6 +310,8 @@ pub(crate) fn video_worker(cmd_rx: XReceiver<VideoCmd>, ev_tx: XSender<VideoEven
                     kill_child(&mut child);
                     frames_rx = None;
                     bytes.clear();
+                    audio = None;
+                    playing = false;
                     current_seq = seq;
                     current_path = Some(path.clone());
                     crate::dbg_fmt(format_args!("video worker open {:?}", path));
@@ -325,9 +336,15 @@ pub(crate) fn video_worker(cmd_rx: XReceiver<VideoCmd>, ev_tx: XSender<VideoEven
                             duration_ms = pdur * 1000.0;
                             frame_idx = 0;
                             playing = false;
+                            pos_ms = 0.0;
                             if let Some((c, rx)) = spawn_ffmpeg(&path, 0.0, w, h) {
                                 child = Some(c);
                                 frames_rx = Some(rx);
+                            }
+                            if ffmpeg_available() {
+                                let mut engine = AudioEngine::new();
+                                engine.open(&path);
+                                audio = Some(engine);
                             }
                             let _ = ev_tx.send(VideoEvent::Opened {
                                 seq: current_seq,
@@ -348,9 +365,11 @@ pub(crate) fn video_worker(cmd_rx: XReceiver<VideoCmd>, ev_tx: XSender<VideoEven
                                     frame_idx,
                                     current_seq,
                                 );
+                                frame_idx += 1;
                             }
                         }
                         None => {
+                            audio = None;
                             let _ = ev_tx.send(VideoEvent::Error {
                                 seq: current_seq,
                                 msg: "probe failed".into(),
@@ -358,14 +377,37 @@ pub(crate) fn video_worker(cmd_rx: XReceiver<VideoCmd>, ev_tx: XSender<VideoEven
                         }
                     }
                 }
-                VideoCmd::Play => playing = true,
-                VideoCmd::Pause => playing = false,
+                VideoCmd::Play => {
+                    playing = true;
+                    play_anchor = std::time::Instant::now();
+                    play_anchor_pos_ms = if pos_ms.is_finite() {
+                        pos_ms.max(0.0)
+                    } else {
+                        0.0
+                    };
+                    if let Some(a) = &mut audio {
+                        a.play(play_anchor_pos_ms);
+                    }
+                }
+                VideoCmd::Pause => {
+                    playing = false;
+                    pos_ms = play_anchor_pos_ms + play_anchor.elapsed().as_secs_f64() * 1000.0;
+                    if let Some(a) = &mut audio {
+                        a.pause();
+                    }
+                }
                 VideoCmd::Seek(ms) => {
+                    let ms = ms.max(0.0);
+                    pos_ms = ms;
+                    play_anchor = std::time::Instant::now();
+                    play_anchor_pos_ms = ms;
+                    if let Some(a) = &mut audio {
+                        a.seek(ms, playing);
+                    }
                     if child.is_some() {
                         kill_child(&mut child);
                         frames_rx = None;
                         bytes.clear();
-                        pos_ms = ms.max(0.0);
                         frame_idx = ((pos_ms / 1000.0) * fps) as u64;
                         if let Some(cp) = &current_path
                             && let Some((c, rx)) = spawn_ffmpeg(cp, pos_ms / 1000.0, w, h)
@@ -385,6 +427,7 @@ pub(crate) fn video_worker(cmd_rx: XReceiver<VideoCmd>, ev_tx: XSender<VideoEven
                                 frame_idx,
                                 current_seq,
                             );
+                            frame_idx += 1;
                         }
                     }
                 }
@@ -392,12 +435,23 @@ pub(crate) fn video_worker(cmd_rx: XReceiver<VideoCmd>, ev_tx: XSender<VideoEven
                     kill_child(&mut child);
                     frames_rx = None;
                     bytes.clear();
+                    playing = false;
+                    audio = None;
+                }
+                VideoCmd::SetVolume(v) => {
+                    if let Some(a) = &audio {
+                        a.set_volume(v);
+                    }
+                }
+                VideoCmd::SetMuted(m) => {
+                    if let Some(a) = &audio {
+                        a.set_muted(m);
+                    }
                 }
             }
         }
 
         if playing {
-            let loop_started = std::time::Instant::now();
             if let Some(rx) = &frames_rx {
                 while let Ok(chunk) = rx.try_recv() {
                     bytes.extend_from_slice(&chunk);
@@ -405,20 +459,22 @@ pub(crate) fn video_worker(cmd_rx: XReceiver<VideoCmd>, ev_tx: XSender<VideoEven
             }
             let frame_len = (w * h * 4) as usize;
             if bytes.len() >= frame_len {
+                let target_ms = frame_idx as f64 * 1000.0 / fps;
+                let now_ms = play_anchor_pos_ms + play_anchor.elapsed().as_secs_f64() * 1000.0;
+                if target_ms > now_ms + 1.5 {
+                    let wait = (target_ms - now_ms).clamp(1.0, 10.0) as u64;
+                    thread::sleep(Duration::from_millis(wait));
+                    continue;
+                }
                 let rgba: Vec<u8> = bytes.drain(..frame_len).collect();
                 let ci = ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
-                pos_ms = frame_idx as f64 * 1000.0 / fps;
+                pos_ms = target_ms;
                 frame_idx += 1;
                 let _ = ev_tx.send(VideoEvent::Frame {
                     seq: current_seq,
                     img: ci,
                     pos_ms,
                 });
-                let interval = Duration::from_millis((1000.0 / fps) as u64);
-                let elapsed = loop_started.elapsed();
-                if let Some(rest) = interval.checked_sub(elapsed) {
-                    thread::sleep(rest);
-                }
             } else if child
                 .as_mut()
                 .and_then(|c| c.try_wait().ok())

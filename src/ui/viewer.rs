@@ -388,6 +388,8 @@ impl ImageBrowser {
                     fps: 30.0,
                     playing: false,
                     pos_ms: 0.0,
+                    volume: 1.0,
+                    muted: false,
                     tex: None,
                     failed: None,
                 });
@@ -447,14 +449,22 @@ impl ImageBrowser {
                         .inner_margin(egui::Margin::symmetric(10, 6)),
                 )
                 .show(ui, |ui| {
-                    let (pos, dur, playing) = {
+                    let (pos, dur, playing, muted, mut volume) = {
                         let v = self.video.as_ref().unwrap();
-                        (v.pos_ms, v.duration_ms.max(1.0), v.playing)
+                        (
+                            v.pos_ms,
+                            v.duration_ms.max(1.0),
+                            v.playing,
+                            v.muted,
+                            v.volume,
+                        )
                     };
                     let mut slider_val = self.video_scrub.unwrap_or(pos);
                     let row_w = ui.available_width();
                     let time_w = 80.0;
-                    let slider_w = (row_w - 56.0 - time_w - 16.0).max(40.0);
+                    let mute_w = 68.0;
+                    let vol_w = 70.0;
+                    let slider_w = (row_w - 56.0 - time_w - mute_w - vol_w - 40.0).max(40.0);
                     ui.horizontal(|ui| {
                         let btn = ui.add_sized(
                             [56.0, 24.0],
@@ -493,6 +503,34 @@ impl ImageBrowser {
                                 v.pos_ms = slider_val;
                             }
                             ui.ctx().request_repaint();
+                        }
+                        if ui
+                            .add_sized(
+                                [mute_w, 24.0],
+                                egui::Button::new(if muted { "取消静音" } else { "静音" }),
+                            )
+                            .clicked()
+                        {
+                            let new_muted = {
+                                let v = self.video.as_mut().unwrap();
+                                v.muted = !v.muted;
+                                v.muted
+                            };
+                            let _ = self.video_cmd_tx.send(VideoCmd::SetMuted(new_muted));
+                        }
+                        let (vol_rect, _) =
+                            ui.allocate_exact_size(Vec2::new(vol_w, 24.0), Sense::hover());
+                        let vol_resp = ui
+                            .scope_builder(egui::UiBuilder::new().max_rect(vol_rect), |ui| {
+                                ui.spacing_mut().slider_width = vol_w;
+                                ui.add(egui::Slider::new(&mut volume, 0.0..=1.0).show_value(false))
+                            })
+                            .inner;
+                        if vol_resp.changed() {
+                            if let Some(v) = &mut self.video {
+                                v.volume = volume;
+                            }
+                            let _ = self.video_cmd_tx.send(VideoCmd::SetVolume(volume));
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             ui.set_width(time_w);

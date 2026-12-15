@@ -17,6 +17,7 @@ trash = "5"
 arboard = "3"
 opener = "0.8"
 walkdir = "2"
+cpal = "0.15"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = ["Win32_UI_WindowsAndMessaging", "Win32_Globalization"] }
