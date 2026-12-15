@@ -16,6 +16,8 @@ pub(crate) struct Settings {
     pub(crate) sort_type: SortType,
     #[serde(default)]
     pub(crate) grid_size: GridSize,
+    #[serde(default)]
+    pub(crate) sort_desc: bool,
     #[serde(default = "default_true")]
     pub(crate) filmstrip: bool,
     #[serde(default = "default_true")]
@@ -40,6 +42,7 @@ impl Default for Settings {
             last_dir: None,
             sort_type: SortType::FileName,
             grid_size: GridSize::Middle,
+            sort_desc: false,
             filmstrip: true,
             preview_bar: true,
             window: None,
@@ -100,6 +103,7 @@ mod tests {
         let back: Settings = serde_json::from_str(&json).unwrap();
         assert_eq!(back.sort_type, SortType::FileName);
         assert_eq!(back.grid_size, GridSize::Middle);
+        assert!(!back.sort_desc);
         assert!(back.filmstrip);
         assert!(back.preview_bar);
         assert_eq!(back.slide_interval_ms, 3000);

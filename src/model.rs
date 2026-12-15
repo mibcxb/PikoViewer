@@ -13,6 +13,7 @@ pub(crate) enum SortType {
     FileLength,
     CreateTime,
     LastModified,
+    FileType,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]

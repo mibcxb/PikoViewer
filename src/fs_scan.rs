@@ -1,5 +1,6 @@
 //! Filesystem scanning: hidden/system filters, sorting and home directory.
 
+use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -259,20 +260,92 @@ pub(crate) fn time_key<F: Fn(&fs::Metadata) -> Option<SystemTime>>(p: &Path, f: 
         .unwrap_or(0)
 }
 
-pub(crate) fn sort_files(files: &mut [PathBuf], sort: SortType) {
-    files.sort_by(|a, b| match sort {
-        SortType::FileName => name_key(a).cmp(&name_key(b)),
-        SortType::FileLength => {
-            let la = fs::metadata(a).map(|m| m.len()).unwrap_or(0);
-            let lb = fs::metadata(b).map(|m| m.len()).unwrap_or(0);
-            la.cmp(&lb)
+/// Natural, case-insensitive comparison: `IMG_2` sorts before `IMG_10`.
+pub(crate) fn natural_cmp(a: &str, b: &str) -> Ordering {
+    let a: Vec<char> = a.to_lowercase().chars().collect();
+    let b: Vec<char> = b.to_lowercase().chars().collect();
+    let (mut i, mut j) = (0usize, 0usize);
+    while i < a.len() && j < b.len() {
+        let (ca, cb) = (a[i], b[j]);
+        if ca.is_ascii_digit() && cb.is_ascii_digit() {
+            let si = i;
+            while i < a.len() && a[i].is_ascii_digit() {
+                i += 1;
+            }
+            let sj = j;
+            while j < b.len() && b[j].is_ascii_digit() {
+                j += 1;
+            }
+            let da = &a[si..i];
+            let db = &b[sj..j];
+            let ta = da.iter().position(|c| *c != '0').unwrap_or(da.len());
+            let tb = db.iter().position(|c| *c != '0').unwrap_or(db.len());
+            let na = &da[ta..];
+            let nb = &db[tb..];
+            let ord = na
+                .len()
+                .cmp(&nb.len())
+                .then_with(|| na.cmp(nb))
+                .then_with(|| da.len().cmp(&db.len()));
+            if ord != Ordering::Equal {
+                return ord;
+            }
+        } else {
+            if ca != cb {
+                return ca.cmp(&cb);
+            }
+            i += 1;
+            j += 1;
         }
-        SortType::CreateTime => {
-            time_key(a, |m| m.created().ok()).cmp(&time_key(b, |m| m.created().ok()))
+    }
+    a.len().cmp(&b.len())
+}
+
+fn ext_key(p: &Path) -> String {
+    p.extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_lowercase()
+}
+
+pub(crate) fn sort_files(
+    files: &mut [PathBuf],
+    sort: SortType,
+    descending: bool,
+    dirs: &HashSet<PathBuf>,
+) {
+    files.sort_by(|a, b| {
+        let a_dir = dirs.contains(a);
+        let b_dir = dirs.contains(b);
+        if a_dir != b_dir {
+            return if a_dir {
+                Ordering::Less
+            } else {
+                Ordering::Greater
+            };
         }
-        SortType::LastModified => {
-            time_key(a, |m| m.modified().ok()).cmp(&time_key(b, |m| m.modified().ok()))
-        }
+        let ord = match sort {
+            SortType::FileName => natural_cmp(&name_key(a), &name_key(b)),
+            SortType::FileLength => {
+                let la = fs::metadata(a).map(|m| m.len()).unwrap_or(0);
+                let lb = fs::metadata(b).map(|m| m.len()).unwrap_or(0);
+                la.cmp(&lb)
+            }
+            SortType::CreateTime => {
+                time_key(a, |m| m.created().ok()).cmp(&time_key(b, |m| m.created().ok()))
+            }
+            SortType::LastModified => {
+                time_key(a, |m| m.modified().ok()).cmp(&time_key(b, |m| m.modified().ok()))
+            }
+            SortType::FileType => {
+                let ea = ext_key(a);
+                let eb = ext_key(b);
+                ea.cmp(&eb)
+                    .then_with(|| natural_cmp(&name_key(a), &name_key(b)))
+            }
+        };
+        let ord = ord.then_with(|| natural_cmp(&name_key(a), &name_key(b)));
+        if descending { ord.reverse() } else { ord }
     });
 }
 
@@ -290,18 +363,82 @@ mod tests {
     }
 
     #[test]
-    fn sort_by_name_is_case_insensitive() {
+    fn sort_by_name_is_case_insensitive_and_natural() {
         let mut files = vec![
             PathBuf::from(r"C:\x\b.JPG"),
+            PathBuf::from(r"C:\x\IMG_10.jpg"),
             PathBuf::from(r"C:\x\A.jpg"),
+            PathBuf::from(r"C:\x\IMG_2.jpg"),
             PathBuf::from(r"C:\x\c.jpg"),
         ];
-        sort_files(&mut files, SortType::FileName);
+        let dirs = HashSet::new();
+        sort_files(&mut files, SortType::FileName, false, &dirs);
         let names: Vec<String> = files
             .iter()
             .map(|p| p.file_name().unwrap().to_string_lossy().to_string())
             .collect();
-        assert_eq!(names, ["A.jpg", "b.JPG", "c.jpg"]);
+        assert_eq!(
+            names,
+            ["A.jpg", "b.JPG", "c.jpg", "IMG_2.jpg", "IMG_10.jpg"]
+        );
+        sort_files(&mut files, SortType::FileName, true, &dirs);
+        let names: Vec<String> = files
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().to_string())
+            .collect();
+        assert_eq!(
+            names,
+            ["IMG_10.jpg", "IMG_2.jpg", "c.jpg", "b.JPG", "A.jpg"]
+        );
+    }
+
+    #[test]
+    fn sort_keeps_folders_first_even_descending() {
+        let mut dirs = HashSet::new();
+        let folder_a = PathBuf::from(r"C:\x\Alpha");
+        let folder_b = PathBuf::from(r"C:\x\Zeta");
+        dirs.insert(folder_a.clone());
+        dirs.insert(folder_b.clone());
+        let mut files = vec![
+            PathBuf::from(r"C:\x\b.jpg"),
+            folder_b.clone(),
+            PathBuf::from(r"C:\x\a.jpg"),
+            folder_a.clone(),
+        ];
+        sort_files(&mut files, SortType::FileName, true, &dirs);
+        assert_eq!(
+            files,
+            vec![
+                folder_b,
+                folder_a,
+                PathBuf::from(r"C:\x\b.jpg"),
+                PathBuf::from(r"C:\x\a.jpg")
+            ]
+        );
+    }
+
+    #[test]
+    fn sort_by_type_groups_extensions() {
+        let mut files = vec![
+            PathBuf::from(r"C:\x\b.png"),
+            PathBuf::from(r"C:\x\a.jpg"),
+            PathBuf::from(r"C:\x\c.jpg"),
+        ];
+        let dirs = HashSet::new();
+        sort_files(&mut files, SortType::FileType, false, &dirs);
+        let names: Vec<String> = files
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().to_string())
+            .collect();
+        assert_eq!(names, ["a.jpg", "c.jpg", "b.png"]);
+    }
+
+    #[test]
+    fn natural_cmp_handles_numbers_and_leading_zeros() {
+        assert_eq!(natural_cmp("img2", "img10"), Ordering::Less);
+        assert_eq!(natural_cmp("IMG_02", "img_2"), Ordering::Greater);
+        assert_eq!(natural_cmp("a", "a"), Ordering::Equal);
+        assert_eq!(natural_cmp("a10b2", "a10b10"), Ordering::Less);
     }
 
     #[test]
@@ -339,7 +476,8 @@ mod tests {
             .write_all(b"1234567890")
             .unwrap();
         let mut files = vec![large.clone(), small.clone()];
-        sort_files(&mut files, SortType::FileLength);
+        let dirs = HashSet::new();
+        sort_files(&mut files, SortType::FileLength, false, &dirs);
         assert_eq!(files, [small, large]);
     }
 }

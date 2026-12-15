@@ -334,7 +334,9 @@ impl ImageBrowser {
     }
 
     fn sort_files(&mut self) {
-        sort_files(&mut self.view_files, self.sort_type);
+        let sort = self.sort_type;
+        let desc = self.settings.sort_desc;
+        sort_files(&mut self.view_files, sort, desc, &self.view_dirs);
     }
 
     fn refresh_dir(&mut self) {
@@ -1379,6 +1381,7 @@ impl ImageBrowser {
                             for (label, t) in [
                                 ("名称", SortType::FileName),
                                 ("大小", SortType::FileLength),
+                                ("类型", SortType::FileType),
                                 ("创建时间", SortType::CreateTime),
                                 ("修改时间", SortType::LastModified),
                             ] {
@@ -1388,6 +1391,10 @@ impl ImageBrowser {
                                     self.sort_files();
                                     ui.close();
                                 }
+                            }
+                            ui.separator();
+                            if ui.checkbox(&mut self.settings.sort_desc, "降序").changed() {
+                                self.sort_files();
                             }
                         });
                         ui.checkbox(&mut self.recursive_search, "子目录");
