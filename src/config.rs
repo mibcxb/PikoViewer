@@ -23,6 +23,8 @@ pub(crate) struct Settings {
     #[serde(default = "default_true")]
     pub(crate) preview_bar: bool,
     #[serde(default)]
+    pub(crate) show_unsupported: bool,
+    #[serde(default)]
     pub(crate) window: Option<[f32; 2]>,
     #[serde(default = "default_interval")]
     pub(crate) slide_interval_ms: u64,
@@ -45,6 +47,7 @@ impl Default for Settings {
             sort_desc: false,
             filmstrip: true,
             preview_bar: true,
+            show_unsupported: false,
             window: None,
             slide_interval_ms: default_interval(),
         }
@@ -106,6 +109,7 @@ mod tests {
         assert!(!back.sort_desc);
         assert!(back.filmstrip);
         assert!(back.preview_bar);
+        assert!(!back.show_unsupported);
         assert_eq!(back.slide_interval_ms, 3000);
     }
 

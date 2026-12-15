@@ -16,6 +16,7 @@ use crossbeam_channel::{Receiver as XReceiver, Sender as XSender, unbounded};
 pub(crate) struct ScanRequest {
     pub(crate) dir: PathBuf,
     pub(crate) generation: u64,
+    pub(crate) show_unsupported: bool,
 }
 
 pub(crate) struct SearchRequest {
@@ -77,6 +78,7 @@ pub(crate) struct ScanResult {
     pub(crate) generation: u64,
     pub(crate) files: Vec<PathBuf>,
     pub(crate) dirs: HashSet<PathBuf>,
+    pub(crate) hidden_unsupported: usize,
     pub(crate) error: Option<String>,
 }
 
@@ -115,14 +117,14 @@ pub(crate) fn spawn_scan_worker(
                     let spawned = std::thread::Builder::new()
                         .name("scan-worker".into())
                         .spawn(move || {
-                            let (files, dirs, error) =
+                            let (files, dirs, hidden_unsupported, error) =
                                 if let Some((archive_path, inner)) = split_archive(&r.dir) {
                                     let (f, d) = archive.list_archive_dir(&archive_path, &inner);
-                                    (f, d, None)
+                                    (f, d, 0, None)
                                 } else {
-                                    match list_fs_dir(&r.dir) {
-                                        Ok((f, d)) => (f, d, None),
-                                        Err(e) => (Vec::new(), HashSet::new(), Some(e)),
+                                    match list_fs_dir(&r.dir, r.show_unsupported) {
+                                        Ok((f, d, skipped)) => (f, d, skipped, None),
+                                        Err(e) => (Vec::new(), HashSet::new(), 0, Some(e)),
                                     }
                                 };
                             let _ = res.send(ScanResult {
@@ -130,6 +132,7 @@ pub(crate) fn spawn_scan_worker(
                                 generation: r.generation,
                                 files,
                                 dirs,
+                                hidden_unsupported,
                                 error,
                             });
                             let _ = done_tx.send(());
@@ -210,9 +213,13 @@ pub(crate) fn home_dir() -> PathBuf {
     }
 }
 
-pub(crate) fn list_fs_dir(dir: &Path) -> Result<(Vec<PathBuf>, HashSet<PathBuf>), String> {
+pub(crate) fn list_fs_dir(
+    dir: &Path,
+    show_unsupported: bool,
+) -> Result<(Vec<PathBuf>, HashSet<PathBuf>, usize), String> {
     let mut files: Vec<PathBuf> = Vec::new();
     let mut dirs: HashSet<PathBuf> = HashSet::new();
+    let mut hidden_unsupported = 0usize;
     let rd = fs::read_dir(dir).map_err(|e| format!("无法读取文件夹：{}", e))?;
     for e in rd {
         let Ok(e) = e else { continue };
@@ -222,11 +229,13 @@ pub(crate) fn list_fs_dir(dir: &Path) -> Result<(Vec<PathBuf>, HashSet<PathBuf>)
         }
         if p.is_dir() {
             dirs.insert(p);
-        } else if is_media_ext(&p) || is_archive_ext(&p) {
+        } else if is_media_ext(&p) || is_archive_ext(&p) || show_unsupported {
             files.push(p);
+        } else {
+            hidden_unsupported += 1;
         }
     }
-    Ok((files, dirs))
+    Ok((files, dirs, hidden_unsupported))
 }
 
 /// List child directories of `path` for the navigation tree (runs off the UI thread).
@@ -444,8 +453,24 @@ mod tests {
     #[test]
     fn list_fs_dir_reports_missing_directory() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(list_fs_dir(&dir.path().join("missing")).is_err());
-        assert!(list_fs_dir(dir.path()).is_ok());
+        assert!(list_fs_dir(&dir.path().join("missing"), false).is_err());
+        assert!(list_fs_dir(dir.path(), false).is_ok());
+    }
+
+    #[test]
+    fn list_fs_dir_counts_or_shows_unsupported_files() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("a.jpg"), b"x").unwrap();
+        fs::write(dir.path().join("b.txt"), b"x").unwrap();
+        fs::write(dir.path().join("c.pdf"), b"x").unwrap();
+        fs::create_dir(dir.path().join("sub")).unwrap();
+        let (files, dirs, hidden) = list_fs_dir(dir.path(), false).unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(dirs.len(), 1);
+        assert_eq!(hidden, 2);
+        let (files, _, hidden) = list_fs_dir(dir.path(), true).unwrap();
+        assert_eq!(files.len(), 3);
+        assert_eq!(hidden, 0);
     }
 
     #[test]

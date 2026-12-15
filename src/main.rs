@@ -139,6 +139,7 @@ struct ImageBrowser {
     scan_rx: XReceiver<ScanResult>,
     scanning: bool,
     scan_error: Option<String>,
+    hidden_unsupported: usize,
     preview_order: VecDeque<PathBuf>,
     toast: Option<(String, Instant)>,
     settings: Settings,
@@ -281,6 +282,7 @@ impl ImageBrowser {
             scan_rx: scan_res_rx,
             scanning: false,
             scan_error: None,
+            hidden_unsupported: 0,
             preview_order: VecDeque::new(),
             toast: None,
             settings,
@@ -343,6 +345,7 @@ impl ImageBrowser {
         self.dir_gen += 1;
         self.scanning = true;
         self.scan_error = None;
+        self.hidden_unsupported = 0;
         self.view_files.clear();
         self.view_dirs.clear();
         self.selected = None;
@@ -365,6 +368,7 @@ impl ImageBrowser {
         let _ = self.scan_tx.send(ScanRequest {
             dir: dir.clone(),
             generation,
+            show_unsupported: self.settings.show_unsupported,
         });
         dbg_info!("scan request: dir={:?} generation={}", dir, generation);
     }
@@ -530,6 +534,9 @@ impl ImageBrowser {
                 self.thumb_order.retain(|p| p != f);
             }
             if self.thumb_pending.contains_key(f) {
+                continue;
+            }
+            if !is_media_ext(f) {
                 continue;
             }
             if should_skip_failed(&self.thumb_failed, f, stamp, now) {
@@ -729,6 +736,7 @@ impl ImageBrowser {
                 self.view_files = sr.files;
                 self.view_dirs.clear();
                 self.scan_error = None;
+                self.hidden_unsupported = 0;
                 self.sort_files();
                 self.scanning = false;
                 self.selected = None;
@@ -740,6 +748,7 @@ impl ImageBrowser {
             if sr.generation == self.dir_gen && sr.dir == self.current_dir {
                 self.scanning = false;
                 self.scan_error = sr.error;
+                self.hidden_unsupported = sr.hidden_unsupported;
                 self.view_dirs = sr.dirs;
                 self.view_files = sr.files;
                 for d in &self.view_dirs {
@@ -1230,12 +1239,19 @@ impl ImageBrowser {
         }
         if self.show_settings {
             let mut open = true;
+            let mut unsupported_changed = false;
             egui::Window::new("设置")
                 .collapsible(false)
                 .resizable(false)
                 .open(&mut open)
                 .show(ctx, |ui| {
                     ui.checkbox(&mut self.recursive_search, "搜索包含子文件夹");
+                    if ui
+                        .checkbox(&mut self.settings.show_unsupported, "显示不支持的文件")
+                        .changed()
+                    {
+                        unsupported_changed = true;
+                    }
                     ui.add(
                         egui::Slider::new(&mut self.settings.slide_interval_ms, 500..=15000)
                             .text("幻灯片间隔 (ms)"),
@@ -1249,6 +1265,9 @@ impl ImageBrowser {
                     }
                 });
             self.show_settings = open;
+            if unsupported_changed {
+                self.refresh_dir();
+            }
         }
         if self.show_help {
             let mut open = true;
@@ -1806,6 +1825,16 @@ impl ImageBrowser {
                 FontId::proportional(13.0),
                 light::TEXT_2,
             );
+        } else if !is_media_ext(f) {
+            let box_rect = egui::Rect::from_center_size(img_rect.center(), Vec2::new(48.0, 42.0));
+            painter.rect_filled(box_rect, 8.0, light::BORDER);
+            painter.text(
+                box_rect.center(),
+                Align2::CENTER_CENTER,
+                "不支持",
+                FontId::proportional(11.0),
+                light::TEXT_2,
+            );
         } else if let Some(t) = &tex {
             let ts = t.resolution_vec2();
             if ts.x > 0.0 && ts.y > 0.0 {
@@ -2021,6 +2050,14 @@ impl ImageBrowser {
                             Color32::WHITE,
                         );
                     }
+                } else if !is_media_ext(sel) {
+                    painter.text(
+                        rect.center(),
+                        Align2::CENTER_CENTER,
+                        "不支持预览此文件",
+                        FontId::proportional(12.0),
+                        light::TEXT_MUTED,
+                    );
                 } else {
                     if !is_video_ext(sel) && !self.preview_pending.contains_key(sel) {
                         let id = self.next_id();
@@ -3214,6 +3251,7 @@ impl eframe::App for ImageBrowser {
                     self.single_view(ui, &p);
                 }
             } else {
+                let mut enable_unsupported = false;
                 egui::Panel::bottom("footer")
                     .frame(
                         egui::Frame::default()
@@ -3248,8 +3286,29 @@ impl eframe::App for ImageBrowser {
                                     .color(light::TEXT_2),
                                 );
                             }
+                            if self.hidden_unsupported > 0 {
+                                ui.separator();
+                                let resp = ui.add(
+                                    egui::Button::new(
+                                        egui::RichText::new(format!(
+                                            "另有 {} 个文件未显示（点击显示）",
+                                            self.hidden_unsupported
+                                        ))
+                                        .size(12.0)
+                                        .color(light::TEXT_2),
+                                    )
+                                    .frame(false),
+                                );
+                                if resp.clicked() {
+                                    enable_unsupported = true;
+                                }
+                            }
                         });
                     });
+                if enable_unsupported {
+                    self.settings.show_unsupported = true;
+                    self.refresh_dir();
+                }
                 self.thumbnail_grid(ui);
             }
         });
