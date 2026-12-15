@@ -172,8 +172,9 @@ struct ImageBrowser {
     tree_scroll_to: u8,
     tree_scroll_y: Option<f32>,
     tree_scroll_offset: Option<f32>,
-    dbg_zoom: f32,
-    dbg_avail: Vec2,
+    window_pos_checked: bool,
+    settings_saved_at: Instant,
+    settings_dirty: bool,
 }
 
 impl ImageBrowser {
@@ -317,8 +318,9 @@ impl ImageBrowser {
             tree_scroll_to: 2,
             tree_scroll_y: None,
             tree_scroll_offset: None,
-            dbg_zoom: 1.0,
-            dbg_avail: Vec2::ZERO,
+            window_pos_checked: false,
+            settings_saved_at: Instant::now(),
+            settings_dirty: false,
         };
         b.rebuild_drives();
         b.refresh_dir();
@@ -2705,10 +2707,6 @@ impl ImageBrowser {
         let painter = ui.painter_at(avail);
         painter.rect_filled(avail, 0.0, dark::CANVAS);
 
-        if avail.size() != self.dbg_avail {
-            dbg_info!("viewer avail {:.1}x{:.1}", avail.width(), avail.height());
-            self.dbg_avail = avail.size();
-        }
         if resp.hovered() {
             let scroll = ctx.input_mut(|i| {
                 let d = i.smooth_scroll_delta.y;
@@ -2746,14 +2744,6 @@ impl ImageBrowser {
             self.pan = Vec2::ZERO;
         }
 
-        if (self.zoom - self.dbg_zoom).abs() > 1e-6 {
-            dbg_info!(
-                "viewer zoom changed {:.4} -> {:.4}",
-                self.dbg_zoom,
-                self.zoom
-            );
-            self.dbg_zoom = self.zoom;
-        }
         let loaded = match &self.full {
             Some((p, t, d)) if p == path => Some((t.clone(), *d)),
             _ => None,
@@ -2948,7 +2938,44 @@ impl eframe::App for ImageBrowser {
         let ctx = ui.ctx().clone();
         let win = ctx.content_rect();
         if self.smoke.is_none() {
-            self.settings.window = Some([win.width(), win.height()]);
+            let new_size = [win.width(), win.height()];
+            let mut changed = false;
+            if self.settings.window != Some(new_size) {
+                self.settings.window = Some(new_size);
+                changed = true;
+            }
+            let outer = ctx.input(|i| i.viewport().outer_rect);
+            if let Some(r) = outer {
+                let pos = [r.min.x, r.min.y];
+                if self.settings.window_pos != Some(pos) {
+                    self.settings.window_pos = Some(pos);
+                    changed = true;
+                }
+            }
+            if !self.window_pos_checked {
+                self.window_pos_checked = true;
+                if let (Some(r), Some(screen)) = (
+                    outer,
+                    ctx.input(|i| i.viewport().native_pixels_per_point)
+                        .and_then(platform::virtual_screen_points),
+                ) {
+                    let size = [r.width(), r.height()];
+                    let clamped = crate::config::clamp_window_pos([r.min.x, r.min.y], size, screen);
+                    if (clamped[0] - r.min.x).abs() > 0.5 || (clamped[1] - r.min.y).abs() > 0.5 {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(
+                            clamped[0], clamped[1],
+                        )));
+                    }
+                }
+            }
+            if changed {
+                self.settings_dirty = true;
+            }
+            if self.settings_dirty && self.settings_saved_at.elapsed() >= Duration::from_secs(2) {
+                config::save(&self.settings);
+                self.settings_dirty = false;
+                self.settings_saved_at = Instant::now();
+            }
         }
         self.poll_worker(&ctx);
         self.poll_video(&ctx);
@@ -3453,14 +3480,23 @@ fn main() -> eframe::Result {
         .window
         .map(config::clamp_window_size)
         .unwrap_or([1280.0, 820.0]);
+    let saved_pos = if smoke_out.is_some() {
+        None
+    } else {
+        settings.window_pos
+    };
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_inner_size(if smoke_out.is_some() {
+            [1280.0 * smoke_scale, 820.0 * smoke_scale]
+        } else {
+            default_size
+        })
+        .with_title("rImageViewer");
+    if let Some(pos) = saved_pos {
+        viewport = viewport.with_position([pos[0], pos[1]]);
+    }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size(if smoke_out.is_some() {
-                [1280.0 * smoke_scale, 820.0 * smoke_scale]
-            } else {
-                default_size
-            })
-            .with_title("rImageViewer"),
+        viewport,
         ..Default::default()
     };
     eframe::run_native(

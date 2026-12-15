@@ -19,13 +19,13 @@ pub(crate) struct Settings {
     #[serde(default)]
     pub(crate) sort_desc: bool,
     #[serde(default = "default_true")]
-    pub(crate) filmstrip: bool,
-    #[serde(default = "default_true")]
     pub(crate) preview_bar: bool,
     #[serde(default)]
     pub(crate) show_unsupported: bool,
     #[serde(default)]
     pub(crate) window: Option<[f32; 2]>,
+    #[serde(default)]
+    pub(crate) window_pos: Option<[f32; 2]>,
     #[serde(default = "default_interval")]
     pub(crate) slide_interval_ms: u64,
 }
@@ -45,10 +45,10 @@ impl Default for Settings {
             sort_type: SortType::FileName,
             grid_size: GridSize::Middle,
             sort_desc: false,
-            filmstrip: true,
             preview_bar: true,
             show_unsupported: false,
             window: None,
+            window_pos: None,
             slide_interval_ms: default_interval(),
         }
     }
@@ -95,6 +95,21 @@ pub(crate) fn clamp_window_size(size: [f32; 2]) -> [f32; 2] {
     [size[0].clamp(640.0, 7680.0), size[1].clamp(480.0, 4320.0)]
 }
 
+/// Clamp a saved window position so at least a 120px-wide title-bar strip stays
+/// on the virtual desktop reachable by the mouse. `screen` is `[x, y, w, h]`.
+pub(crate) fn clamp_window_pos(pos: [f32; 2], size: [f32; 2], screen: [f32; 4]) -> [f32; 2] {
+    let [sx, sy, sw, sh] = screen;
+    let size = clamp_window_size(size);
+    let min_x = sx + 120.0 - size[0];
+    let max_x = (sx + sw - 120.0).max(min_x);
+    let min_y = sy;
+    let max_y = (sy + sh - 40.0).max(min_y);
+    [
+        if pos[0].is_finite() { pos[0] } else { sx }.clamp(min_x, max_x),
+        if pos[1].is_finite() { pos[1] } else { sy }.clamp(min_y, max_y),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -107,10 +122,24 @@ mod tests {
         assert_eq!(back.sort_type, SortType::FileName);
         assert_eq!(back.grid_size, GridSize::Middle);
         assert!(!back.sort_desc);
-        assert!(back.filmstrip);
         assert!(back.preview_bar);
         assert!(!back.show_unsupported);
         assert_eq!(back.slide_interval_ms, 3000);
+    }
+
+    #[test]
+    fn clamp_window_pos_keeps_title_bar_reachable() {
+        let screen = [0.0, 0.0, 1920.0, 1080.0];
+        let size = [1280.0, 820.0];
+        assert_eq!(clamp_window_pos([100.0, 80.0], size, screen), [100.0, 80.0]);
+        let left = clamp_window_pos([-5000.0, 80.0], size, screen);
+        assert_eq!(left[0], -1160.0);
+        let right = clamp_window_pos([5000.0, 80.0], size, screen);
+        assert_eq!(right[0], 1800.0);
+        let top = clamp_window_pos([100.0, -500.0], size, screen);
+        assert_eq!(top[1], 0.0);
+        let bottom = clamp_window_pos([100.0, 5000.0], size, screen);
+        assert_eq!(bottom[1], 1040.0);
     }
 
     #[test]

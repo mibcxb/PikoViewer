@@ -5,6 +5,33 @@ use std::process::Command;
 
 use crate::paths::io_path;
 
+/// Virtual desktop bounds in egui points: `[x, y, width, height]`.
+pub(crate) fn virtual_screen_points(scale: f32) -> Option<[f32; 4]> {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
+            SM_YVIRTUALSCREEN,
+        };
+        let scale = if scale > 0.0 { scale } else { 1.0 };
+        unsafe {
+            let x = GetSystemMetrics(SM_XVIRTUALSCREEN) as f32 / scale;
+            let y = GetSystemMetrics(SM_YVIRTUALSCREEN) as f32 / scale;
+            let w = GetSystemMetrics(SM_CXVIRTUALSCREEN) as f32 / scale;
+            let h = GetSystemMetrics(SM_CYVIRTUALSCREEN) as f32 / scale;
+            if w > 0.0 && h > 0.0 {
+                return Some([x, y, w, h]);
+            }
+        }
+        None
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = scale;
+        None
+    }
+}
+
 pub(crate) fn reveal_in_explorer(path: &Path) {
     #[cfg(windows)]
     {
