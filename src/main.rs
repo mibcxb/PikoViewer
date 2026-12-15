@@ -155,6 +155,12 @@ struct ImageBrowser {
     search_generation: u64,
     watch_last: Instant,
     watch_stamp: Option<SystemTime>,
+    tree_state: HashMap<PathBuf, bool>,
+    tree_quick_open: bool,
+    tree_computer_open: bool,
+    tree_scroll_to: u8,
+    tree_scroll_y: Option<f32>,
+    tree_scroll_offset: Option<f32>,
 }
 
 impl ImageBrowser {
@@ -271,6 +277,12 @@ impl ImageBrowser {
             search_generation: 0,
             watch_last: Instant::now(),
             watch_stamp: None,
+            tree_state: HashMap::new(),
+            tree_quick_open: true,
+            tree_computer_open: true,
+            tree_scroll_to: 2,
+            tree_scroll_y: None,
+            tree_scroll_offset: None,
         };
         b.rebuild_drives();
         b.refresh_dir();
@@ -344,6 +356,10 @@ impl ImageBrowser {
         dbg_info!("navigate -> {:?}", path);
         self.current_dir = path.to_path_buf();
         self.settings.last_dir = Some(path.to_path_buf());
+        for comp in crate::paths::fs_path_components(path) {
+            self.tree_state.insert(comp, true);
+        }
+        self.tree_scroll_to = 2;
         self.selected = None;
         self.view_image = None;
         self.zoom = 1.0;
@@ -1297,89 +1313,261 @@ impl ImageBrowser {
         }
     }
 
+    fn tree_group_row(&self, ui: &mut egui::Ui, id: egui::Id, label: &str, expanded: bool) -> bool {
+        let _ = id;
+        let row_h = 26.0;
+        let w = ui.available_width().max(120.0);
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, row_h), Sense::click());
+        let painter = ui.painter_at(rect);
+        if resp.hovered() {
+            painter.rect_filled(rect, 6.0, light::HOVER);
+        }
+        let c = egui::pos2(rect.left() + 16.0, rect.center().y);
+        let stroke = egui::Stroke::new(1.5, light::TEXT_2);
+        if expanded {
+            painter.line_segment(
+                [egui::pos2(c.x - 4.0, c.y - 2.0), egui::pos2(c.x, c.y + 2.0)],
+                stroke,
+            );
+            painter.line_segment(
+                [egui::pos2(c.x, c.y + 2.0), egui::pos2(c.x + 4.0, c.y - 2.0)],
+                stroke,
+            );
+        } else {
+            painter.line_segment(
+                [egui::pos2(c.x - 2.0, c.y - 4.0), egui::pos2(c.x + 2.0, c.y)],
+                stroke,
+            );
+            painter.line_segment(
+                [egui::pos2(c.x + 2.0, c.y), egui::pos2(c.x - 2.0, c.y + 4.0)],
+                stroke,
+            );
+        }
+        painter.text(
+            egui::pos2(rect.left() + 32.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            label,
+            FontId::proportional(12.0),
+            light::TEXT_2,
+        );
+        resp.on_hover_text(label).clicked()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn tree_row(
+        &mut self,
+        ui: &mut egui::Ui,
+        id: egui::Id,
+        label: &str,
+        depth: usize,
+        has_children: bool,
+        expanded: bool,
+        selected: bool,
+        icon: &str,
+        tint: Color32,
+    ) -> (bool, bool) {
+        let row_h = 28.0;
+        let w = ui.available_width().max(120.0);
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, row_h), Sense::click());
+        let painter = ui.painter_at(rect);
+        if selected {
+            painter.rect_filled(rect, 6.0, light::SELECTION_BG);
+        } else if resp.hovered() {
+            painter.rect_filled(rect, 6.0, light::HOVER);
+        }
+        let indent = 8.0 + depth as f32 * 14.0;
+        let chev_rect = egui::Rect::from_min_size(
+            egui::pos2(rect.left() + indent, rect.top()),
+            Vec2::new(18.0, row_h),
+        );
+        let chev_clicked = if has_children {
+            let r = ui.interact(chev_rect, id.with("chev"), Sense::click());
+            let c = chev_rect.center();
+            let stroke = egui::Stroke::new(
+                1.5,
+                if selected {
+                    light::ACCENT_TEXT
+                } else {
+                    light::TEXT_2
+                },
+            );
+            if expanded {
+                painter.line_segment(
+                    [egui::pos2(c.x - 4.0, c.y - 2.0), egui::pos2(c.x, c.y + 2.0)],
+                    stroke,
+                );
+                painter.line_segment(
+                    [egui::pos2(c.x, c.y + 2.0), egui::pos2(c.x + 4.0, c.y - 2.0)],
+                    stroke,
+                );
+            } else {
+                painter.line_segment(
+                    [egui::pos2(c.x - 2.0, c.y - 4.0), egui::pos2(c.x + 2.0, c.y)],
+                    stroke,
+                );
+                painter.line_segment(
+                    [egui::pos2(c.x + 2.0, c.y), egui::pos2(c.x - 2.0, c.y + 4.0)],
+                    stroke,
+                );
+            }
+            r.clicked()
+        } else {
+            false
+        };
+        let icon_x = rect.left() + indent + 20.0;
+        if let Some(t) = self.icons.texture(icon) {
+            let size = 16.0;
+            let r = egui::Rect::from_min_size(
+                egui::pos2(icon_x, rect.center().y - size / 2.0),
+                Vec2::splat(size),
+            );
+            painter.image(
+                t.tex.id(),
+                r,
+                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                if selected { light::ACCENT } else { tint },
+            );
+        }
+        let text_x = icon_x + 22.0;
+        let max_w = (rect.right() - 8.0 - text_x).max(24.0);
+        let shown = elide_text(label, max_w, 13.0);
+        painter.text(
+            egui::pos2(text_x, rect.center().y),
+            Align2::LEFT_CENTER,
+            shown,
+            FontId::proportional(13.0),
+            if selected {
+                light::ACCENT_TEXT
+            } else {
+                light::TEXT
+            },
+        );
+        if selected {
+            painter.rect_filled(
+                egui::Rect::from_min_size(
+                    egui::pos2(rect.left() + 1.0, rect.center().y - 8.0),
+                    Vec2::new(2.0, 16.0),
+                ),
+                1.0,
+                light::ACCENT,
+            );
+        }
+        let row_clicked = resp.clicked();
+        let _ = resp.on_hover_text(label);
+        if selected && self.tree_scroll_to > 0 {
+            self.tree_scroll_y = Some(rect.center().y - ui.max_rect().top());
+        }
+        (row_clicked && !chev_clicked, chev_clicked)
+    }
+
     fn tree_sidebar(&mut self, ui: &mut egui::Ui) {
         let home = home_dir();
         let mut go: Option<PathBuf> = None;
-        ui.set_min_width(ui.available_width());
-        egui::CollapsingHeader::new(
-            egui::RichText::new("快速访问")
-                .size(12.0)
-                .strong()
-                .color(light::TEXT_2),
-        )
-        .default_open(true)
-        .show(ui, |ui| {
-            for (label, path) in [
-                ("图片", home.join("Pictures")),
-                ("桌面", home.join("Desktop")),
-                ("下载", home.join("Downloads")),
-                ("主目录", home.clone()),
+        let mut toggle: Option<(PathBuf, bool)> = None;
+        let mut quick_open = self.tree_quick_open;
+        let mut computer_open = self.tree_computer_open;
+        let id_base = ui.scope_id();
+
+        if self.tree_group_row(ui, id_base.with("grp_quick"), "快速访问", quick_open) {
+            quick_open = !quick_open;
+        }
+        if quick_open {
+            for (label, icon, path) in [
+                ("图片", "ic_image", home.join("Pictures")),
+                ("桌面", "ic_desktop", home.join("Desktop")),
+                ("下载", "ic_download", home.join("Downloads")),
+                ("主目录", "ic_home", home.clone()),
             ] {
                 if path.is_dir() {
-                    let sel = self.current_dir == path;
-                    let text = egui::RichText::new(label).size(13.0).color(if sel {
-                        light::ACCENT_TEXT
-                    } else {
-                        light::TEXT
-                    });
-                    if ui.selectable_label(sel, text).clicked() {
+                    let selected = self.current_dir == path;
+                    let id = id_base.with(("quick", label));
+                    let (clicked, _) = self.tree_row(
+                        ui,
+                        id,
+                        label,
+                        1,
+                        false,
+                        false,
+                        selected,
+                        icon,
+                        Color32::from_rgb(100, 116, 139),
+                    );
+                    if clicked {
                         go = Some(path);
                     }
                 }
             }
-        });
-        egui::CollapsingHeader::new(
-            egui::RichText::new("此电脑")
-                .size(12.0)
-                .strong()
-                .color(light::TEXT_2),
-        )
-        .default_open(true)
-        .show(ui, |ui| {
+        }
+        if self.tree_group_row(ui, id_base.with("grp_pc"), "此电脑", computer_open) {
+            computer_open = !computer_open;
+        }
+        if computer_open {
             let roots = self.drives.clone();
             for root in roots {
-                self.folder_node(ui, &root, 0);
+                self.tree_node(ui, &root, 1, &mut go, &mut toggle);
             }
-        });
+        }
+        self.tree_quick_open = quick_open;
+        self.tree_computer_open = computer_open;
+        if let Some((path, state)) = toggle {
+            self.tree_state.insert(path, state);
+        }
         if let Some(p) = go {
             self.navigate(&p);
         }
     }
 
-    fn folder_node(&mut self, ui: &mut egui::Ui, path: &Path, depth: usize) {
-        if depth > 12 {
+    fn tree_node(
+        &mut self,
+        ui: &mut egui::Ui,
+        path: &Path,
+        depth: usize,
+        go: &mut Option<PathBuf>,
+        toggle: &mut Option<(PathBuf, bool)>,
+    ) {
+        if depth > 14 {
             return;
         }
+        let subs = self.subdirs_of(path);
         let name = path
             .file_name()
             .and_then(|s| s.to_str())
             .map(|s| s.to_string())
             .unwrap_or_else(|| path.to_string_lossy().to_string());
-        let subs = self.subdirs_of(path);
-        if subs.is_empty() {
-            let is_sel = self.current_dir == path;
-            let resp = ui.selectable_label(is_sel, name);
-            if resp.clicked() {
-                self.navigate(path);
-            }
-            return;
+        let selected = self.current_dir == path;
+        let default_expanded = self.current_dir.starts_with(path) && self.current_dir != path;
+        let expanded = self
+            .tree_state
+            .get(path)
+            .copied()
+            .unwrap_or(default_expanded);
+        let id = ui.scope_id().with(("tree_node", path));
+        let icon = if path.parent().is_none() {
+            "ic_drive"
+        } else {
+            "ic_folder_tree"
+        };
+        let (clicked, chev) = self.tree_row(
+            ui,
+            id,
+            &name,
+            depth,
+            !subs.is_empty(),
+            expanded,
+            selected,
+            icon,
+            Color32::from_rgb(100, 116, 139),
+        );
+        if chev {
+            *toggle = Some((path.to_path_buf(), !expanded));
         }
-        let res = egui::CollapsingHeader::new(egui::RichText::new(name).color(
-            if self.current_dir == path {
-                light::ACCENT_TEXT
-            } else {
-                light::TEXT
-            },
-        ))
-        .default_open(self.current_dir.starts_with(path))
-        .show(ui, |ui| {
-            let subs2 = subs.clone();
-            for sub in &subs2 {
-                self.folder_node(ui, sub, depth + 1);
+        if clicked {
+            *go = Some(path.to_path_buf());
+        }
+        if expanded && !subs.is_empty() {
+            for sub in subs {
+                self.tree_node(ui, &sub, depth + 1, go, toggle);
             }
-        });
-        if res.header_response.clicked() {
-            self.navigate(path);
         }
     }
 
@@ -2796,14 +2984,24 @@ impl eframe::App for ImageBrowser {
                     } else {
                         avail_h
                     };
-                    egui::ScrollArea::vertical()
+                    let mut area = egui::ScrollArea::vertical()
                         .id_salt("tree_scroll")
                         .auto_shrink([false, false])
-                        .max_height(tree_h)
-                        .show(ui, |ui| {
-                            ui.set_min_width(ui.available_width());
-                            self.tree_sidebar(ui);
-                        });
+                        .max_height(tree_h);
+                    if let Some(off) = self.tree_scroll_offset.take() {
+                        area = area.vertical_scroll_offset(off);
+                    }
+                    area.show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        self.tree_sidebar(ui);
+                    });
+                    if let Some(y) = self.tree_scroll_y.take() {
+                        let desired = (y - tree_h * 0.5 + 14.0).max(0.0);
+                        self.tree_scroll_offset = Some(desired);
+                        ui.ctx().request_repaint();
+                    } else if self.tree_scroll_offset.is_none() && self.tree_scroll_to > 0 {
+                        self.tree_scroll_to -= 1;
+                    }
                     if show_preview {
                         ui.add_space(4.0);
                         ui.separator();
@@ -2880,6 +3078,25 @@ impl eframe::App for ImageBrowser {
         self.show_dialogs(&ctx);
         self.maybe_smoke(&ctx);
     }
+}
+
+fn elide_text(text: &str, max_w: f32, font_size: f32) -> String {
+    let mut out = String::new();
+    let mut w = 0.0;
+    for ch in text.chars() {
+        let cw = if ch.is_ascii() {
+            font_size * 0.56
+        } else {
+            font_size
+        };
+        if w + cw > (max_w - 10.0).max(8.0) {
+            out.push('…');
+            break;
+        }
+        out.push(ch);
+        w += cw;
+    }
+    out
 }
 
 fn format_epoch(secs: u64) -> String {

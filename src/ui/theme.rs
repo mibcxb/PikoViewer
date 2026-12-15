@@ -7,7 +7,7 @@ use egui::{Color32, FontFamily, TextureHandle, Vec2};
 
 use crate::ui::tokens::{RADIUS_CONTROL, SPACE_2, SPACE_3, light};
 
-pub(crate) const ICON_NAMES: [&str; 12] = [
+pub(crate) const ICON_NAMES: [&str; 18] = [
     "ic_folder_upward",
     "ic_refresh",
     "ic_search",
@@ -20,6 +20,12 @@ pub(crate) const ICON_NAMES: [&str; 12] = [
     "ic_file_image",
     "ic_arrow_circle_left",
     "ic_arrow_circle_right",
+    "ic_home",
+    "ic_image",
+    "ic_desktop",
+    "ic_download",
+    "ic_folder_tree",
+    "ic_drive",
 ];
 
 pub(crate) struct IconTex {
