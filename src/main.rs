@@ -1300,52 +1300,47 @@ impl ImageBrowser {
     fn tree_sidebar(&mut self, ui: &mut egui::Ui) {
         let home = home_dir();
         let mut go: Option<PathBuf> = None;
-        egui::ScrollArea::vertical()
-            .id_salt("tree_scroll")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
-                egui::CollapsingHeader::new(
-                    egui::RichText::new("快速访问")
-                        .size(12.0)
-                        .strong()
-                        .color(light::TEXT_2),
-                )
-                .default_open(true)
-                .show(ui, |ui| {
-                    for (label, path) in [
-                        ("图片", home.join("Pictures")),
-                        ("桌面", home.join("Desktop")),
-                        ("下载", home.join("Downloads")),
-                        ("主目录", home.clone()),
-                    ] {
-                        if path.is_dir() {
-                            let sel = self.current_dir == path;
-                            let text = egui::RichText::new(label).size(13.0).color(if sel {
-                                light::ACCENT_TEXT
-                            } else {
-                                light::TEXT
-                            });
-                            if ui.selectable_label(sel, text).clicked() {
-                                go = Some(path);
-                            }
-                        }
+        ui.set_min_width(ui.available_width());
+        egui::CollapsingHeader::new(
+            egui::RichText::new("快速访问")
+                .size(12.0)
+                .strong()
+                .color(light::TEXT_2),
+        )
+        .default_open(true)
+        .show(ui, |ui| {
+            for (label, path) in [
+                ("图片", home.join("Pictures")),
+                ("桌面", home.join("Desktop")),
+                ("下载", home.join("Downloads")),
+                ("主目录", home.clone()),
+            ] {
+                if path.is_dir() {
+                    let sel = self.current_dir == path;
+                    let text = egui::RichText::new(label).size(13.0).color(if sel {
+                        light::ACCENT_TEXT
+                    } else {
+                        light::TEXT
+                    });
+                    if ui.selectable_label(sel, text).clicked() {
+                        go = Some(path);
                     }
-                });
-                egui::CollapsingHeader::new(
-                    egui::RichText::new("此电脑")
-                        .size(12.0)
-                        .strong()
-                        .color(light::TEXT_2),
-                )
-                .default_open(true)
-                .show(ui, |ui| {
-                    let roots = self.drives.clone();
-                    for root in roots {
-                        self.folder_node(ui, &root, 0);
-                    }
-                });
-            });
+                }
+            }
+        });
+        egui::CollapsingHeader::new(
+            egui::RichText::new("此电脑")
+                .size(12.0)
+                .strong()
+                .color(light::TEXT_2),
+        )
+        .default_open(true)
+        .show(ui, |ui| {
+            let roots = self.drives.clone();
+            for root in roots {
+                self.folder_node(ui, &root, 0);
+            }
+        });
         if let Some(p) = go {
             self.navigate(&p);
         }
@@ -1639,97 +1634,94 @@ impl ImageBrowser {
             });
     }
 
-    fn preview_bar(&mut self, ui: &mut egui::Ui) {
+    fn preview_under_tree(&mut self, ui: &mut egui::Ui, img_h: f32) {
         let sel = self.selected.clone();
-        ui.horizontal(|ui| {
-            let box_size = Vec2::new(206.0, 128.0);
-            let (rect, resp) = ui.allocate_exact_size(box_size, Sense::click());
-            let painter = ui.painter_at(rect);
-            painter.rect_filled(rect, 8.0, light::SURFACE_2);
-            if let Some(sel) = &sel {
-                let is_dir = self.view_dirs.contains(sel);
-                let is_archive = is_archive_ext(sel) && !is_archive_entry(sel);
-                if is_dir || is_archive {
-                    let icon_name = if is_dir { "ic_folder" } else { "ic_file_image" };
-                    if let Some(icon) = self.icons.texture(icon_name) {
-                        let ts = icon.size;
-                        if ts.y > 0.0 {
-                            let scale = 46.0 / ts.y;
-                            let r = egui::Rect::from_center_size(rect.center(), ts * scale);
-                            painter.image(
-                                icon.tex.id(),
-                                r,
-                                egui::Rect::from_min_max(
-                                    egui::pos2(0.0, 0.0),
-                                    egui::pos2(1.0, 1.0),
-                                ),
-                                if is_dir {
-                                    Color32::from_rgb(59, 130, 246)
-                                } else {
-                                    light::TEXT_MUTED
-                                },
-                            );
-                        }
-                    }
-                } else {
-                    let tex_opt = if is_video_ext(sel) {
-                        self.thumbs.get(sel).cloned()
-                    } else {
-                        self.previews
-                            .get(sel)
-                            .cloned()
-                            .or_else(|| self.thumbs.get(sel).cloned())
-                    };
-                    if let Some(t) = tex_opt {
-                        let inner = rect.shrink(6.0);
-                        let ts = t.resolution_vec2();
-                        if ts.x > 0.0 && ts.y > 0.0 {
-                            let scale = (inner.width() / ts.x).min(inner.height() / ts.y).min(1.0);
-                            let r = egui::Rect::from_center_size(inner.center(), ts * scale);
-                            painter.image(
-                                t.id(),
-                                r,
-                                egui::Rect::from_min_max(
-                                    egui::pos2(0.0, 0.0),
-                                    egui::pos2(1.0, 1.0),
-                                ),
-                                Color32::WHITE,
-                            );
-                        }
-                    } else {
-                        if !is_video_ext(sel) && !self.preview_pending.contains_key(sel) {
-                            let id = self.next_id();
-                            self.preview_pending.insert(sel.clone(), id);
-                            let _ = self.prev_tx.send((sel.clone(), id));
-                            ui.ctx().request_repaint();
-                        }
-                        painter.text(
-                            rect.center(),
-                            Align2::CENTER_CENTER,
-                            "正在加载…",
-                            FontId::proportional(12.0),
-                            light::TEXT_MUTED,
+        let w = ui.available_width();
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, img_h), Sense::click());
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(rect, 8.0, light::SURFACE_2);
+        if let Some(sel) = &sel {
+            let is_dir = self.view_dirs.contains(sel);
+            let is_archive = is_archive_ext(sel) && !is_archive_entry(sel);
+            if is_dir || is_archive {
+                let icon_name = if is_dir { "ic_folder" } else { "ic_file_image" };
+                if let Some(icon) = self.icons.texture(icon_name) {
+                    let ts = icon.size;
+                    if ts.y > 0.0 {
+                        let scale = 46.0 / ts.y;
+                        let r = egui::Rect::from_center_size(rect.center(), ts * scale);
+                        painter.image(
+                            icon.tex.id(),
+                            r,
+                            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                            if is_dir {
+                                Color32::from_rgb(59, 130, 246)
+                            } else {
+                                light::TEXT_MUTED
+                            },
                         );
                     }
-                    if is_video_ext(sel) {
-                        self.paint_play_icon(ui, rect.center(), 18.0);
-                    }
-                }
-                if resp.clicked() {
-                    self.open_path(sel);
                 }
             } else {
-                painter.text(
-                    rect.center(),
-                    Align2::CENTER_CENTER,
-                    "选择一张图片查看预览",
-                    FontId::proportional(12.0),
-                    light::TEXT_MUTED,
-                );
+                let tex_opt = if is_video_ext(sel) {
+                    self.thumbs.get(sel).cloned()
+                } else {
+                    self.previews
+                        .get(sel)
+                        .cloned()
+                        .or_else(|| self.thumbs.get(sel).cloned())
+                };
+                if let Some(t) = tex_opt {
+                    let inner = rect.shrink(6.0);
+                    let ts = t.resolution_vec2();
+                    if ts.x > 0.0 && ts.y > 0.0 {
+                        let scale = (inner.width() / ts.x).min(inner.height() / ts.y).min(1.0);
+                        let r = egui::Rect::from_center_size(inner.center(), ts * scale);
+                        painter.image(
+                            t.id(),
+                            r,
+                            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                            Color32::WHITE,
+                        );
+                    }
+                } else {
+                    if !is_video_ext(sel) && !self.preview_pending.contains_key(sel) {
+                        let id = self.next_id();
+                        self.preview_pending.insert(sel.clone(), id);
+                        let _ = self.prev_tx.send((sel.clone(), id));
+                        ui.ctx().request_repaint();
+                    }
+                    painter.text(
+                        rect.center(),
+                        Align2::CENTER_CENTER,
+                        "正在加载…",
+                        FontId::proportional(12.0),
+                        light::TEXT_MUTED,
+                    );
+                }
+                if is_video_ext(sel) {
+                    self.paint_play_icon(ui, rect.center(), 18.0);
+                }
             }
-
-            ui.add_space(16.0);
-            ui.vertical(|ui| {
+            if resp.clicked() {
+                self.open_path(sel);
+            }
+        } else {
+            painter.text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                "选择一张图片查看预览",
+                FontId::proportional(12.0),
+                light::TEXT_MUTED,
+            );
+        }
+        ui.add_space(6.0);
+        egui::ScrollArea::vertical()
+            .id_salt("preview_meta_scroll")
+            .max_height(112.0)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
                 if let Some(sel) = &sel {
                     let fname = sel
                         .file_name()
@@ -1739,68 +1731,62 @@ impl ImageBrowser {
                     ui.add(
                         egui::Label::new(
                             egui::RichText::new(fname)
-                                .size(15.0)
+                                .size(14.0)
                                 .strong()
                                 .color(light::TEXT),
                         )
                         .truncate(),
                     );
-                    ui.add_space(4.0);
-                    ui.horizontal_wrapped(|ui| {
-                        let push = |ui: &mut egui::Ui, text: String| {
-                            ui.label(egui::RichText::new(text).size(12.0).color(light::TEXT_2));
-                            ui.add_space(6.0);
-                        };
-                        let dims = if is_video_ext(sel) {
-                            self.video
-                                .as_ref()
-                                .filter(|v| v.path == *sel && v.width > 0)
-                                .map(|v| format!("{} × {}", v.width, v.height))
-                        } else {
-                            image::image_dimensions(sel)
-                                .ok()
-                                .map(|(w, h)| format!("{} × {}", w, h))
-                        };
-                        if let Some(d) = dims {
-                            push(ui, d);
+                    ui.add_space(2.0);
+                    let mut parts: Vec<String> = Vec::new();
+                    let dims = if is_video_ext(sel) {
+                        self.video
+                            .as_ref()
+                            .filter(|v| v.path == *sel && v.width > 0)
+                            .map(|v| format!("{} × {}", v.width, v.height))
+                    } else {
+                        image::image_dimensions(sel)
+                            .ok()
+                            .map(|(w, h)| format!("{} × {}", w, h))
+                    };
+                    if let Some(d) = dims {
+                        parts.push(d);
+                    }
+                    if let Ok(meta) = fs::metadata(sel) {
+                        parts.push(format!("{:.1} KB", meta.len() as f64 / 1024.0));
+                        if let Ok(t) = meta.modified()
+                            && let Ok(d) = t.duration_since(SystemTime::UNIX_EPOCH)
+                        {
+                            parts.push(format_epoch(d.as_secs()));
                         }
-                        if let Ok(meta) = fs::metadata(sel) {
-                            push(ui, format!("{:.1} KB", meta.len() as f64 / 1024.0));
-                            if let Ok(t) = meta.modified()
-                                && let Ok(d) = t.duration_since(SystemTime::UNIX_EPOCH)
-                            {
-                                push(ui, format_epoch(d.as_secs()));
-                            }
-                        }
-                        let ext = sel
-                            .extension()
-                            .and_then(|e| e.to_str())
-                            .unwrap_or("")
-                            .to_uppercase();
-                        if !ext.is_empty() {
-                            push(ui, ext);
-                        }
-                    });
+                    }
+                    let ext = sel
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .unwrap_or("")
+                        .to_uppercase();
+                    if !ext.is_empty() {
+                        parts.push(ext);
+                    }
+                    if !parts.is_empty() {
+                        ui.label(
+                            egui::RichText::new(parts.join("  ·  "))
+                                .size(12.0)
+                                .color(light::TEXT_2),
+                        );
+                    }
                     if let Some(exif) = crate::decode::exif_summary(sel) {
                         ui.add_space(2.0);
-                        ui.label(egui::RichText::new(exif).size(12.0).color(light::TEXT_2));
+                        ui.label(egui::RichText::new(exif).size(11.5).color(light::TEXT_2));
                     }
                 } else {
                     ui.label(
-                        egui::RichText::new("预览与信息")
-                            .size(15.0)
-                            .strong()
-                            .color(light::TEXT),
-                    );
-                    ui.add_space(4.0);
-                    ui.label(
-                        egui::RichText::new("单击缩略图查看图片信息，双击进入查看器。")
+                        egui::RichText::new("单击缩略图查看预览与信息，双击进入查看器。")
                             .size(12.0)
                             .color(light::TEXT_2),
                     );
                 }
             });
-        });
     }
 
     fn handle_wheel_zoom(&mut self, ctx: &egui::Context) {
@@ -2788,16 +2774,42 @@ impl eframe::App for ImageBrowser {
         } else {
             egui::Panel::left("left")
                 .resizable(true)
-                .default_size(220.0)
-                .min_size(170.0)
-                .max_size(340.0)
+                .default_size(300.0)
+                .min_size(240.0)
+                .max_size(400.0)
                 .frame(
                     egui::Frame::default()
                         .fill(light::SURFACE)
                         .inner_margin(egui::Margin::symmetric(10, 8)),
                 )
                 .show(ui, |ui| {
-                    self.tree_sidebar(ui);
+                    let avail_h = ui.available_height();
+                    let w = ui.available_width();
+                    let show_preview = self.settings.preview_bar;
+                    let img_h = if show_preview {
+                        (w * 0.75).min(avail_h * 0.38).max(120.0)
+                    } else {
+                        0.0
+                    };
+                    let tree_h = if show_preview {
+                        (avail_h - img_h - 132.0).max(160.0)
+                    } else {
+                        avail_h
+                    };
+                    egui::ScrollArea::vertical()
+                        .id_salt("tree_scroll")
+                        .auto_shrink([false, false])
+                        .max_height(tree_h)
+                        .show(ui, |ui| {
+                            ui.set_min_width(ui.available_width());
+                            self.tree_sidebar(ui);
+                        });
+                    if show_preview {
+                        ui.add_space(4.0);
+                        ui.separator();
+                        ui.add_space(4.0);
+                        self.preview_under_tree(ui, img_h);
+                    }
                 });
         }
 
@@ -2843,17 +2855,6 @@ impl eframe::App for ImageBrowser {
                             }
                         });
                     });
-                if self.settings.preview_bar {
-                    egui::Panel::bottom("preview_bar")
-                        .frame(
-                            egui::Frame::default()
-                                .fill(light::SURFACE)
-                                .inner_margin(egui::Margin::symmetric(14, 10)),
-                        )
-                        .show(ui, |ui| {
-                            self.preview_bar(ui);
-                        });
-                }
                 self.thumbnail_grid(ui);
             }
         });
