@@ -2175,6 +2175,10 @@ impl ImageBrowser {
                         ui.add_space(2.0);
                         ui.label(egui::RichText::new(exif).size(11.5).color(light::TEXT_2));
                     }
+                    if let Some(hint) = crate::decode::image_extra_hint(sel) {
+                        ui.add_space(2.0);
+                        ui.label(egui::RichText::new(hint).size(11.5).color(light::TEXT_2));
+                    }
                 } else {
                     ui.label(
                         egui::RichText::new("单击缩略图查看预览与信息，双击进入查看器。")
@@ -2674,6 +2678,7 @@ impl ImageBrowser {
         let meta = image::image_dimensions(io_path(path)).ok();
         let size = fs::metadata(io_path(path)).ok().map(|m| m.len());
         let exif_text = crate::decode::exif_summary(path);
+        let extra_hint = crate::decode::image_extra_hint(path);
         let top = 132.0;
         egui::Area::new(egui::Id::unique("viewer_info"))
             .anchor(Align2::LEFT_TOP, egui::vec2(20.0, top))
@@ -2712,6 +2717,10 @@ impl ImageBrowser {
                         if let Some(exif) = exif_text {
                             ui.add_space(6.0);
                             ui.label(egui::RichText::new(exif).color(dark::TEXT_2).size(12.0));
+                        }
+                        if let Some(hint) = extra_hint {
+                            ui.add_space(6.0);
+                            ui.label(egui::RichText::new(hint).color(dark::TEXT_2).size(12.0));
                         }
                     });
             });

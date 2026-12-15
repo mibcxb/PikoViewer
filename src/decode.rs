@@ -1,7 +1,7 @@
 //! Image decoding: thumbnails, previews and full-resolution images.
 
 use std::fs::File;
-use std::io::{BufRead, BufReader, Cursor, Seek};
+use std::io::{BufRead, BufReader, Cursor, Read, Seek};
 use std::path::Path;
 
 use egui::ColorImage;
@@ -179,6 +179,137 @@ pub(crate) fn load_image_from_path(path: &Path, archive: &ArchiveService) -> Opt
     Some(img)
 }
 
+fn tiff_u16(b: &[u8], le: bool) -> u16 {
+    if le {
+        u16::from_le_bytes([b[0], b[1]])
+    } else {
+        u16::from_be_bytes([b[0], b[1]])
+    }
+}
+
+fn tiff_u32(b: &[u8], le: bool) -> u32 {
+    if le {
+        u32::from_le_bytes([b[0], b[1], b[2], b[3]])
+    } else {
+        u32::from_be_bytes([b[0], b[1], b[2], b[3]])
+    }
+}
+
+pub(crate) fn tiff_page_count_bytes(bytes: &[u8]) -> Option<u32> {
+    if bytes.len() < 8 {
+        return None;
+    }
+    let le = match &bytes[0..2] {
+        b"II" => true,
+        b"MM" => false,
+        _ => return None,
+    };
+    if tiff_u16(&bytes[2..4], le) != 42 {
+        return None;
+    }
+    let mut offset = tiff_u32(&bytes[4..8], le) as usize;
+    let mut pages = 0u32;
+    while offset != 0 && pages < 1000 {
+        if offset + 2 > bytes.len() {
+            return None;
+        }
+        let n = tiff_u16(&bytes[offset..offset + 2], le) as usize;
+        let next_pos = offset.checked_add(2 + n * 12)?;
+        if next_pos + 4 > bytes.len() {
+            return None;
+        }
+        offset = tiff_u32(&bytes[next_pos..next_pos + 4], le) as usize;
+        pages += 1;
+    }
+    (pages > 0).then_some(pages)
+}
+
+fn tiff_page_count(path: &Path) -> Option<u32> {
+    if is_archive_entry(path) {
+        return None;
+    }
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+    if ext != "tif" && ext != "tiff" {
+        return None;
+    }
+    let bytes = std::fs::read(io_path(path)).ok()?;
+    tiff_page_count_bytes(&bytes)
+}
+
+pub(crate) fn is_apng_bytes(bytes: &[u8]) -> bool {
+    if bytes.len() < 8 || &bytes[0..8] != b"\x89PNG\r\n\x1a\n" {
+        return false;
+    }
+    let mut pos = 8usize;
+    while pos + 12 <= bytes.len() {
+        let len = u32::from_be_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]])
+            as usize;
+        let kind = &bytes[pos + 4..pos + 8];
+        if kind == b"acTL" {
+            return true;
+        }
+        if kind == b"IDAT" {
+            return false;
+        }
+        let next = pos.saturating_add(12).saturating_add(len);
+        if next <= pos || next > bytes.len() {
+            return false;
+        }
+        pos = next;
+    }
+    false
+}
+
+pub(crate) fn is_animated_webp_bytes(bytes: &[u8]) -> bool {
+    if bytes.len() < 16 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WEBP" {
+        return false;
+    }
+    if &bytes[12..16] == b"VP8X" && bytes.len() >= 21 {
+        return bytes[20] & 0x02 != 0;
+    }
+    false
+}
+
+fn read_prefix(path: &Path, max: usize) -> Option<Vec<u8>> {
+    if is_archive_entry(path) {
+        return None;
+    }
+    let file = File::open(io_path(path)).ok()?;
+    let mut buf = Vec::new();
+    file.take(max as u64).read_to_end(&mut buf).ok()?;
+    Some(buf)
+}
+
+/// Extra viewer hint for formats that currently only render their first frame.
+pub(crate) fn image_extra_hint(path: &Path) -> Option<String> {
+    if let Some(n) = tiff_page_count(path)
+        && n > 1
+    {
+        return Some(format!("多页 TIFF：共 {} 页（当前仅显示第 1 页）", n));
+    }
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+    if ext == "webp" {
+        let bytes = read_prefix(path, 64 * 1024)?;
+        if is_animated_webp_bytes(&bytes) {
+            return Some("动态 WebP：当前仅显示首帧".into());
+        }
+    } else if ext == "png" || ext == "apng" {
+        let bytes = read_prefix(path, 1024 * 1024)?;
+        if is_apng_bytes(&bytes) {
+            return Some("APNG 动图：当前仅显示首帧".into());
+        }
+    }
+    None
+}
+
 pub(crate) fn thumb_from_image(img: DynamicImage, target: u32) -> Option<ColorImage> {
     let (w, h) = (img.width(), img.height());
     if w == 0 || h == 0 {
@@ -315,6 +446,42 @@ mod tests {
         assert_eq!(constrain_texture_dims(12_288, 6_144), (6_144, 3_072));
         assert_eq!(constrain_texture_dims(3_000, 12_000), (1_536, 6_144));
         assert_eq!(constrain_texture_dims(u32::MAX, 0), (6_144, 1));
+    }
+
+    #[test]
+    fn tiff_page_count_parses_ifd_chain() {
+        // Little-endian TIFF header + two empty IFDs.
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"II");
+        bytes.extend_from_slice(&42u16.to_le_bytes());
+        bytes.extend_from_slice(&8u32.to_le_bytes());
+        bytes.extend_from_slice(&0u16.to_le_bytes()); // IFD1: 0 entries
+        bytes.extend_from_slice(&14u32.to_le_bytes()); // next IFD
+        bytes.extend_from_slice(&0u16.to_le_bytes()); // IFD2: 0 entries
+        bytes.extend_from_slice(&0u32.to_le_bytes()); // end
+        assert_eq!(tiff_page_count_bytes(&bytes), Some(2));
+        assert_eq!(tiff_page_count_bytes(b"II*\0bad"), None);
+    }
+
+    #[test]
+    fn detects_apng_and_animated_webp_headers() {
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        png.extend_from_slice(&8u32.to_be_bytes());
+        png.extend_from_slice(b"acTL");
+        png.extend_from_slice(&[0; 8]);
+        png.extend_from_slice(&0u32.to_be_bytes());
+        png.extend_from_slice(b"IEND");
+        assert!(is_apng_bytes(&png));
+        let static_png = b"\x89PNG\r\n\x1a\n\0\0\0\0IEND";
+        assert!(!is_apng_bytes(static_png));
+
+        let mut webp = b"RIFF\0\0\0\0WEBPVP8X".to_vec();
+        webp.extend_from_slice(&[0u8; 4]);
+        webp.push(0x02); // animation flag
+        webp.extend_from_slice(&[0u8; 4]);
+        assert!(is_animated_webp_bytes(&webp));
+        webp[20] = 0;
+        assert!(!is_animated_webp_bytes(&webp));
     }
 
     #[test]
