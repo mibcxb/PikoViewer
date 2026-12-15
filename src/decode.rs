@@ -5,8 +5,8 @@ use std::io::{BufRead, BufReader, Cursor, Seek};
 use std::path::Path;
 
 use egui::ColorImage;
-use image::DynamicImage;
 use image::imageops::FilterType;
+use image::{DynamicImage, ImageReader, Limits};
 
 use crate::archive::ArchiveService;
 use crate::media::is_video_ext;
@@ -14,9 +14,67 @@ use crate::media::video::decode_video_thumb;
 use crate::paths::is_archive_entry;
 
 pub(crate) const THUMB_SIZE: u32 = 224;
-const MAX_PIXELS: u64 = 300_000_000;
-const MAX_TEXTURE_EDGE: u32 = 8192;
+pub(crate) const MAX_PIXELS: u64 = 300_000_000;
+const MAX_TEXTURE_EDGE: u32 = 6144;
 const PREVIEW_MAX_PX: u32 = 900;
+const MAX_DECODE_ALLOC_BYTES: u64 = 1024 * 1024 * 1024;
+
+fn decode_limits() -> Limits {
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(65_535);
+    limits.max_image_height = Some(65_535);
+    limits.max_alloc = Some(MAX_DECODE_ALLOC_BYTES);
+    limits
+}
+
+pub(crate) fn dimensions_allowed(w: u32, h: u32) -> bool {
+    let pixels = w as u64 * h as u64;
+    w > 0 && h > 0 && pixels <= MAX_PIXELS
+}
+
+fn constrain_texture_dims(w: u32, h: u32) -> (u32, u32) {
+    let largest = w.max(h);
+    if largest <= MAX_TEXTURE_EDGE {
+        return (w.max(1), h.max(1));
+    }
+    let scale = MAX_TEXTURE_EDGE as f64 / largest as f64;
+    (
+        ((w as f64 * scale).round() as u32).max(1),
+        ((h as f64 * scale).round() as u32).max(1),
+    )
+}
+
+fn decode_file_limited(path: &Path) -> Option<DynamicImage> {
+    // Read header dimensions first so decompression bombs never reach allocation.
+    let dims = ImageReader::open(path)
+        .ok()?
+        .with_guessed_format()
+        .ok()?
+        .into_dimensions()
+        .ok()?;
+    if !dimensions_allowed(dims.0, dims.1) {
+        return None;
+    }
+    let mut reader = ImageReader::open(path).ok()?.with_guessed_format().ok()?;
+    reader.limits(decode_limits());
+    reader.decode().ok()
+}
+
+fn decode_bytes_limited(bytes: &[u8]) -> Option<DynamicImage> {
+    let dims = ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?
+        .into_dimensions()
+        .ok()?;
+    if !dimensions_allowed(dims.0, dims.1) {
+        return None;
+    }
+    let mut reader = ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    reader.limits(decode_limits());
+    reader.decode().ok()
+}
 
 fn exif_orientation<R: BufRead + Seek>(reader: &mut R) -> u32 {
     use exif::{In, Reader, Tag};
@@ -92,18 +150,16 @@ pub(crate) fn load_image_from_path(path: &Path, archive: &ArchiveService) -> Opt
         let bytes = archive.read_entry_bytes_of_path(path)?;
         let mut cur = Cursor::new(bytes.as_slice());
         let orientation = exif_orientation(&mut cur);
-        cur.set_position(0);
-        let img = image::load_from_memory(&bytes).ok()?;
+        let img = decode_bytes_limited(&bytes)?;
         (img, orientation)
     } else {
         let mut reader = BufReader::new(File::open(path).ok()?);
         let orientation = exif_orientation(&mut reader);
-        let img = image::open(path).ok()?;
+        let img = decode_file_limited(path)?;
         (img, orientation)
     };
     let img = apply_orientation(img, orientation);
-    let pixels = img.width() as u64 * img.height() as u64;
-    if pixels == 0 || pixels > MAX_PIXELS {
+    if !dimensions_allowed(img.width(), img.height()) {
         return None;
     }
     Some(img)
@@ -157,11 +213,8 @@ pub(crate) fn decode_full(
     let img = load_image_from_path(path, archive)?;
     let (orig_w, orig_h) = (img.width(), img.height());
     let mut img = img;
-    let largest = orig_w.max(orig_h);
-    if largest > MAX_TEXTURE_EDGE {
-        let scale = MAX_TEXTURE_EDGE as f64 / largest as f64;
-        let tw = ((orig_w as f64 * scale).round() as u32).max(1);
-        let th = ((orig_h as f64 * scale).round() as u32).max(1);
+    let (tw, th) = constrain_texture_dims(orig_w, orig_h);
+    if (tw, th) != (orig_w, orig_h) {
         img = img.resize(tw, th, FilterType::CatmullRom);
     }
     let rgba = img.to_rgba8();
@@ -215,6 +268,23 @@ mod tests {
         // 2x3 image: (x, y) -> pixel id = y*2 + x
         let img = RgbImage::from_fn(2, 3, |x, y| Rgb([(y * 2 + x) as u8, 0, 0]));
         DynamicImage::ImageRgb8(img)
+    }
+
+    #[test]
+    fn dimensions_limit_rejects_oversized_images() {
+        assert!(dimensions_allowed(1, 1));
+        assert!(dimensions_allowed(20_000, 15_000));
+        assert!(!dimensions_allowed(0, 100));
+        assert!(!dimensions_allowed(30_000, 10_001));
+        assert!(!dimensions_allowed(u32::MAX, u32::MAX));
+    }
+
+    #[test]
+    fn texture_dims_are_capped_at_max_edge() {
+        assert_eq!(constrain_texture_dims(800, 600), (800, 600));
+        assert_eq!(constrain_texture_dims(12_288, 6_144), (6_144, 3_072));
+        assert_eq!(constrain_texture_dims(3_000, 12_000), (1_536, 6_144));
+        assert_eq!(constrain_texture_dims(u32::MAX, 0), (6_144, 1));
     }
 
     #[test]
