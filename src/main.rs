@@ -2013,30 +2013,9 @@ impl ImageBrowser {
         (disp, disp_scale)
     }
 
-    fn viewer_back_overlay(&mut self, ctx: &egui::Context) {
-        if !self.viewer_chrome_visible() {
-            return;
-        }
-        egui::Area::new(egui::Id::unique("viewer_back"))
-            .anchor(Align2::LEFT_TOP, egui::vec2(16.0, 16.0))
-            .order(egui::Order::Foreground)
-            .show(ctx, |ui| {
-                egui::Frame::default()
-                    .fill(dark::PANEL)
-                    .corner_radius(10)
-                    .inner_margin(egui::Margin::symmetric(6, 4))
-                    .show(ui, |ui| {
-                        if Self::dark_button(ui, "返回", "Esc").clicked() {
-                            self.close_viewer(ctx);
-                        }
-                    });
-            });
-    }
-
     fn play_gif(&mut self, ui: &mut egui::Ui, path: &Path) {
         ui.painter()
             .rect_filled(ui.available_rect_before_wrap(), 0.0, dark::CANVAS);
-        let gif_ctx = ui.ctx().clone();
         if self.gif_path.as_deref() != Some(path) || self.gif.is_none() {
             if !self.gif_pending.contains_key(path) {
                 let id = self.next_id();
@@ -2134,13 +2113,11 @@ impl ImageBrowser {
                     );
                 });
             });
-        self.viewer_back_overlay(&gif_ctx);
     }
 
     fn play_video(&mut self, ui: &mut egui::Ui, path: &Path) {
         ui.painter()
             .rect_filled(ui.available_rect_before_wrap(), 0.0, dark::CANVAS);
-        let video_ctx = ui.ctx().clone();
         let need_open = self
             .video
             .as_ref()
@@ -2284,7 +2261,6 @@ impl ImageBrowser {
                     });
             }
         }
-        self.viewer_back_overlay(&video_ctx);
     }
 
     fn media_files(&self) -> Vec<PathBuf> {
@@ -2333,126 +2309,130 @@ impl ImageBrowser {
         self.last_activity.elapsed() < Duration::from_millis(2200)
     }
 
-    fn viewer_controls(
-        &mut self,
-        ctx: &egui::Context,
-        path: &Path,
-        w: usize,
-        h: usize,
-        zoom_pct: f32,
-    ) {
+    fn viewer_controls(&mut self, ui: &mut egui::Ui) {
         if !self.viewer_chrome_visible() {
             return;
         }
-        let (idx, total) = self.viewer_index(path);
+        let Some(path) = self.view_image.clone() else {
+            return;
+        };
+        let ctx = ui.ctx().clone();
+        let (w, h) = if let Some((p, _, (w, h))) = &self.full
+            && p == &path
+        {
+            (*w, *h)
+        } else if is_video_ext(&path) {
+            self.video
+                .as_ref()
+                .map(|v| (v.width as usize, v.height as usize))
+                .unwrap_or((0, 0))
+        } else if is_gif(&path) {
+            self.gif
+                .as_ref()
+                .and_then(|g| g.tex.as_ref())
+                .map(|t| {
+                    let r = t.resolution();
+                    (r[0], r[1])
+                })
+                .unwrap_or((0, 0))
+        } else {
+            (0, 0)
+        };
+        let (idx, total) = self.viewer_index(&path);
         let fname = path
             .file_name()
             .unwrap_or_default()
             .to_string_lossy()
             .to_string();
         let slideshow = self.slideshow_last.is_some();
-        let bottom_offset = if self.settings.filmstrip {
-            -156.0
-        } else {
-            -24.0
-        };
-        egui::Area::new(egui::Id::unique("viewer_controls"))
-            .anchor(Align2::CENTER_BOTTOM, egui::vec2(0.0, bottom_offset))
-            .order(egui::Order::Foreground)
-            .show(ctx, |ui| {
-                egui::Frame::default()
-                    .fill(dark::PANEL)
-                    .stroke(egui::Stroke::new(1.0, dark::BORDER))
-                    .corner_radius(14)
-                    .inner_margin(egui::Margin::symmetric(12, 8))
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            if Self::dark_button(ui, "<", "上一张 (←)").clicked() {
-                                self.next_image(-1);
-                            }
-                            if Self::dark_button(ui, ">", "下一张 (→)").clicked() {
-                                self.next_image(1);
-                            }
-                            ui.add(
-                                egui::Label::new(
-                                    egui::RichText::new(fname)
-                                        .color(dark::TEXT)
-                                        .size(14.0)
-                                        .strong(),
-                                )
-                                .truncate(),
-                            );
-                            ui.label(
-                                egui::RichText::new(format!("{} / {}", idx + 1, total))
-                                    .color(dark::TEXT_2)
-                                    .size(12.0),
-                            );
-                            ui.label(
-                                egui::RichText::new(format!("{} × {}", w, h))
-                                    .color(dark::TEXT_2)
-                                    .size(12.0),
-                            );
-                            ui.separator();
-                            if Self::dark_button(ui, "−", "缩小 (-)").clicked() {
-                                self.zoom /= 1.25;
-                            }
-                            ui.label(
-                                egui::RichText::new(format!("{:.0}%", zoom_pct * 100.0))
-                                    .color(dark::TEXT)
-                                    .size(12.0),
-                            );
-                            if Self::dark_button(ui, "+", "放大 (+)").clicked() {
-                                self.zoom *= 1.25;
-                            }
-                            if Self::dark_button(ui, "适应", "适应窗口 (0)").clicked() {
-                                self.zoom = 1.0;
-                                self.pan = Vec2::ZERO;
-                            }
-                            if Self::dark_button(ui, "1:1", "原始像素 (1)").clicked() {
-                                self.zoom = 1.0 / self.last_fit.max(0.001);
-                                self.pan = Vec2::ZERO;
-                            }
-                            if Self::dark_button(ui, "旋转", "顺时针旋转 (R)").clicked() {
-                                self.rotation = (self.rotation + 1) % 4;
-                            }
-                            if Self::dark_button(ui, "翻转", "水平翻转 (H)").clicked() {
-                                self.flip_h = !self.flip_h;
-                            }
-                            if Self::dark_button(
-                                ui,
-                                if slideshow { "暂停" } else { "幻灯片" },
-                                "幻灯片 (空格)",
-                            )
-                            .clicked()
-                            {
-                                self.slideshow_last = if slideshow {
-                                    None
-                                } else {
-                                    Some(Instant::now())
-                                };
-                            }
-                            if Self::dark_button(ui, "信息", "EXIF / 文件信息 (I)").clicked()
-                            {
-                                self.show_info = !self.show_info;
-                            }
-                            if Self::dark_button(ui, "胶片条", "显示/隐藏胶片条 (T)").clicked()
-                            {
-                                self.settings.filmstrip = !self.settings.filmstrip;
-                            }
-                            if Self::dark_button(ui, "关闭", "关闭 (Esc)").clicked() {
-                                self.close_viewer(ctx);
-                            }
-                        });
-                    });
-            });
+        let zoom_pct = self.last_fit * self.zoom;
+        ui.horizontal(|ui| {
+            if Self::dark_button(ui, "返回", "返回图库 (Esc)").clicked() {
+                self.close_viewer(&ctx);
+            }
+            ui.separator();
+            if Self::dark_button(ui, "<", "上一张 (←)").clicked() {
+                self.next_image(-1);
+            }
+            if Self::dark_button(ui, ">", "下一张 (→)").clicked() {
+                self.next_image(1);
+            }
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(fname)
+                        .color(dark::TEXT)
+                        .size(14.0)
+                        .strong(),
+                )
+                .truncate(),
+            );
+            ui.label(
+                egui::RichText::new(format!("{} / {}", idx + 1, total))
+                    .color(dark::TEXT_2)
+                    .size(12.0),
+            );
+            if w > 0 && h > 0 {
+                ui.label(
+                    egui::RichText::new(format!("{} × {}", w, h))
+                        .color(dark::TEXT_2)
+                        .size(12.0),
+                );
+            }
+            ui.separator();
+            if Self::dark_button(ui, "−", "缩小 (-)").clicked() {
+                self.zoom /= 1.25;
+            }
+            ui.label(
+                egui::RichText::new(format!("{:.0}%", zoom_pct * 100.0))
+                    .color(dark::TEXT)
+                    .size(12.0),
+            );
+            if Self::dark_button(ui, "+", "放大 (+)").clicked() {
+                self.zoom *= 1.25;
+            }
+            if Self::dark_button(ui, "适应", "适应窗口 (0)").clicked() {
+                self.zoom = 1.0;
+                self.pan = Vec2::ZERO;
+            }
+            if Self::dark_button(ui, "1:1", "原始像素 (1)").clicked() {
+                self.zoom = 1.0 / self.last_fit.max(0.001);
+                self.pan = Vec2::ZERO;
+            }
+            if Self::dark_button(ui, "旋转", "顺时针旋转 (R)").clicked() {
+                self.rotation = (self.rotation + 1) % 4;
+            }
+            if Self::dark_button(ui, "翻转", "水平翻转 (H)").clicked() {
+                self.flip_h = !self.flip_h;
+            }
+            if Self::dark_button(
+                ui,
+                if slideshow { "暂停" } else { "幻灯片" },
+                "幻灯片 (空格)",
+            )
+            .clicked()
+            {
+                self.slideshow_last = if slideshow {
+                    None
+                } else {
+                    Some(Instant::now())
+                };
+            }
+            if Self::dark_button(ui, "信息", "EXIF / 文件信息 (I)").clicked() {
+                self.show_info = !self.show_info;
+            }
+            if Self::dark_button(ui, "胶片条", "显示/隐藏胶片条 (T)").clicked() {
+                self.settings.filmstrip = !self.settings.filmstrip;
+            }
+        });
     }
 
     fn viewer_info(&mut self, ctx: &egui::Context, path: &Path) {
         let meta = image::image_dimensions(path).ok();
         let size = fs::metadata(path).ok().map(|m| m.len());
         let exif_text = crate::decode::exif_summary(path);
+        let top = if self.settings.filmstrip { 132.0 } else { 20.0 };
         egui::Area::new(egui::Id::unique("viewer_info"))
-            .anchor(Align2::LEFT_TOP, egui::vec2(20.0, 20.0))
+            .anchor(Align2::LEFT_TOP, egui::vec2(20.0, top))
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
                 egui::Frame::default()
@@ -2621,7 +2601,6 @@ impl ImageBrowser {
                 .uv(uv)
                 .rotate(angle, Vec2::splat(0.5))
                 .paint_at(ui, img_rect);
-            self.viewer_controls(&ctx, path, w, h, base * self.zoom);
         } else if self.full_failed.contains_key(path) {
             painter.text(
                 avail.center(),
@@ -2630,7 +2609,6 @@ impl ImageBrowser {
                 FontId::proportional(15.0),
                 dark::TEXT_2,
             );
-            self.viewer_controls(&ctx, path, 0, 0, 1.0);
         } else {
             painter.text(
                 avail.center(),
@@ -2648,7 +2626,7 @@ impl ImageBrowser {
 
     fn detail_strip(&mut self, ui: &mut egui::Ui) {
         let files = self.media_files();
-        egui::Panel::bottom("strip")
+        egui::Panel::top("strip")
             .exact_size(116.0)
             .frame(egui::Frame::default().fill(dark::PANEL))
             .show(ui, |ui| {
@@ -3013,6 +2991,16 @@ impl eframe::App for ImageBrowser {
             if self.settings.filmstrip {
                 self.detail_strip(ui);
             }
+            egui::Panel::bottom("viewer_bar")
+                .exact_size(50.0)
+                .frame(
+                    egui::Frame::default()
+                        .fill(dark::PANEL)
+                        .inner_margin(egui::Margin::symmetric(12, 6)),
+                )
+                .show(ui, |ui| {
+                    self.viewer_controls(ui);
+                });
         } else {
             egui::Panel::left("left")
                 .resizable(true)
@@ -3071,7 +3059,16 @@ impl eframe::App for ImageBrowser {
                 });
         }
 
-        egui::CentralPanel::default().show(ui, |ui| {
+        let central = if single {
+            egui::CentralPanel::default().frame(
+                egui::Frame::default()
+                    .fill(dark::CANVAS)
+                    .inner_margin(egui::Margin::same(0)),
+            )
+        } else {
+            egui::CentralPanel::default()
+        };
+        central.show(ui, |ui| {
             if single {
                 if let Some(p) = self.view_image.clone() {
                     self.single_view(ui, &p);
