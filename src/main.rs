@@ -2507,7 +2507,11 @@ impl ImageBrowser {
         painter.rect_filled(avail, 0.0, dark::CANVAS);
 
         if resp.hovered() {
-            let scroll = ctx.input(|i| i.smooth_scroll_delta.y);
+            let scroll = ctx.input_mut(|i| {
+                let d = i.smooth_scroll_delta.y;
+                i.smooth_scroll_delta = Vec2::ZERO;
+                d
+            });
             if scroll != 0.0 {
                 let factor = (scroll * 0.0025).exp();
                 let old_zoom = self.zoom;
