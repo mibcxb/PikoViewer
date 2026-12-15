@@ -103,7 +103,7 @@ struct ImageBrowser {
     grid_size: GridSize,
     zoom: f32,
     last_fit: f32,
-    thumbs: HashMap<PathBuf, (TextureHandle, (u64, u64))>,
+    thumbs: HashMap<PathBuf, (TextureHandle, (u64, u64), u32)>,
     full: Option<(PathBuf, TextureHandle, (usize, usize))>,
     icons: ui::theme::Icons,
     subdirs: HashMap<PathBuf, Vec<PathBuf>>,
@@ -117,7 +117,7 @@ struct ImageBrowser {
     prev_tx: XSender<(PathBuf, u64)>,
     prev_rx: XReceiver<WorkResult>,
     _db: Option<Arc<ThumbDb>>,
-    thumb_pending: HashMap<PathBuf, u64>,
+    thumb_pending: HashMap<PathBuf, (u64, u32)>,
     thumb_failed: HashMap<PathBuf, (Instant, u64, u64)>,
     thumb_order: VecDeque<PathBuf>,
     full_pending: HashMap<PathBuf, u64>,
@@ -522,7 +522,7 @@ impl ImageBrowser {
         self.thumb_pending.remove(path);
         self.previews.remove(path);
         if let Some(db) = &self._db {
-            db.delete(&thumbnail::path_hash(path));
+            db.delete_path(&thumbnail::path_key(path));
         }
     }
 
@@ -530,22 +530,26 @@ impl ImageBrowser {
         const MAX_OUT: usize = 24;
         let now = Instant::now();
         let generation = self.dir_gen;
+        let target = crate::decode::thumb_px_for_scale(ctx.pixels_per_point());
         let mut sent = 0;
         for f in files {
             if self.thumb_pending.len() >= MAX_OUT {
                 break;
             }
             let stamp = Self::thumb_stamp(f);
-            if let Some((_, cached)) = self.thumbs.get(f) {
-                if *cached == stamp {
+            if let Some((_, cached, cached_px)) = self.thumbs.get(f) {
+                if *cached == stamp && *cached_px == target {
                     continue;
                 }
-                // File changed on disk since the texture was cached.
+                // File changed on disk or DPI bucket changed since caching.
                 self.thumbs.remove(f);
                 self.thumb_order.retain(|p| p != f);
             }
-            if self.thumb_pending.contains_key(f) {
-                continue;
+            if let Some((_, px)) = self.thumb_pending.get(f) {
+                if *px == target {
+                    continue;
+                }
+                self.thumb_pending.remove(f);
             }
             if !is_media_ext(f) {
                 continue;
@@ -554,11 +558,12 @@ impl ImageBrowser {
                 continue;
             }
             let id = self.next_id();
-            self.thumb_pending.insert(f.clone(), id);
+            self.thumb_pending.insert(f.clone(), (id, target));
             let _ = self.work_tx.send(Work::Thumb {
                 path: f.clone(),
                 request_id: id,
                 generation,
+                size: target,
             });
             sent += 1;
         }
@@ -596,13 +601,17 @@ impl ImageBrowser {
                 generation,
                 img,
             } => {
-                let current = self.thumb_pending.get(&path) == Some(&request_id);
+                let pending = self.thumb_pending.get(&path).copied();
+                let current = pending.map(|(id, _)| id) == Some(request_id);
                 if current {
                     self.thumb_pending.remove(&path);
                 }
                 if generation != self.dir_gen || !current {
                     return;
                 }
+                let target = pending
+                    .map(|(_, px)| px)
+                    .unwrap_or(crate::decode::THUMB_SIZE);
                 match img {
                     Ok(ci) => {
                         self.thumb_failed.remove(&path);
@@ -622,7 +631,7 @@ impl ImageBrowser {
                                 ci,
                                 TextureOptions::LINEAR,
                             );
-                            self.thumbs.insert(path.clone(), (tex, stamp));
+                            self.thumbs.insert(path.clone(), (tex, stamp, target));
                             self.thumb_order.push_back(path);
                             ctx.request_repaint();
                         }
@@ -1782,7 +1791,7 @@ impl ImageBrowser {
         let tex = if is_dir {
             None
         } else {
-            self.thumbs.get(f).map(|(t, _)| t.clone())
+            self.thumbs.get(f).map(|(t, _, _)| t.clone())
         };
         let cell_w = tw + 20.0;
         let cell_h = img_h + 44.0;
@@ -2043,12 +2052,12 @@ impl ImageBrowser {
                 }
             } else {
                 let tex_opt = if is_video_ext(sel) {
-                    self.thumbs.get(sel).map(|(t, _)| t.clone())
+                    self.thumbs.get(sel).map(|(t, _, _)| t.clone())
                 } else {
                     self.previews
                         .get(sel)
                         .cloned()
-                        .or_else(|| self.thumbs.get(sel).map(|(t, _)| t.clone()))
+                        .or_else(|| self.thumbs.get(sel).map(|(t, _, _)| t.clone()))
                 };
                 if let Some(t) = tex_opt {
                     let inner = rect.shrink(6.0);
@@ -2920,7 +2929,7 @@ impl ImageBrowser {
                             rect.min + egui::vec2(4.0, 4.0),
                             Vec2::new(rect.width() - 8.0, 68.0),
                         );
-                        if let Some((t, _)) = self.thumbs.get(f).cloned() {
+                        if let Some((t, _, _)) = self.thumbs.get(f).cloned() {
                             let ts = t.resolution_vec2();
                             if ts.x > 0.0 && ts.y > 0.0 {
                                 let scale = (img_rect.width() / ts.x)

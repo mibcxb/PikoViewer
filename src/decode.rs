@@ -14,6 +14,17 @@ use crate::media::video::decode_video_thumb;
 use crate::paths::{io_path, is_archive_entry};
 
 pub(crate) const THUMB_SIZE: u32 = 224;
+
+/// Pixel target for thumbnails at the current display scale (1x/1.5x/2x).
+pub(crate) fn thumb_px_for_scale(scale: f32) -> u32 {
+    if scale <= 1.26 {
+        THUMB_SIZE
+    } else if scale <= 1.76 {
+        336
+    } else {
+        448
+    }
+}
 pub(crate) const MAX_PIXELS: u64 = 300_000_000;
 const MAX_TEXTURE_EDGE: u32 = 6144;
 const PREVIEW_MAX_PX: u32 = 900;
@@ -168,12 +179,12 @@ pub(crate) fn load_image_from_path(path: &Path, archive: &ArchiveService) -> Opt
     Some(img)
 }
 
-pub(crate) fn thumb_from_image(img: DynamicImage) -> Option<ColorImage> {
+pub(crate) fn thumb_from_image(img: DynamicImage, target: u32) -> Option<ColorImage> {
     let (w, h) = (img.width(), img.height());
     if w == 0 || h == 0 {
         return None;
     }
-    let (tw, th) = thumb_target(w, h);
+    let (tw, th) = thumb_target(w, h, target);
     let small = img.thumbnail(tw, th).to_rgba8();
     let (ow, oh) = small.dimensions();
     if ow == 0 || oh == 0 {
@@ -185,28 +196,33 @@ pub(crate) fn thumb_from_image(img: DynamicImage) -> Option<ColorImage> {
     ))
 }
 
-pub(crate) fn thumb_target(w: u32, h: u32) -> (u32, u32) {
+pub(crate) fn thumb_target(w: u32, h: u32, target: u32) -> (u32, u32) {
     if w == 0 || h == 0 {
         return (1, 1);
     }
+    let target = target.max(1);
     let (tw, th) = if w >= h {
-        (THUMB_SIZE, (THUMB_SIZE * h) / w)
+        (target, (target * h) / w)
     } else {
-        ((THUMB_SIZE * w) / h, THUMB_SIZE)
+        ((target * w) / h, target)
     };
     (tw.min(w).max(1), th.min(h).max(1))
 }
 
-pub(crate) fn decode_thumb(path: &Path, archive: &ArchiveService) -> Option<ColorImage> {
+pub(crate) fn decode_thumb(
+    path: &Path,
+    archive: &ArchiveService,
+    target: u32,
+) -> Option<ColorImage> {
     if is_archive_entry(path) {
         let img = load_image_from_path(path, archive)?;
-        return thumb_from_image(img);
+        return thumb_from_image(img, target);
     }
     if is_video_ext(path) {
         return decode_video_thumb(path);
     }
     let img = load_image_from_path(path, archive)?;
-    thumb_from_image(img)
+    thumb_from_image(img, target)
 }
 
 pub(crate) fn decode_full(
@@ -261,10 +277,21 @@ mod tests {
 
     #[test]
     fn thumb_target_never_upscales() {
-        assert_eq!(thumb_target(100, 50), (100, 50));
-        assert_eq!(thumb_target(50, 100), (50, 100));
-        assert_eq!(thumb_target(4000, 3000), (224, 168));
-        assert_eq!(thumb_target(0, 10), (1, 1));
+        assert_eq!(thumb_target(100, 50, 224), (100, 50));
+        assert_eq!(thumb_target(50, 100, 224), (50, 100));
+        assert_eq!(thumb_target(4000, 3000, 224), (224, 168));
+        assert_eq!(thumb_target(4000, 3000, 336), (336, 252));
+        assert_eq!(thumb_target(4000, 3000, 448), (448, 336));
+        assert_eq!(thumb_target(0, 10, 224), (1, 1));
+    }
+
+    #[test]
+    fn thumb_px_buckets_follow_scale() {
+        assert_eq!(thumb_px_for_scale(1.0), 224);
+        assert_eq!(thumb_px_for_scale(1.25), 224);
+        assert_eq!(thumb_px_for_scale(1.5), 336);
+        assert_eq!(thumb_px_for_scale(1.75), 336);
+        assert_eq!(thumb_px_for_scale(2.0), 448);
     }
 
     fn test_image() -> DynamicImage {

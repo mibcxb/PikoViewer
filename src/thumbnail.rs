@@ -13,7 +13,7 @@ use rusqlite::{Connection, params};
 use sha2::{Digest, Sha256};
 
 use crate::archive::ArchiveService;
-use crate::decode::{THUMB_SIZE, decode_preview, decode_thumb};
+use crate::decode::{decode_preview, decode_thumb};
 use crate::model::{DecodeError, Work, WorkResult};
 use crate::paths::io_path;
 
@@ -35,9 +35,13 @@ pub(crate) fn db_path() -> PathBuf {
     }
 }
 
-pub(crate) fn path_hash(p: &Path) -> String {
-    let canon = crate::paths::normalize_path(p);
-    let s = canon.to_string_lossy();
+pub(crate) fn path_key(p: &Path) -> String {
+    crate::paths::normalize_path(p)
+        .to_string_lossy()
+        .to_string()
+}
+
+fn hash_text(s: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(s.as_bytes());
     let digest = hasher.finalize();
@@ -47,6 +51,12 @@ pub(crate) fn path_hash(p: &Path) -> String {
         let _ = write!(hex, "{:02x}", b);
     }
     hex
+}
+
+/// Cache key includes the target pixel bucket so 1x/1.5x/2x thumbnails coexist.
+pub(crate) fn path_hash_for(p: &Path, tsize: u32) -> String {
+    let canon = crate::paths::normalize_path(p);
+    hash_text(&format!("{}#{}", canon.to_string_lossy(), tsize))
 }
 
 pub(crate) struct ThumbDb {
@@ -60,23 +70,56 @@ impl ThumbDb {
         }
         let conn = Connection::open(path).ok()?;
         let _ = conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;");
-        conn.execute_batch(
-            "CREATE TABLE IF NOT EXISTS thumb_cache (
+        let schema = "CREATE TABLE IF NOT EXISTS thumb_cache (
                 hash TEXT PRIMARY KEY,
-                path TEXT NOT NULL UNIQUE,
+                path TEXT NOT NULL,
                 data BLOB NOT NULL,
                 mtime INTEGER NOT NULL,
                 size INTEGER NOT NULL,
                 tsize INTEGER NOT NULL DEFAULT 0,
                 last_used INTEGER NOT NULL DEFAULT 0
-            );",
-        )
-        .ok()?;
+            );";
+        conn.execute_batch(schema).ok()?;
+        // Older databases had a UNIQUE(path) constraint which prevented storing
+        // multiple DPI buckets per file; rebuild that table when detected.
+        let old_unique: bool = conn
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name='thumb_cache'",
+                [],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .ok()
+            .flatten()
+            .map(|sql| {
+                let compact: String = sql
+                    .chars()
+                    .filter(|c| !c.is_whitespace())
+                    .collect::<String>()
+                    .to_lowercase();
+                compact.contains("pathtextnotnullunique")
+            })
+            .unwrap_or(false);
+        if old_unique {
+            let _ = conn.execute_batch(
+                "DROP TABLE thumb_cache;
+                 CREATE TABLE thumb_cache (
+                    hash TEXT PRIMARY KEY,
+                    path TEXT NOT NULL,
+                    data BLOB NOT NULL,
+                    mtime INTEGER NOT NULL,
+                    size INTEGER NOT NULL,
+                    tsize INTEGER NOT NULL DEFAULT 0,
+                    last_used INTEGER NOT NULL DEFAULT 0
+                 );",
+            );
+        }
         let _ = conn
             .execute_batch("ALTER TABLE thumb_cache ADD COLUMN tsize INTEGER NOT NULL DEFAULT 0");
         let _ = conn.execute_batch(
             "ALTER TABLE thumb_cache ADD COLUMN last_used INTEGER NOT NULL DEFAULT 0",
         );
+        let _ = conn
+            .execute_batch("CREATE INDEX IF NOT EXISTS idx_thumb_cache_path ON thumb_cache(path);");
         let db = ThumbDb {
             conn: Mutex::new(conn),
         };
@@ -118,9 +161,9 @@ impl ThumbDb {
         }
     }
 
-    pub(crate) fn delete(&self, hash: &str) {
+    pub(crate) fn delete_path(&self, path: &str) {
         if let Ok(conn) = self.conn.lock() {
-            let _ = conn.execute("DELETE FROM thumb_cache WHERE hash = ?1", params![hash]);
+            let _ = conn.execute("DELETE FROM thumb_cache WHERE path = ?1", params![path]);
         }
     }
 
@@ -254,9 +297,10 @@ pub(crate) fn cache_or_decode_thumb(
     path: &Path,
     db: &ThumbDb,
     archive: &ArchiveService,
+    target: u32,
 ) -> Option<ColorImage> {
     if crate::paths::is_archive_entry(path) {
-        return decode_thumb(path, archive);
+        return decode_thumb(path, archive, target);
     }
     let meta = fs::metadata(io_path(path)).ok()?;
     let mtime = meta
@@ -266,12 +310,12 @@ pub(crate) fn cache_or_decode_thumb(
         .ok()?
         .as_nanos() as i64;
     let size = meta.len() as i64;
-    let hash = path_hash(path);
+    let hash = path_hash_for(path, target);
 
     if let Some((data, cm, cs, cts)) = db.lookup(&hash)
         && cm == mtime
         && cs == size
-        && cts == THUMB_SIZE as i64
+        && cts == target as i64
         && let Ok(img) = image::load_from_memory(&data)
     {
         let rgba = img.to_rgba8();
@@ -284,16 +328,9 @@ pub(crate) fn cache_or_decode_thumb(
         }
     }
 
-    let ci = decode_thumb(path, archive)?;
+    let ci = decode_thumb(path, archive, target)?;
     if let Some(png) = thumb_to_png(&ci) {
-        db.upsert(
-            &hash,
-            &path.to_string_lossy(),
-            &png,
-            mtime,
-            size,
-            THUMB_SIZE as i64,
-        );
+        db.upsert(&hash, &path_key(path), &png, mtime, size, target as i64);
     }
     Some(ci)
 }
@@ -319,10 +356,11 @@ pub(crate) fn spawn_workers(
                             path,
                             request_id,
                             generation,
+                            size,
                         } => {
                             let img = match &db {
-                                Some(d) => cache_or_decode_thumb(&path, d, &archive),
-                                None => decode_thumb(&path, &archive),
+                                Some(d) => cache_or_decode_thumb(&path, d, &archive, size),
+                                None => decode_thumb(&path, &archive, size),
                             }
                             .ok_or(DecodeError::Decode);
                             WorkResult::Thumb {
@@ -465,15 +503,36 @@ mod tests {
         let db = ThumbDb::open(&dir.path().join("t.db")).unwrap();
         let alive = dir.path().join("alive.jpg");
         fs::write(&alive, b"x").unwrap();
-        let gone = dir.path().join("gone.jpg");
-        db.upsert("h1", &alive.to_string_lossy(), b"1", 1, 1, 224);
-        db.upsert("h2", &gone.to_string_lossy(), b"2", 1, 1, 224);
-        db.upsert("h3", &gone.to_string_lossy(), b"3", 1, 1, 224);
-        assert_eq!(db.prune_orphans(), 1);
+        let gone1 = dir.path().join("gone1.jpg");
+        let gone2 = dir.path().join("gone2.jpg");
+        let alive_key = path_key(&alive);
+        db.upsert("h1", &alive_key, b"1", 1, 1, 224);
+        db.upsert("h2", &path_key(&gone1), b"2", 1, 1, 224);
+        db.upsert("h3", &path_key(&gone2), b"3", 1, 1, 224);
+        assert_eq!(db.prune_orphans(), 2);
         assert!(db.lookup("h1").is_some());
         assert!(db.lookup("h2").is_none());
-        db.delete("h1");
+        db.delete_path(&alive_key);
         assert!(db.lookup("h1").is_none());
+        assert_eq!(db.row_count(), 0);
+    }
+
+    #[test]
+    fn thumb_db_supports_multiple_dpi_buckets_per_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = ThumbDb::open(&dir.path().join("t.db")).unwrap();
+        let alive = dir.path().join("alive.jpg");
+        fs::write(&alive, b"x").unwrap();
+        let key = path_key(&alive);
+        let h224 = path_hash_for(&alive, 224);
+        let h448 = path_hash_for(&alive, 448);
+        assert_ne!(h224, h448);
+        db.upsert(&h224, &key, b"small", 1, 1, 224);
+        db.upsert(&h448, &key, b"large", 1, 1, 448);
+        assert_eq!(db.row_count(), 2);
+        assert_eq!(db.lookup(&h224).unwrap().3, 224);
+        assert_eq!(db.lookup(&h448).unwrap().3, 448);
+        db.delete_path(&key);
         assert_eq!(db.row_count(), 0);
     }
 

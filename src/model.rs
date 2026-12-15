@@ -60,6 +60,7 @@ pub(crate) enum Work {
         path: PathBuf,
         request_id: u64,
         generation: u64,
+        size: u32,
     },
     Full {
         path: PathBuf,
