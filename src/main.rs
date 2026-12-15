@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -161,7 +161,8 @@ struct ImageBrowser {
     search_tx: XSender<SearchRequest>,
     search_rx: XReceiver<SearchResult>,
     last_search_key: (PathBuf, String),
-    search_generation: u64,
+    search_debounce: Option<(Instant, (PathBuf, String))>,
+    search_generation: Arc<AtomicU64>,
     watch_last: Instant,
     watch_stamp: Option<SystemTime>,
     tree_state: HashMap<PathBuf, bool>,
@@ -207,7 +208,8 @@ impl ImageBrowser {
 
         let (search_tx, search_req_rx) = unbounded();
         let (search_res_tx, search_res_rx) = unbounded();
-        spawn_search_worker(search_req_rx, search_res_tx);
+        let search_generation = Arc::new(AtomicU64::new(0));
+        spawn_search_worker(search_req_rx, search_res_tx, search_generation.clone());
 
         let (tree_tx, tree_rx) = unbounded();
 
@@ -304,7 +306,8 @@ impl ImageBrowser {
             search_tx,
             search_rx: search_res_rx,
             last_search_key: (PathBuf::new(), String::new()),
-            search_generation: 0,
+            search_debounce: None,
+            search_generation,
             watch_last: Instant::now(),
             watch_stamp: None,
             tree_state: HashMap::new(),
@@ -359,8 +362,9 @@ impl ImageBrowser {
         self.reset_video();
         let generation = self.dir_gen;
         let dir = self.current_dir.clone();
-        self.search_generation += 1;
+        self.search_generation.fetch_add(1, Ordering::Relaxed);
         self.last_search_key = (PathBuf::new(), String::new());
+        self.search_debounce = None;
         self.watch_stamp = fs::metadata(&dir).ok().and_then(|m| m.modified().ok());
         let cur = dir.clone();
         self.subdirs.remove(&cur);
@@ -732,7 +736,7 @@ impl ImageBrowser {
             }
         }
         while let Ok(sr) = self.search_rx.try_recv() {
-            if sr.generation == self.search_generation {
+            if sr.generation == self.search_generation.load(Ordering::Relaxed) {
                 self.view_files = sr.files;
                 self.view_dirs.clear();
                 self.scan_error = None;
@@ -2946,27 +2950,44 @@ impl eframe::App for ImageBrowser {
         self.poll_worker(&ctx);
         self.poll_video(&ctx);
 
-        // Recursive search: debounce by key change, results replace the grid.
+        // Recursive search: 250 ms debounce, results replace the grid.
         if self.recursive_search {
             let q = self.filter.trim().to_string();
             let key = (self.current_dir.clone(), q.to_lowercase());
             if q.is_empty() {
+                self.search_debounce = None;
                 if !self.last_search_key.1.is_empty() {
                     self.last_search_key = (PathBuf::new(), String::new());
                     self.refresh_dir();
                 }
             } else if key != self.last_search_key {
-                self.last_search_key = key;
-                self.search_generation += 1;
-                let generation = self.search_generation;
-                let _ = self.search_tx.send(SearchRequest {
-                    dir: self.current_dir.clone(),
-                    query: q,
-                    generation,
-                });
-                self.scanning = true;
+                let due = match &self.search_debounce {
+                    Some((due, k)) if *k == key => *due,
+                    _ => {
+                        let due = Instant::now() + Duration::from_millis(250);
+                        self.search_debounce = Some((due, key.clone()));
+                        due
+                    }
+                };
+                let now = Instant::now();
+                if now >= due {
+                    self.search_debounce = None;
+                    self.last_search_key = key;
+                    let generation = self.search_generation.fetch_add(1, Ordering::Relaxed) + 1;
+                    let _ = self.search_tx.send(SearchRequest {
+                        dir: self.current_dir.clone(),
+                        query: q,
+                        generation,
+                    });
+                    self.scanning = true;
+                } else {
+                    ctx.request_repaint_after(due - now);
+                }
+            } else {
+                self.search_debounce = None;
             }
-        } else if !self.last_search_key.1.is_empty() {
+        } else if !self.last_search_key.1.is_empty() || self.search_debounce.is_some() {
+            self.search_debounce = None;
             self.last_search_key = (PathBuf::new(), String::new());
             self.refresh_dir();
         }
@@ -2974,6 +2995,7 @@ impl eframe::App for ImageBrowser {
         // Lightweight directory watcher (mtime polling) for external changes.
         if !self.scanning
             && self.last_search_key.1.is_empty()
+            && self.search_debounce.is_none()
             && self.view_image.is_none()
             && self.rename_target.is_none()
             && self.watch_last.elapsed() >= Duration::from_millis(250)

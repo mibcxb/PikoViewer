@@ -4,6 +4,8 @@ use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::time::SystemTime;
 
 use crate::archive::ArchiveService;
@@ -30,44 +32,60 @@ pub(crate) struct SearchResult {
     pub(crate) files: Vec<PathBuf>,
 }
 
-pub(crate) fn spawn_search_worker(req: XReceiver<SearchRequest>, res: XSender<SearchResult>) {
+pub(crate) fn spawn_search_worker(
+    req: XReceiver<SearchRequest>,
+    res: XSender<SearchResult>,
+    cancel: Arc<AtomicU64>,
+) {
     std::thread::Builder::new()
-        .name("search-worker".into())
+        .name("search-dispatcher".into())
         .spawn(move || {
             while let Ok(r) = req.recv() {
-                let query = r.query.to_lowercase();
-                let mut files: Vec<PathBuf> = Vec::new();
-                if !query.is_empty() {
-                    for entry in walkdir::WalkDir::new(&r.dir)
-                        .max_depth(12)
-                        .into_iter()
-                        .filter_entry(|e| e.depth() == 0 || !hidden_or_system(e.path()))
-                        .filter_map(|e| e.ok())
-                    {
-                        if files.len() >= 2000 {
-                            break;
+                let res = res.clone();
+                let cancel = cancel.clone();
+                let _ = std::thread::Builder::new()
+                    .name("search-worker".into())
+                    .spawn(move || {
+                        let query = r.query.to_lowercase();
+                        let mut files: Vec<PathBuf> = Vec::new();
+                        if !query.is_empty() {
+                            for entry in walkdir::WalkDir::new(&r.dir)
+                                .max_depth(12)
+                                .into_iter()
+                                .filter_entry(|e| e.depth() == 0 || !hidden_or_system(e.path()))
+                                .filter_map(|e| e.ok())
+                            {
+                                if cancel.load(AtomicOrdering::Relaxed) != r.generation {
+                                    return;
+                                }
+                                if files.len() >= 2000 {
+                                    break;
+                                }
+                                if !entry.file_type().is_file() {
+                                    continue;
+                                }
+                                let p = entry.path();
+                                if !(is_media_ext(p) || is_archive_ext(p)) {
+                                    continue;
+                                }
+                                let name = p
+                                    .file_name()
+                                    .map(|s| s.to_string_lossy().to_lowercase())
+                                    .unwrap_or_default();
+                                if name.contains(&query) {
+                                    files.push(p.to_path_buf());
+                                }
+                            }
                         }
-                        if !entry.file_type().is_file() {
-                            continue;
+                        if cancel.load(AtomicOrdering::Relaxed) != r.generation {
+                            return;
                         }
-                        let p = entry.path();
-                        if !(is_media_ext(p) || is_archive_ext(p)) {
-                            continue;
-                        }
-                        let name = p
-                            .file_name()
-                            .map(|s| s.to_string_lossy().to_lowercase())
-                            .unwrap_or_default();
-                        if name.contains(&query) {
-                            files.push(p.to_path_buf());
-                        }
-                    }
-                }
-                files.sort_by_key(|p| name_key(p));
-                let _ = res.send(SearchResult {
-                    generation: r.generation,
-                    files,
-                });
+                        files.sort_by_key(|p| name_key(p));
+                        let _ = res.send(SearchResult {
+                            generation: r.generation,
+                            files,
+                        });
+                    });
             }
         })
         .ok();
