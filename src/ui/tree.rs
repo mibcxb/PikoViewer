@@ -171,9 +171,9 @@ impl ImageBrowser {
         }
         if quick_open {
             for (label, icon, path) in [
-                ("图片", "ic_image", home.join("Pictures")),
-                ("桌面", "ic_desktop", home.join("Desktop")),
-                ("下载", "ic_download", home.join("Downloads")),
+                ("图片", "ic_image", platform::pictures_dir()),
+                ("桌面", "ic_desktop", platform::desktop_dir()),
+                ("下载", "ic_download", platform::downloads_dir()),
                 ("主目录", "ic_home", home.clone()),
             ] {
                 if path.is_dir() {

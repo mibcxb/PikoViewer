@@ -21,3 +21,11 @@
 - 嵌套压缩包使用最后一个 `!/` 切分，面包屑与上级目录递归生成；zip 文件名统一斜杠，加密 zip 明确提示，7z 缓存最近一个条目（固实块不同条目仍需从块首解压）。
 - 长路径 I/O 在 Windows 下自动转为 `\\?\` 形式（`paths::io_path`）。
 - 搜索 250ms 防抖 + 代数取消，搜索与扫描都不会被慢盘阻塞后续请求。
+
+## 跨平台审计（2026-12-15）
+- 修复严重依赖分组错误：crossbeam/rusqlite/sha2/image/zip/sevenz-rust 原被误放在 Windows 专属依赖下，已移回通用依赖。
+- 图标编译期嵌入；配置/缓存目录支持 Windows APPDATA、macOS Application Support/Caches、Linux XDG。
+- ZIP 旧式 GBK 文件名改用纯 Rust encoding_rs，全平台可用。
+- 字体候选扩展 + Linux c-match 动态查找；FFmpeg 增加 macOS/Linux 常见路径；macOS/Linux 实现访达定位、壁纸尝试、挂载点/磁盘根目录、XDG 用户目录。
+- 测试改为路径分隔符无关并新增 Unix 路径组件测试；新增 docs/CROSS_PLATFORM.md 与三平台 CI 工作流。
+- 待真实机器/CI 验证：macOS/Linux 构建运行（当前 Windows 主机交叉检查停在 alsa-sys pkg-config，属交叉环境限制），以及非 Windows 的窗口位置 clamp。

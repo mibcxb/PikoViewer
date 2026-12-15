@@ -221,13 +221,21 @@ pub(crate) fn hidden_or_system(p: &Path) -> bool {
 }
 
 pub(crate) fn home_dir() -> PathBuf {
-    if let Some(p) = std::env::var_os("USERPROFILE") {
-        PathBuf::from(p)
-    } else if let Some(p) = std::env::var_os("HOME") {
-        PathBuf::from(p)
-    } else if cfg!(windows) {
+    #[cfg(windows)]
+    {
+        if let Some(p) = std::env::var_os("USERPROFILE") {
+            return PathBuf::from(p);
+        }
+        if let Some(p) = std::env::var_os("HOME") {
+            return PathBuf::from(p);
+        }
         PathBuf::from("C:\\")
-    } else {
+    }
+    #[cfg(not(windows))]
+    {
+        if let Some(p) = std::env::var_os("HOME") {
+            return PathBuf::from(p);
+        }
         PathBuf::from("/")
     }
 }
@@ -384,20 +392,20 @@ mod tests {
 
     #[test]
     fn hidden_or_system_matches_names() {
-        assert!(hidden_or_system(Path::new(r"C:\x\desktop.ini")));
-        assert!(hidden_or_system(Path::new(r"C:\x\.git")));
-        assert!(hidden_or_system(Path::new(r"C:\x\$RECYCLE.BIN")));
-        assert!(!hidden_or_system(Path::new(r"C:\x\photo.jpg")));
+        assert!(hidden_or_system(Path::new("desktop.ini")));
+        assert!(hidden_or_system(Path::new(".git")));
+        assert!(hidden_or_system(Path::new("$RECYCLE.BIN")));
+        assert!(!hidden_or_system(Path::new("photo.jpg")));
     }
 
     #[test]
     fn sort_by_name_is_case_insensitive_and_natural() {
         let mut files = vec![
-            PathBuf::from(r"C:\x\b.JPG"),
-            PathBuf::from(r"C:\x\IMG_10.jpg"),
-            PathBuf::from(r"C:\x\A.jpg"),
-            PathBuf::from(r"C:\x\IMG_2.jpg"),
-            PathBuf::from(r"C:\x\c.jpg"),
+            PathBuf::from("b.JPG"),
+            PathBuf::from("IMG_10.jpg"),
+            PathBuf::from("A.jpg"),
+            PathBuf::from("IMG_2.jpg"),
+            PathBuf::from("c.jpg"),
         ];
         let dirs = HashSet::new();
         sort_files(&mut files, SortType::FileName, false, &dirs);
@@ -423,14 +431,14 @@ mod tests {
     #[test]
     fn sort_keeps_folders_first_even_descending() {
         let mut dirs = HashSet::new();
-        let folder_a = PathBuf::from(r"C:\x\Alpha");
-        let folder_b = PathBuf::from(r"C:\x\Zeta");
+        let folder_a = PathBuf::from("Alpha");
+        let folder_b = PathBuf::from("Zeta");
         dirs.insert(folder_a.clone());
         dirs.insert(folder_b.clone());
         let mut files = vec![
-            PathBuf::from(r"C:\x\b.jpg"),
+            PathBuf::from("b.jpg"),
             folder_b.clone(),
-            PathBuf::from(r"C:\x\a.jpg"),
+            PathBuf::from("a.jpg"),
             folder_a.clone(),
         ];
         sort_files(&mut files, SortType::FileName, true, &dirs);
@@ -439,8 +447,8 @@ mod tests {
             vec![
                 folder_b,
                 folder_a,
-                PathBuf::from(r"C:\x\b.jpg"),
-                PathBuf::from(r"C:\x\a.jpg")
+                PathBuf::from("b.jpg"),
+                PathBuf::from("a.jpg")
             ]
         );
     }
@@ -448,9 +456,9 @@ mod tests {
     #[test]
     fn sort_by_type_groups_extensions() {
         let mut files = vec![
-            PathBuf::from(r"C:\x\b.png"),
-            PathBuf::from(r"C:\x\a.jpg"),
-            PathBuf::from(r"C:\x\c.jpg"),
+            PathBuf::from("b.png"),
+            PathBuf::from("a.jpg"),
+            PathBuf::from("c.jpg"),
         ];
         let dirs = HashSet::new();
         sort_files(&mut files, SortType::FileType, false, &dirs);

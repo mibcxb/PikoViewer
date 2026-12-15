@@ -18,6 +18,12 @@ cargo run --release -- "D:\Pictures"
 cargo run --release -- --debug "D:\Pictures"
 ```
 
+## 跨平台（Windows / macOS / Linux）
+
+三平台依赖已对齐，核心代码使用跨平台 crate；平台差异集中在 src/platform.rs、src/paths.rs、src/fs_scan.rs、FFmpeg 查找以及 encoding_rs ZIP 文件名解码。图标已编译期嵌入，配置/缓存目录按平台规范存放，Linux 支持 XDG 用户目录与中文字体探测，macOS/Linux 支持访达/文件管理器定位和壁纸设置尝试。
+
+详细构建依赖（Ubuntu/macOS/Fedora/Arch 包列表）、平台限制与验证方法见 docs/CROSS_PLATFORM.md；仓库包含 Windows/macOS/Ubuntu 三平台 GitHub Actions CI（.github/workflows/ci.yml）。
+
 ## 测试与检查
 
 ```powershell

@@ -238,8 +238,7 @@ impl ImageBrowser {
             .ok();
 
         let home = home_dir();
-        let mut pics = home.clone();
-        pics.push("Pictures");
+        let pics = platform::pictures_dir();
         let fallback = if pics.is_dir() { pics } else { home };
         let start = settings
             .last_dir
@@ -348,17 +347,7 @@ impl ImageBrowser {
     }
 
     fn rebuild_drives(&mut self) {
-        self.drives.clear();
-        if cfg!(windows) {
-            for c in b'A'..=b'Z' {
-                let p = format!("{}:\\", c as char);
-                if Path::new(&p).exists() {
-                    self.drives.push(PathBuf::from(p));
-                }
-            }
-        } else {
-            self.drives.push(PathBuf::from("/"));
-        }
+        self.drives = platform::filesystem_roots();
     }
 
     fn sort_files(&mut self) {

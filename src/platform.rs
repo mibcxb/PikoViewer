@@ -1,9 +1,103 @@
 //! Platform integration: shell, recycle bin, clipboard and wallpaper.
 
+#[cfg(not(windows))]
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::paths::io_path;
+
+/// Filesystem roots shown under "This PC": drive letters on Windows,
+/// `/` plus mounted volumes on macOS/Linux.
+pub(crate) fn filesystem_roots() -> Vec<PathBuf> {
+    #[cfg(windows)]
+    {
+        let mut roots = Vec::new();
+        for c in b'A'..=b'Z' {
+            let p = PathBuf::from(format!("{}:\\", c as char));
+            if p.exists() {
+                roots.push(p);
+            }
+        }
+        roots
+    }
+    #[cfg(not(windows))]
+    {
+        let mut roots = vec![PathBuf::from("/")];
+        let mut push_children = |dir: &Path, roots: &mut Vec<PathBuf>| {
+            if let Ok(rd) = fs::read_dir(dir) {
+                for entry in rd.flatten() {
+                    let p = entry.path();
+                    if p.is_dir() {
+                        roots.push(p);
+                    }
+                }
+            }
+        };
+        #[cfg(target_os = "macos")]
+        {
+            push_children(Path::new("/Volumes"), &mut roots);
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            if let Some(user) = std::env::var_os("USER") {
+                push_children(&Path::new("/media").join(&user), &mut roots);
+                push_children(&Path::new("/run/media").join(&user), &mut roots);
+            }
+            push_children(Path::new("/mnt"), &mut roots);
+        }
+        roots.sort();
+        roots.dedup();
+        roots
+    }
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn xdg_user_dir(key: &str, fallback: &str) -> PathBuf {
+    let home = crate::fs_scan::home_dir();
+    let config_dir = std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".config"));
+    if let Ok(text) = fs::read_to_string(config_dir.join("user-dirs.dirs")) {
+        for line in text.lines() {
+            let line = line.trim();
+            if let Some(value) = line
+                .strip_prefix(key)
+                .and_then(|rest| rest.trim_start().strip_prefix('='))
+            {
+                let value = value.trim().trim_matches('"');
+                if let Some(rel) = value.strip_prefix("$HOME/") {
+                    return home.join(rel);
+                }
+                if value == "$HOME" {
+                    return home;
+                }
+                if value.starts_with('/') {
+                    return PathBuf::from(value);
+                }
+            }
+        }
+    }
+    home.join(fallback)
+}
+
+#[cfg(not(all(unix, not(target_os = "macos"))))]
+fn xdg_user_dir(_key: &str, fallback: &str) -> PathBuf {
+    crate::fs_scan::home_dir().join(fallback)
+}
+
+pub(crate) fn pictures_dir() -> PathBuf {
+    xdg_user_dir("XDG_PICTURES_DIR", "Pictures")
+}
+
+pub(crate) fn desktop_dir() -> PathBuf {
+    xdg_user_dir("XDG_DESKTOP_DIR", "Desktop")
+}
+
+pub(crate) fn downloads_dir() -> PathBuf {
+    xdg_user_dir("XDG_DOWNLOAD_DIR", "Downloads")
+}
 
 /// Virtual desktop bounds in egui points: `[x, y, width, height]`.
 pub(crate) fn virtual_screen_points(scale: f32) -> Option<[f32; 4]> {
@@ -39,11 +133,17 @@ pub(crate) fn reveal_in_explorer(path: &Path) {
             .arg(format!("/select,\"{}\"", path.display()))
             .spawn();
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
     {
-        if let Some(parent) = path.parent() {
-            let _ = Command::new("xdg-open").arg(parent).spawn();
-        }
+        let _ = Command::new("open").arg("-R").arg(path).spawn();
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let target = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(path);
+        let _ = Command::new("xdg-open").arg(target).spawn();
     }
 }
 
@@ -140,9 +240,69 @@ pub(crate) fn set_wallpaper(path: &Path) -> Result<(), String> {
             Err("设置壁纸失败".into())
         }
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        let escaped = path
+            .to_string_lossy()
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"");
+        let script = format!(
+            "tell application \"Finder\" to set desktop picture to POSIX file \"{}\"",
+            escaped
+        );
+        let out = Command::new("osascript")
+            .arg("-e")
+            .arg(script)
+            .output()
+            .map_err(|e| e.to_string())?;
+        if out.status.success() {
+            Ok(())
+        } else {
+            Err("设置壁纸失败".into())
+        }
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        use std::fmt::Write;
+        let path_str = path.to_string_lossy();
+        let mut uri = String::from("file://");
+        for b in path_str.bytes() {
+            if b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_' | b'.' | b'~') {
+                uri.push(b as char);
+            } else {
+                let _ = write!(uri, "%{:02X}", b);
+            }
+        }
+        let gsettings = Command::new("gsettings")
+            .args(["set", "org.gnome.desktop.background", "picture-uri", &uri])
+            .status();
+        if matches!(gsettings, Ok(s) if s.success()) {
+            return Ok(());
+        }
+        let feh = Command::new("feh")
+            .args(["--bg-scale", path_str.as_ref()])
+            .status();
+        if matches!(feh, Ok(s) if s.success()) {
+            return Ok(());
+        }
+        Err("当前桌面环境暂不支持设置壁纸".into())
+    }
+    #[cfg(not(any(windows, unix)))]
     {
         let _ = path;
         Err("当前平台暂不支持设置壁纸".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn roots_and_quick_dirs_resolve() {
+        assert!(!filesystem_roots().is_empty());
+        assert!(pictures_dir().is_absolute());
+        assert!(desktop_dir().is_absolute());
+        assert!(downloads_dir().is_absolute());
     }
 }

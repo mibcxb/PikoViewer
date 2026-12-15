@@ -101,6 +101,68 @@ pub(crate) fn fs_path_components(p: &Path) -> Vec<PathBuf> {
     parts
 }
 
+fn env_dir(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+}
+
+/// Per-user configuration directory for settings.
+pub(crate) fn app_config_dir() -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Some(base) = env_dir("APPDATA") {
+            return base.join("rImageViewer");
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        return crate::fs_scan::home_dir()
+            .join("Library")
+            .join("Application Support")
+            .join("rImageViewer");
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if let Some(base) = env_dir("XDG_CONFIG_HOME") {
+            return base.join("rImageViewer");
+        }
+        return crate::fs_scan::home_dir()
+            .join(".config")
+            .join("rImageViewer");
+    }
+    #[allow(unreachable_code)]
+    crate::fs_scan::home_dir().join(".rImageViewer")
+}
+
+/// Per-user cache directory for thumbnails.
+pub(crate) fn app_cache_dir() -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Some(base) = env_dir("APPDATA") {
+            return base.join("rImageViewer");
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        return crate::fs_scan::home_dir()
+            .join("Library")
+            .join("Caches")
+            .join("rImageViewer");
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if let Some(base) = env_dir("XDG_CACHE_HOME") {
+            return base.join("rImageViewer");
+        }
+        return crate::fs_scan::home_dir()
+            .join(".cache")
+            .join("rImageViewer");
+    }
+    #[allow(unreachable_code)]
+    crate::fs_scan::home_dir().join(".rImageViewer")
+}
+
 /// Normalize a path for cache keys: resolve when possible and strip Windows `\\?\`.
 pub(crate) fn normalize_path(p: &Path) -> PathBuf {
     match dunce::canonicalize(p) {
@@ -212,6 +274,20 @@ mod tests {
                 PathBuf::from(r"C:\"),
                 PathBuf::from(r"C:\pics"),
                 PathBuf::from(r"C:\pics\sub"),
+            ]
+        );
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn fs_path_components_walks_from_root_unix() {
+        assert_eq!(
+            fs_path_components(Path::new("/home/me/pics")),
+            vec![
+                PathBuf::from("/"),
+                PathBuf::from("/home"),
+                PathBuf::from("/home/me"),
+                PathBuf::from("/home/me/pics"),
             ]
         );
     }

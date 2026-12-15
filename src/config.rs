@@ -5,8 +5,8 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::fs_scan::home_dir;
 use crate::model::{GridSize, SortType, ThemePref};
+use crate::paths::app_config_dir;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub(crate) struct Settings {
@@ -58,17 +58,7 @@ impl Default for Settings {
 }
 
 pub(crate) fn settings_path() -> PathBuf {
-    if let Some(p) = std::env::var_os("APPDATA") {
-        let mut d = PathBuf::from(p);
-        d.push("rImageViewer");
-        d.push("settings.json");
-        d
-    } else {
-        let mut d = home_dir();
-        d.push(".rImageViewer");
-        d.push("settings.json");
-        d
-    }
+    app_config_dir().join("settings.json")
 }
 
 pub(crate) fn load() -> Settings {

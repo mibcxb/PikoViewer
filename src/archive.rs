@@ -379,45 +379,13 @@ fn decoded_zip_entry_name(e: &zip::read::ZipFile<'_>) -> String {
     decode_zip_name(raw, utf8_flag)
 }
 
-#[cfg(windows)]
 fn decode_legacy_gbk(raw: &[u8]) -> Option<String> {
-    use windows_sys::Win32::Globalization::MultiByteToWideChar;
-    const CP_GBK: u32 = 936;
-    let len = i32::try_from(raw.len()).ok()?;
-    const MB_ERR_INVALID_CHARS: u32 = 8;
-    let needed = unsafe {
-        MultiByteToWideChar(
-            CP_GBK,
-            MB_ERR_INVALID_CHARS,
-            raw.as_ptr(),
-            len,
-            std::ptr::null_mut(),
-            0,
-        )
-    };
-    if needed <= 0 {
-        return None;
+    let (text, _, had_errors) = encoding_rs::GBK.decode(raw);
+    if had_errors {
+        None
+    } else {
+        Some(text.into_owned())
     }
-    let mut buf = vec![0u16; needed as usize];
-    let written = unsafe {
-        MultiByteToWideChar(
-            CP_GBK,
-            MB_ERR_INVALID_CHARS,
-            raw.as_ptr(),
-            len,
-            buf.as_mut_ptr(),
-            needed,
-        )
-    };
-    if written <= 0 {
-        return None;
-    }
-    Some(String::from_utf16_lossy(&buf[..written as usize]))
-}
-
-#[cfg(not(windows))]
-fn decode_legacy_gbk(_raw: &[u8]) -> Option<String> {
-    None
 }
 
 fn decode_cp437(raw: &[u8]) -> String {
@@ -762,7 +730,6 @@ mod tests {
             decode_zip_name(&[0x82, b'.', b't', b'x', b't'], false),
             "é.txt"
         );
-        #[cfg(windows)]
         assert_eq!(
             decode_zip_name(&[0xCD, 0xBC, 0xC6, 0xAC, b'.', b'j', b'p', b'g'], false),
             "图片.jpg"

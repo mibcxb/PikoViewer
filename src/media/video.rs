@@ -22,8 +22,20 @@ pub(crate) fn ffmpeg_bin(name: &str) -> PathBuf {
     if let Ok(dir) = std::env::var("FFMPEG_DIR") {
         candidates.push(PathBuf::from(&dir).join("bin").join(&exe));
     }
+    #[cfg(windows)]
     candidates
         .push(PathBuf::from(r"C:\ffmpeg\ffmpeg-master-latest-win64-gpl-shared\bin").join(&exe));
+    #[cfg(target_os = "macos")]
+    {
+        candidates.push(PathBuf::from("/opt/homebrew/bin").join(&exe));
+        candidates.push(PathBuf::from("/usr/local/bin").join(&exe));
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        candidates.push(PathBuf::from("/usr/bin").join(&exe));
+        candidates.push(PathBuf::from("/usr/local/bin").join(&exe));
+        candidates.push(PathBuf::from("/snap/bin").join(&exe));
+    }
     for c in candidates {
         if c.exists() {
             return c;

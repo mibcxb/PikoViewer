@@ -22,17 +22,7 @@ pub(crate) const MAX_DB_ROWS: i64 = 20_000;
 pub(crate) const MAX_DB_BYTES: i64 = 512 * 1024 * 1024;
 
 pub(crate) fn db_path() -> PathBuf {
-    if let Some(p) = std::env::var_os("APPDATA") {
-        let mut d = PathBuf::from(p);
-        d.push("rImageViewer");
-        d.push("thumb_cache.db");
-        d
-    } else {
-        let mut d = crate::fs_scan::home_dir();
-        d.push(".rImageViewer");
-        d.push("thumb_cache.db");
-        d
-    }
+    crate::paths::app_cache_dir().join("thumb_cache.db")
 }
 
 pub(crate) fn path_key(p: &Path) -> String {

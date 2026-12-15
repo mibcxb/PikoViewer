@@ -2,30 +2,78 @@
 
 use std::collections::HashMap;
 use std::fs;
+use std::path::PathBuf;
 
 use egui::{Color32, FontFamily, TextureHandle, Vec2};
 
 use crate::ui::tokens::{RADIUS_CONTROL, SPACE_2, SPACE_3, is_dark, pal};
 
-pub(crate) const ICON_NAMES: [&str; 18] = [
-    "ic_folder_upward",
-    "ic_refresh",
-    "ic_search",
-    "ic_cancel",
-    "ic_zoom_in",
-    "ic_zoom_out",
-    "ic_sort",
-    "ic_copy",
-    "ic_folder",
-    "ic_file_image",
-    "ic_arrow_circle_left",
-    "ic_arrow_circle_right",
-    "ic_home",
-    "ic_image",
-    "ic_desktop",
-    "ic_download",
-    "ic_folder_tree",
-    "ic_drive",
+/// Icons are embedded at compile time so release binaries are self-contained
+/// across Windows/macOS/Linux.
+const ICON_SVGS: [(&str, &[u8]); 18] = [
+    (
+        "ic_folder_upward",
+        include_bytes!("../../assets/icons/ic_folder_upward.svg"),
+    ),
+    (
+        "ic_refresh",
+        include_bytes!("../../assets/icons/ic_refresh.svg"),
+    ),
+    (
+        "ic_search",
+        include_bytes!("../../assets/icons/ic_search.svg"),
+    ),
+    (
+        "ic_cancel",
+        include_bytes!("../../assets/icons/ic_cancel.svg"),
+    ),
+    (
+        "ic_zoom_in",
+        include_bytes!("../../assets/icons/ic_zoom_in.svg"),
+    ),
+    (
+        "ic_zoom_out",
+        include_bytes!("../../assets/icons/ic_zoom_out.svg"),
+    ),
+    ("ic_sort", include_bytes!("../../assets/icons/ic_sort.svg")),
+    ("ic_copy", include_bytes!("../../assets/icons/ic_copy.svg")),
+    (
+        "ic_folder",
+        include_bytes!("../../assets/icons/ic_folder.svg"),
+    ),
+    (
+        "ic_file_image",
+        include_bytes!("../../assets/icons/ic_file_image.svg"),
+    ),
+    (
+        "ic_arrow_circle_left",
+        include_bytes!("../../assets/icons/ic_arrow_circle_left.svg"),
+    ),
+    (
+        "ic_arrow_circle_right",
+        include_bytes!("../../assets/icons/ic_arrow_circle_right.svg"),
+    ),
+    ("ic_home", include_bytes!("../../assets/icons/ic_home.svg")),
+    (
+        "ic_image",
+        include_bytes!("../../assets/icons/ic_image.svg"),
+    ),
+    (
+        "ic_desktop",
+        include_bytes!("../../assets/icons/ic_desktop.svg"),
+    ),
+    (
+        "ic_download",
+        include_bytes!("../../assets/icons/ic_download.svg"),
+    ),
+    (
+        "ic_folder_tree",
+        include_bytes!("../../assets/icons/ic_folder_tree.svg"),
+    ),
+    (
+        "ic_drive",
+        include_bytes!("../../assets/icons/ic_drive.svg"),
+    ),
 ];
 
 pub(crate) struct IconTex {
@@ -45,7 +93,8 @@ impl Icons {
 
 pub(crate) fn install_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
-    let candidates = [
+    #[allow(unused_mut)]
+    let mut candidates: Vec<PathBuf> = [
         "C:\\Windows\\Fonts\\msyh.ttc",
         "C:\\Windows\\Fonts\\simhei.ttf",
         "C:\\Windows\\Fonts\\simsun.ttc",
@@ -53,19 +102,43 @@ pub(crate) fn install_fonts(ctx: &egui::Context) {
         "C:\\Windows\\Fonts\\simkai.ttf",
         "/System/Library/Fonts/PingFang.ttc",
         "/System/Library/Fonts/STHeiti Light.ttc",
+        "/System/Library/Fonts/STHeiti Medium.ttc",
         "/System/Library/Fonts/Hiragino Sans GB.ttc",
         "/System/Library/Fonts/Supplemental/Songti.ttc",
         "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+        "/Library/Fonts/Arial Unicode.ttf",
         "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
         "/usr/share/fonts/opentype/noto/NotoSansCJKsc-Regular.otf",
         "/usr/share/fonts/opentype/source-han-sans/SourceHanSansCN-Regular.otf",
         "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+        "/usr/share/fonts/wenquanyi/wqy-microhei/wqy-microhei.ttc",
         "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
         "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
         "/usr/share/fonts/truetype/arphic/uming.ttc",
-    ];
+    ]
+    .into_iter()
+    .map(PathBuf::from)
+    .collect();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        for query in ["sans-serif:lang=zh", "Noto Sans CJK SC"] {
+            if let Ok(out) = std::process::Command::new("fc-match")
+                .args(["-f", "%{file}", query])
+                .output()
+            {
+                let p = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                if !p.is_empty() {
+                    candidates.insert(0, PathBuf::from(p));
+                }
+            }
+        }
+    }
+    let mut loaded = false;
     for c in candidates {
-        if let Ok(bytes) = fs::read(c)
+        if let Ok(bytes) = fs::read(&c)
             && ab_glyph::FontArc::try_from_vec(bytes.clone()).is_ok()
         {
             fonts
@@ -74,8 +147,15 @@ pub(crate) fn install_fonts(ctx: &egui::Context) {
             for family in [FontFamily::Proportional, FontFamily::Monospace] {
                 fonts.families.entry(family).or_default().push("cjk".into());
             }
+            crate::dbg_fmt(format_args!("fonts: loaded CJK font {}", c.display()));
+            loaded = true;
             break;
         }
+    }
+    if !loaded {
+        crate::dbg_fmt(format_args!(
+            "fonts: no CJK font found; Chinese may render as boxes"
+        ));
     }
     ctx.set_fonts(fonts);
 }
@@ -136,17 +216,10 @@ pub(crate) fn install_theme(ctx: &egui::Context) {
 
 pub(crate) fn install_icons(ctx: &egui::Context) -> Icons {
     let mut map = HashMap::new();
-    for name in ICON_NAMES {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("assets")
-            .join("icons")
-            .join(format!("{}.svg", name));
-        let Ok(bytes) = fs::read(&path) else {
-            continue;
-        };
+    for (name, raw_svg) in ICON_SVGS {
         // Normalize dark/white icon fills to white so callers can tint them for
         // either light or dark theme.
-        let bytes = String::from_utf8_lossy(&bytes)
+        let bytes = String::from_utf8_lossy(raw_svg)
             .replace("#1f1f1f", "#ffffff")
             .into_bytes();
         let Ok(tree) = resvg::usvg::Tree::from_data(&bytes, &resvg::usvg::Options::default())
