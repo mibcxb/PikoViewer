@@ -1,0 +1,295 @@
+//! Navigation tree sidebar.
+
+use crate::*;
+use eframe::egui;
+use egui::{Align2, Color32, FontId, Sense, Vec2};
+
+impl ImageBrowser {
+    pub(crate) fn tree_group_row(
+        &self,
+        ui: &mut egui::Ui,
+        id: egui::Id,
+        label: &str,
+        expanded: bool,
+    ) -> bool {
+        let _ = id;
+        let row_h = 26.0;
+        let w = ui.available_width().max(120.0);
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, row_h), Sense::click());
+        let painter = ui.painter_at(rect);
+        if resp.hovered() {
+            painter.rect_filled(rect, 6.0, pal().hover);
+        }
+        let c = egui::pos2(rect.left() + 16.0, rect.center().y);
+        let stroke = egui::Stroke::new(1.5, pal().text_2);
+        if expanded {
+            painter.line_segment(
+                [egui::pos2(c.x - 4.0, c.y - 2.0), egui::pos2(c.x, c.y + 2.0)],
+                stroke,
+            );
+            painter.line_segment(
+                [egui::pos2(c.x, c.y + 2.0), egui::pos2(c.x + 4.0, c.y - 2.0)],
+                stroke,
+            );
+        } else {
+            painter.line_segment(
+                [egui::pos2(c.x - 2.0, c.y - 4.0), egui::pos2(c.x + 2.0, c.y)],
+                stroke,
+            );
+            painter.line_segment(
+                [egui::pos2(c.x + 2.0, c.y), egui::pos2(c.x - 2.0, c.y + 4.0)],
+                stroke,
+            );
+        }
+        painter.text(
+            egui::pos2(rect.left() + 32.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            label,
+            FontId::proportional(12.0),
+            pal().text_2,
+        );
+        resp.on_hover_text(label).clicked()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn tree_row(
+        &mut self,
+        ui: &mut egui::Ui,
+        id: egui::Id,
+        label: &str,
+        depth: usize,
+        has_children: bool,
+        expanded: bool,
+        selected: bool,
+        icon: &str,
+        tint: Color32,
+    ) -> (bool, bool) {
+        let row_h = 28.0;
+        let w = ui.available_width().max(120.0);
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, row_h), Sense::click());
+        let painter = ui.painter_at(rect);
+        if selected {
+            painter.rect_filled(rect, 6.0, pal().selection_bg);
+        } else if resp.hovered() {
+            painter.rect_filled(rect, 6.0, pal().hover);
+        }
+        let indent = 8.0 + depth as f32 * 14.0;
+        let chev_rect = egui::Rect::from_min_size(
+            egui::pos2(rect.left() + indent, rect.top()),
+            Vec2::new(18.0, row_h),
+        );
+        let chev_clicked = if has_children {
+            let r = ui.interact(chev_rect, id.with("chev"), Sense::click());
+            let c = chev_rect.center();
+            let stroke = egui::Stroke::new(
+                1.5,
+                if selected {
+                    pal().accent_text
+                } else {
+                    pal().text_2
+                },
+            );
+            if expanded {
+                painter.line_segment(
+                    [egui::pos2(c.x - 4.0, c.y - 2.0), egui::pos2(c.x, c.y + 2.0)],
+                    stroke,
+                );
+                painter.line_segment(
+                    [egui::pos2(c.x, c.y + 2.0), egui::pos2(c.x + 4.0, c.y - 2.0)],
+                    stroke,
+                );
+            } else {
+                painter.line_segment(
+                    [egui::pos2(c.x - 2.0, c.y - 4.0), egui::pos2(c.x + 2.0, c.y)],
+                    stroke,
+                );
+                painter.line_segment(
+                    [egui::pos2(c.x + 2.0, c.y), egui::pos2(c.x - 2.0, c.y + 4.0)],
+                    stroke,
+                );
+            }
+            r.clicked()
+        } else {
+            false
+        };
+        let icon_x = rect.left() + indent + 20.0;
+        if let Some(t) = self.icons.texture(icon) {
+            let size = 16.0;
+            let r = egui::Rect::from_min_size(
+                egui::pos2(icon_x, rect.center().y - size / 2.0),
+                Vec2::splat(size),
+            );
+            painter.image(
+                t.tex.id(),
+                r,
+                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                if selected { pal().accent } else { tint },
+            );
+        }
+        let text_x = icon_x + 22.0;
+        let max_w = (rect.right() - 8.0 - text_x).max(24.0);
+        let shown = elide_text(label, max_w, 13.0);
+        painter.text(
+            egui::pos2(text_x, rect.center().y),
+            Align2::LEFT_CENTER,
+            shown,
+            FontId::proportional(13.0),
+            if selected {
+                pal().accent_text
+            } else {
+                pal().text
+            },
+        );
+        if selected {
+            painter.rect_filled(
+                egui::Rect::from_min_size(
+                    egui::pos2(rect.left() + 1.0, rect.center().y - 8.0),
+                    Vec2::new(2.0, 16.0),
+                ),
+                1.0,
+                pal().accent,
+            );
+        }
+        let row_clicked = resp.clicked();
+        let _ = resp.on_hover_text(label);
+        if selected && self.tree_scroll_to > 0 {
+            self.tree_scroll_y = Some(rect.center().y - ui.max_rect().top());
+        }
+        (row_clicked && !chev_clicked, chev_clicked)
+    }
+
+    pub(crate) fn tree_sidebar(&mut self, ui: &mut egui::Ui) {
+        let home = home_dir();
+        let mut go: Option<PathBuf> = None;
+        let mut toggle: Option<(PathBuf, bool)> = None;
+        let mut quick_open = self.tree_quick_open;
+        let mut computer_open = self.tree_computer_open;
+        let id_base = ui.scope_id();
+
+        if self.tree_group_row(ui, id_base.with("grp_quick"), "快速访问", quick_open) {
+            quick_open = !quick_open;
+        }
+        if quick_open {
+            for (label, icon, path) in [
+                ("图片", "ic_image", home.join("Pictures")),
+                ("桌面", "ic_desktop", home.join("Desktop")),
+                ("下载", "ic_download", home.join("Downloads")),
+                ("主目录", "ic_home", home.clone()),
+            ] {
+                if path.is_dir() {
+                    let selected = self.current_dir == path;
+                    let id = id_base.with(("quick", label));
+                    let (clicked, _) = self.tree_row(
+                        ui,
+                        id,
+                        label,
+                        1,
+                        false,
+                        false,
+                        selected,
+                        icon,
+                        pal().text_muted,
+                    );
+                    if clicked {
+                        go = Some(path);
+                    }
+                }
+            }
+        }
+        if self.tree_group_row(ui, id_base.with("grp_pc"), "此电脑", computer_open) {
+            computer_open = !computer_open;
+        }
+        if computer_open {
+            let roots = self.drives.clone();
+            for root in roots {
+                self.tree_node(ui, &root, 1, &mut go, &mut toggle);
+            }
+        }
+        self.tree_quick_open = quick_open;
+        self.tree_computer_open = computer_open;
+        if let Some((path, state)) = toggle {
+            self.tree_state.insert(path, state);
+        }
+        if let Some(p) = go {
+            self.navigate(&p);
+        }
+    }
+
+    pub(crate) fn tree_node(
+        &mut self,
+        ui: &mut egui::Ui,
+        path: &Path,
+        depth: usize,
+        go: &mut Option<PathBuf>,
+        toggle: &mut Option<(PathBuf, bool)>,
+    ) {
+        if depth > 14 {
+            return;
+        }
+        let loaded = self.subdirs.contains_key(path);
+        if !loaded {
+            self.request_subdirs(path, ui.ctx());
+        }
+        let subs = self.subdirs.get(path).cloned().unwrap_or_default();
+        let loading = !loaded && self.subdirs_loading.contains(path);
+        let has_children = !loaded || !subs.is_empty();
+        let name = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| path.to_string_lossy().to_string());
+        let selected = self.current_dir == path;
+        let default_expanded = self.current_dir.starts_with(path) && self.current_dir != path;
+        let expanded = self
+            .tree_state
+            .get(path)
+            .copied()
+            .unwrap_or(default_expanded);
+        let id = ui.scope_id().with(("tree_node", path));
+        let icon = if path.parent().is_none() {
+            "ic_drive"
+        } else {
+            "ic_folder_tree"
+        };
+        let (clicked, chev) = self.tree_row(
+            ui,
+            id,
+            &name,
+            depth,
+            has_children,
+            expanded,
+            selected,
+            icon,
+            pal().text_muted,
+        );
+        if chev {
+            *toggle = Some((path.to_path_buf(), !expanded));
+        }
+        if clicked {
+            *go = Some(path.to_path_buf());
+        }
+        if expanded {
+            if loading {
+                self.tree_loading_row(ui, depth + 1);
+            } else {
+                for sub in subs {
+                    self.tree_node(ui, &sub, depth + 1, go, toggle);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn tree_loading_row(&self, ui: &mut egui::Ui, depth: usize) {
+        let row_h = 24.0;
+        let w = ui.available_width().max(120.0);
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(w, row_h), Sense::hover());
+        let indent = 8.0 + depth as f32 * 14.0 + 20.0;
+        ui.painter().text(
+            egui::pos2(rect.left() + indent, rect.center().y),
+            Align2::LEFT_CENTER,
+            "加载中…",
+            FontId::proportional(12.0),
+            pal().text_muted,
+        );
+    }
+}

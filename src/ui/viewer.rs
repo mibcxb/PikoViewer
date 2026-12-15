@@ -1,0 +1,1081 @@
+//! Viewer UI: single image (tiled overview + detail tiles), GIF and video.
+
+use std::time::{Duration, Instant};
+
+use crate::tile::{rotate_offset, tile_bounds, tile_count};
+use crate::*;
+use eframe::egui;
+use egui::{Align2, Color32, FontId, Sense, TextureOptions, Vec2};
+
+impl ImageBrowser {
+    pub(crate) fn reset_gif(&mut self) {
+        self.gif = None;
+        self.gif_path = None;
+        self.gif_pending.clear();
+        self.gif_failed.clear();
+    }
+
+    pub(crate) fn poll_tiler(&mut self, ctx: &egui::Context) {
+        while let Ok(ev) = self.tile_rx.try_recv() {
+            match ev {
+                TileEvent::Opened {
+                    path,
+                    request_id,
+                    width,
+                    height,
+                    tiled,
+                    overview_scale,
+                    overview,
+                } => {
+                    let current = self.full_pending.get(&path) == Some(&request_id);
+                    if current {
+                        self.full_pending.remove(&path);
+                    }
+                    if !current || self.view_image.as_deref() != Some(path.as_path()) {
+                        continue;
+                    }
+                    let tex = ctx.load_texture(
+                        format!("overview:{}", path.to_string_lossy()),
+                        overview,
+                        TextureOptions::LINEAR,
+                    );
+                    self.full_failed.remove(&path);
+                    self.full = Some(ViewerImage {
+                        path,
+                        request_id,
+                        width,
+                        height,
+                        overview: tex,
+                        overview_scale,
+                        tiled,
+                        tiles: HashMap::new(),
+                        tile_order: VecDeque::new(),
+                        tile_pending: HashSet::new(),
+                    });
+                    ctx.request_repaint();
+                }
+                TileEvent::Failed { path, request_id } => {
+                    let current = self.full_pending.get(&path) == Some(&request_id);
+                    if current {
+                        self.full_pending.remove(&path);
+                    }
+                    if !current || self.view_image.as_deref() != Some(path.as_path()) {
+                        continue;
+                    }
+                    self.full = None;
+                    self.full_failed.insert(path, Instant::now());
+                    self.toast = Some(("无法解码这张图片".into(), Instant::now()));
+                    ctx.request_repaint();
+                }
+                TileEvent::Tile {
+                    path,
+                    request_id,
+                    col,
+                    row,
+                    img,
+                } => {
+                    let Some(doc) = self.full.as_mut() else {
+                        continue;
+                    };
+                    if doc.path != path || doc.request_id != request_id {
+                        continue;
+                    }
+                    match img {
+                        Ok(ci) => doc.insert_tile(ctx, col, row, ci),
+                        Err(_) => {
+                            doc.tile_pending.remove(&(col, row));
+                        }
+                    }
+                    ctx.request_repaint();
+                }
+            }
+        }
+        if self.full_pending.values().next().is_some()
+            || self
+                .full
+                .as_ref()
+                .map(|d| !d.tile_pending.is_empty())
+                .unwrap_or(false)
+        {
+            ctx.request_repaint_after(Duration::from_millis(16));
+        }
+    }
+
+    pub(crate) fn poll_video(&mut self, ctx: &egui::Context) {
+        while let Ok(ev) = self.video_ev_rx.try_recv() {
+            match ev {
+                VideoEvent::Opened {
+                    seq,
+                    w,
+                    h,
+                    duration_ms,
+                    fps,
+                } => {
+                    if seq != self.video_seq {
+                        continue;
+                    }
+                    if let Some(v) = &mut self.video {
+                        v.width = w;
+                        v.height = h;
+                        v.duration_ms = duration_ms;
+                        v.fps = fps;
+                        v.playing = false;
+                        v.pos_ms = 0.0;
+                    }
+                    ctx.request_repaint();
+                }
+                VideoEvent::Frame { seq, img, pos_ms } => {
+                    if seq != self.video_seq {
+                        continue;
+                    }
+                    if let Some(v) = &mut self.video {
+                        let dims = [img.width(), img.height()];
+                        let name = format!("video-frame:{}", v.path.display());
+                        match &mut v.tex {
+                            Some(tex) if tex.resolution() == dims => {
+                                tex.set(img, TextureOptions::LINEAR);
+                            }
+                            slot => {
+                                *slot = Some(ctx.load_texture(name, img, TextureOptions::LINEAR));
+                            }
+                        }
+                        v.pos_ms = pos_ms;
+                    }
+                    ctx.request_repaint();
+                }
+                VideoEvent::End { seq } => {
+                    if seq != self.video_seq {
+                        continue;
+                    }
+                    if let Some(v) = &mut self.video {
+                        v.playing = false;
+                        v.pos_ms = v.duration_ms;
+                    }
+                    ctx.request_repaint();
+                }
+                VideoEvent::Error { seq, msg } => {
+                    if seq != self.video_seq {
+                        continue;
+                    }
+                    if let Some(v) = &mut self.video {
+                        v.failed = Some(msg);
+                        v.playing = false;
+                    }
+                    ctx.request_repaint();
+                }
+            }
+        }
+        if let Some(v) = &mut self.video
+            && (v.duration_ms > 0.0 || v.failed.is_some())
+        {
+            self.video_open_pending = None;
+        }
+    }
+
+    pub(crate) fn reset_video(&mut self) {
+        let _ = self.video_cmd_tx.send(VideoCmd::Close);
+        self.video = None;
+        self.video_open_pending = None;
+        self.video_seq = 0;
+    }
+
+    pub(crate) fn canvas_pan_zoom(
+        &mut self,
+        ui: &egui::Ui,
+        resp: &egui::Response,
+        avail: egui::Rect,
+    ) {
+        if resp.hovered() {
+            let scroll = ui.ctx().input_mut(|i| {
+                let d = i.smooth_scroll_delta.y;
+                i.smooth_scroll_delta = Vec2::ZERO;
+                d
+            });
+            if scroll != 0.0 {
+                let factor = (scroll * 0.0025).exp();
+                let old_zoom = self.zoom;
+                let new_zoom = (old_zoom * factor).clamp(0.05, 64.0);
+                if (new_zoom - old_zoom).abs() > f32::EPSILON {
+                    let anchor = ui
+                        .ctx()
+                        .input(|i| i.pointer.hover_pos())
+                        .unwrap_or(avail.center());
+                    let center = avail.center() + self.pan;
+                    let rel = anchor - center;
+                    let ratio = new_zoom / old_zoom;
+                    self.pan += rel * (1.0 - ratio);
+                    self.zoom = new_zoom;
+                }
+            }
+        }
+        if resp.dragged() {
+            self.pan += resp.drag_delta();
+        }
+        if resp.double_clicked() {
+            if (self.zoom - 1.0).abs() < 0.01 && self.pan.length_sq() < 1.0 {
+                self.zoom = 1.0 / self.last_fit.max(0.001);
+            } else {
+                self.zoom = 1.0;
+            }
+            self.pan = Vec2::ZERO;
+        }
+    }
+
+    pub(crate) fn draw_canvas_tex(
+        &mut self,
+        ui: &egui::Ui,
+        avail: egui::Rect,
+        tex: egui::TextureId,
+        w: usize,
+        h: usize,
+    ) {
+        let w = w.max(1) as f32;
+        let h = h.max(1) as f32;
+        let pad = 8.0;
+        let base = ((avail.width() - pad * 2.0) / w)
+            .min((avail.height() - pad * 2.0) / h)
+            .clamp(0.001, 1.0);
+        self.last_fit = base;
+        let scale = (base * self.zoom).max(0.001);
+        let rw = w * scale;
+        let rh = h * scale;
+        let max_x = ((rw - avail.width()) / 2.0).max(0.0);
+        let max_y = ((rh - avail.height()) / 2.0).max(0.0);
+        self.pan.x = self.pan.x.clamp(-max_x, max_x);
+        self.pan.y = self.pan.y.clamp(-max_y, max_y);
+        let center = avail.center() + self.pan;
+        let img_rect = egui::Rect::from_center_size(center, Vec2::new(rw, rh));
+        let painter = ui.painter_at(avail);
+        painter.image(
+            tex,
+            img_rect,
+            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+            Color32::WHITE,
+        );
+    }
+
+    pub(crate) fn play_gif(&mut self, ui: &mut egui::Ui, path: &Path) {
+        ui.painter()
+            .rect_filled(ui.available_rect_before_wrap(), 0.0, dark::CANVAS);
+        if self.gif_failed.contains(path) {
+            let mut retry = false;
+            ui.centered_and_justified(|ui| {
+                ui.vertical_centered(|ui| {
+                    ui.label(egui::RichText::new("无法解码 GIF").color(dark::TEXT_2));
+                    ui.add_space(8.0);
+                    if Self::dark_button(ui, "重试", "重新解码").clicked() {
+                        retry = true;
+                    }
+                });
+            });
+            if retry {
+                self.gif_failed.remove(path);
+                self.gif_pending.remove(path);
+                ui.ctx().request_repaint();
+            }
+            return;
+        }
+        if self.gif_path.as_deref() != Some(path) || self.gif.is_none() {
+            if !self.gif_pending.contains_key(path) {
+                let id = self.next_id();
+                self.gif_pending.insert(path.to_path_buf(), id);
+                dbg_info!("request gif decode {:?}", path);
+                let _ = self.work_tx.send(Work::Gif {
+                    path: path.to_path_buf(),
+                    request_id: id,
+                });
+                ui.ctx().request_repaint();
+            }
+            ui.centered_and_justified(|ui| {
+                ui.label(egui::RichText::new("正在解码 GIF…").color(dark::TEXT_2));
+            });
+            return;
+        }
+        let (tex_id, next_delay, n, frame_size) = {
+            let anim = self.gif.as_mut().unwrap();
+            let now = Instant::now();
+            let dt = now.duration_since(anim.last_tick);
+            anim.last_tick = now;
+            anim.since_start += dt;
+            let n = anim.frames.len();
+            let mut guard = 0;
+            while guard < n {
+                let delay = anim.frames[anim.idx].0;
+                if anim.since_start >= delay {
+                    anim.since_start -= delay;
+                    anim.idx = (anim.idx + 1) % n;
+                    guard += 1;
+                } else {
+                    break;
+                }
+            }
+            let ci = anim.frames[anim.idx].1.clone();
+            let next = anim.frames[anim.idx].0;
+            let idx = anim.idx;
+            let id = if let Some(tex) = &mut anim.tex {
+                if anim.drawn_idx != Some(idx) {
+                    tex.set(ci, TextureOptions::LINEAR);
+                    anim.drawn_idx = Some(idx);
+                }
+                tex.id()
+            } else {
+                let tex = ui
+                    .ctx()
+                    .load_texture("gif-frame", ci, TextureOptions::LINEAR);
+                let id = tex.id();
+                anim.tex = Some(tex);
+                anim.drawn_idx = Some(idx);
+                id
+            };
+            let frame_size = anim
+                .tex
+                .as_ref()
+                .map(|t| t.resolution_vec2())
+                .unwrap_or(Vec2::new(1.0, 1.0));
+            (id, next, n, frame_size)
+        };
+        ui.ctx().request_repaint_after(
+            next_delay.clamp(Duration::from_millis(30), Duration::from_secs(1)),
+        );
+        let (w, h) = (frame_size.x as usize, frame_size.y as usize);
+        egui::Panel::bottom("gif_status")
+            .frame(
+                egui::Frame::default()
+                    .fill(dark::PANEL)
+                    .inner_margin(egui::Margin::symmetric(12, 5)),
+            )
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "GIF {} 帧 · 缩放 {:.0}%",
+                            n,
+                            (self.last_fit * self.zoom * 100.0).max(1.0)
+                        ))
+                        .color(dark::TEXT_2),
+                    );
+                });
+            });
+        let avail = ui.available_rect_before_wrap();
+        let resp = ui.allocate_rect(avail, Sense::click_and_drag());
+        ui.painter_at(avail).rect_filled(avail, 0.0, dark::CANVAS);
+        self.canvas_pan_zoom(ui, &resp, avail);
+        self.draw_canvas_tex(ui, avail, tex_id, w, h);
+    }
+
+    pub(crate) fn play_video(&mut self, ui: &mut egui::Ui, path: &Path) {
+        ui.painter()
+            .rect_filled(ui.available_rect_before_wrap(), 0.0, dark::CANVAS);
+        let need_open = self
+            .video
+            .as_ref()
+            .map(|v| v.path != path || (v.width == 0 && v.tex.is_none()))
+            .unwrap_or(true);
+        if need_open {
+            if self.video_open_pending.as_deref() != Some(path) {
+                dbg_info!("request video open {:?}", path);
+                let seq = self.next_id();
+                self.video_seq = seq;
+                let _ = self.video_cmd_tx.send(VideoCmd::Open {
+                    path: path.to_path_buf(),
+                    seq,
+                });
+                self.video = Some(VideoUiState {
+                    path: path.to_path_buf(),
+                    width: 0,
+                    height: 0,
+                    duration_ms: 0.0,
+                    fps: 30.0,
+                    playing: false,
+                    pos_ms: 0.0,
+                    tex: None,
+                    failed: None,
+                });
+                self.video_open_pending = Some(path.to_path_buf());
+                self.video_scrub = None;
+                ui.ctx().request_repaint();
+            }
+            ui.centered_and_justified(|ui| {
+                ui.label(egui::RichText::new("正在打开视频…").color(dark::TEXT_2));
+            });
+            return;
+        }
+
+        if let Some(err) = self.video.as_ref().and_then(|v| v.failed.clone()) {
+            let mut retry = false;
+            ui.centered_and_justified(|ui| {
+                ui.vertical_centered(|ui| {
+                    ui.label(
+                        egui::RichText::new(format!("无法打开视频：{}", err)).color(dark::TEXT_2),
+                    );
+                    ui.add_space(8.0);
+                    if Self::dark_button(ui, "重试", "重新打开视频").clicked() {
+                        retry = true;
+                    }
+                });
+            });
+            if retry {
+                self.reset_video();
+                ui.ctx().request_repaint();
+            }
+            return;
+        }
+
+        let (tex_id, frame_w, frame_h) = match self.video.as_ref() {
+            Some(v) if v.tex.is_some() => {
+                let tex = v.tex.as_ref().unwrap();
+                let (w, h) = if v.width > 0 && v.height > 0 {
+                    (v.width as usize, v.height as usize)
+                } else {
+                    let r = tex.resolution();
+                    (r[0], r[1])
+                };
+                (tex.id(), w, h)
+            }
+            _ => {
+                ui.centered_and_justified(|ui| {
+                    ui.label(egui::RichText::new("正在打开视频…").color(dark::TEXT_2));
+                });
+                return;
+            }
+        };
+        {
+            egui::Panel::bottom("video_controls")
+                .frame(
+                    egui::Frame::default()
+                        .fill(dark::PANEL)
+                        .inner_margin(egui::Margin::symmetric(10, 6)),
+                )
+                .show(ui, |ui| {
+                    let (pos, dur, playing) = {
+                        let v = self.video.as_ref().unwrap();
+                        (v.pos_ms, v.duration_ms.max(1.0), v.playing)
+                    };
+                    let mut slider_val = self.video_scrub.unwrap_or(pos);
+                    let row_w = ui.available_width();
+                    let time_w = 80.0;
+                    let slider_w = (row_w - 56.0 - time_w - 16.0).max(40.0);
+                    ui.horizontal(|ui| {
+                        let btn = ui.add_sized(
+                            [56.0, 24.0],
+                            egui::Button::new(if playing { "暂停" } else { "播放" }),
+                        );
+                        if btn.clicked() {
+                            let v = self.video.as_mut().unwrap();
+                            v.playing = !v.playing;
+                            let _ = self.video_cmd_tx.send(if v.playing {
+                                VideoCmd::Play
+                            } else {
+                                VideoCmd::Pause
+                            });
+                            ui.ctx().request_repaint();
+                        }
+                        let time = format!("{} / {}", format_ts(pos), format_ts(dur));
+                        let (rect, _) =
+                            ui.allocate_exact_size(Vec2::new(slider_w, 24.0), Sense::hover());
+                        let resp = ui
+                            .scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+                                ui.spacing_mut().slider_width = slider_w;
+                                ui.add(
+                                    egui::Slider::new(&mut slider_val, 0.0..=dur)
+                                        .show_value(false)
+                                        .custom_formatter(|x, _| format_ts(x))
+                                        .custom_parser(|s| s.parse().ok()),
+                                )
+                            })
+                            .inner;
+                        if resp.dragged() {
+                            self.video_scrub = Some(slider_val);
+                        } else if resp.drag_stopped() {
+                            self.video_scrub = None;
+                            let _ = self.video_cmd_tx.send(VideoCmd::Seek(slider_val));
+                            if let Some(v) = &mut self.video {
+                                v.pos_ms = slider_val;
+                            }
+                            ui.ctx().request_repaint();
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.set_width(time_w);
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(time)
+                                        .size(11.0)
+                                        .color(Color32::from_gray(110)),
+                                )
+                                .truncate(),
+                            );
+                        });
+                    });
+                });
+
+            let avail = ui.available_rect_before_wrap();
+            let resp = ui.allocate_rect(avail, Sense::click_and_drag());
+            ui.painter_at(avail).rect_filled(avail, 0.0, dark::CANVAS);
+            self.canvas_pan_zoom(ui, &resp, avail);
+            self.draw_canvas_tex(ui, avail, tex_id, frame_w, frame_h);
+        }
+    }
+
+    pub(crate) fn media_files(&self) -> Vec<PathBuf> {
+        self.view_files
+            .iter()
+            .filter(|f| !self.view_dirs.contains(*f) && is_media_ext(f))
+            .cloned()
+            .collect()
+    }
+
+    pub(crate) fn viewer_index(&self, path: &Path) -> (usize, usize) {
+        let media = self.media_files();
+        let idx = media.iter().position(|p| p == path).unwrap_or(0);
+        (idx, media.len())
+    }
+
+    pub(crate) fn close_viewer(&mut self, ctx: &egui::Context) {
+        if self.fullscreen {
+            self.fullscreen = false;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+        }
+        self.reset_gif();
+        self.reset_video();
+        self.full = None;
+        self.full_pending.clear();
+        self.tile_tx.close();
+        self.view_image = None;
+        self.slideshow_last = None;
+        self.pan = Vec2::ZERO;
+        self.zoom = 1.0;
+    }
+
+    pub(crate) fn toggle_fullscreen(&mut self, ctx: &egui::Context) {
+        self.fullscreen = !self.fullscreen;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
+    }
+
+    pub(crate) fn dark_button(ui: &mut egui::Ui, text: &str, tip: &str) -> egui::Response {
+        ui.add(
+            egui::Button::new(egui::RichText::new(text).color(dark::TEXT).size(12.0))
+                .fill(dark::PANEL_2)
+                .stroke(egui::Stroke::new(1.0, dark::BORDER))
+                .corner_radius(8),
+        )
+        .on_hover_text(tip)
+    }
+
+    pub(crate) fn viewer_controls(&mut self, ui: &mut egui::Ui) {
+        let Some(path) = self.view_image.clone() else {
+            return;
+        };
+        let ctx = ui.ctx().clone();
+        let (w, h) = if let Some(doc) = &self.full
+            && doc.path == path
+        {
+            (doc.width, doc.height)
+        } else if is_video_ext(&path) {
+            self.video
+                .as_ref()
+                .map(|v| (v.width as usize, v.height as usize))
+                .unwrap_or((0, 0))
+        } else if is_gif(&path) {
+            self.gif
+                .as_ref()
+                .and_then(|g| g.tex.as_ref())
+                .map(|t| {
+                    let r = t.resolution();
+                    (r[0], r[1])
+                })
+                .unwrap_or((0, 0))
+        } else {
+            (0, 0)
+        };
+        let (idx, total) = self.viewer_index(&path);
+        let fname = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string();
+        let slideshow = self.slideshow_last.is_some();
+        let zoom_pct = self.last_fit * self.zoom;
+        ui.horizontal(|ui| {
+            if Self::dark_button(ui, "返回", "返回图库 (Esc)").clicked() {
+                self.close_viewer(&ctx);
+            }
+            ui.separator();
+            if Self::dark_button(ui, "<", "上一张 (←)").clicked() {
+                self.next_image(-1);
+            }
+            if Self::dark_button(ui, ">", "下一张 (→)").clicked() {
+                self.next_image(1);
+            }
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(fname)
+                        .color(dark::TEXT)
+                        .size(14.0)
+                        .strong(),
+                )
+                .truncate(),
+            );
+            ui.label(
+                egui::RichText::new(format!("{} / {}", idx + 1, total))
+                    .color(dark::TEXT_2)
+                    .size(12.0),
+            );
+            if w > 0 && h > 0 {
+                ui.label(
+                    egui::RichText::new(format!("{} × {}", w, h))
+                        .color(dark::TEXT_2)
+                        .size(12.0),
+                );
+            }
+            ui.separator();
+            if Self::dark_button(ui, "−", "缩小 (-)").clicked() {
+                self.zoom /= 1.25;
+            }
+            ui.label(
+                egui::RichText::new(format!("{:.0}%", zoom_pct * 100.0))
+                    .color(dark::TEXT)
+                    .size(12.0),
+            );
+            if Self::dark_button(ui, "+", "放大 (+)").clicked() {
+                self.zoom *= 1.25;
+            }
+            if Self::dark_button(ui, "适应", "适应窗口 (0)").clicked() {
+                self.zoom = 1.0;
+                self.pan = Vec2::ZERO;
+            }
+            if Self::dark_button(ui, "1:1", "原始像素 (1)").clicked() {
+                self.zoom = 1.0 / self.last_fit.max(0.001);
+                self.pan = Vec2::ZERO;
+            }
+            if Self::dark_button(ui, "旋转", "顺时针旋转 (R)").clicked() {
+                self.rotation = (self.rotation + 1) % 4;
+            }
+            if Self::dark_button(ui, "翻转", "水平翻转 (H)").clicked() {
+                self.flip_h = !self.flip_h;
+            }
+            if Self::dark_button(
+                ui,
+                if slideshow { "暂停" } else { "幻灯片" },
+                "幻灯片 (空格)",
+            )
+            .clicked()
+            {
+                self.slideshow_last = if slideshow {
+                    None
+                } else {
+                    Some(Instant::now())
+                };
+            }
+            if Self::dark_button(ui, "信息", "EXIF / 文件信息 (I)").clicked() {
+                self.show_info = !self.show_info;
+            }
+        });
+    }
+
+    pub(crate) fn viewer_info(&mut self, ctx: &egui::Context, path: &Path) {
+        let meta = image::image_dimensions(io_path(path)).ok();
+        let size = fs::metadata(io_path(path)).ok().map(|m| m.len());
+        let exif_text = crate::decode::exif_summary(path);
+        let extra_hint = crate::decode::image_extra_hint(path);
+        let top = 132.0;
+        egui::Area::new(egui::Id::unique("viewer_info"))
+            .anchor(Align2::LEFT_TOP, egui::vec2(20.0, top))
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                egui::Frame::default()
+                    .fill(dark::PANEL)
+                    .stroke(egui::Stroke::new(1.0, dark::BORDER))
+                    .corner_radius(12)
+                    .inner_margin(egui::Margin::symmetric(14, 10))
+                    .show(ui, |ui| {
+                        ui.label(
+                            egui::RichText::new(
+                                path.file_name()
+                                    .unwrap_or_default()
+                                    .to_string_lossy()
+                                    .to_string(),
+                            )
+                            .color(dark::TEXT)
+                            .strong(),
+                        );
+                        if let Some((w, h)) = meta {
+                            ui.label(
+                                egui::RichText::new(format!("{} × {} px", w, h))
+                                    .color(dark::TEXT_2)
+                                    .size(12.0),
+                            );
+                        }
+                        if let Some(sz) = size {
+                            ui.label(
+                                egui::RichText::new(format!("{:.1} KB", sz as f64 / 1024.0))
+                                    .color(dark::TEXT_2)
+                                    .size(12.0),
+                            );
+                        }
+                        if let Some(exif) = exif_text {
+                            ui.add_space(6.0);
+                            ui.label(egui::RichText::new(exif).color(dark::TEXT_2).size(12.0));
+                        }
+                        if let Some(hint) = extra_hint {
+                            ui.add_space(6.0);
+                            ui.label(egui::RichText::new(hint).color(dark::TEXT_2).size(12.0));
+                        }
+                    });
+            });
+    }
+
+    pub(crate) fn single_view(&mut self, ui: &mut egui::Ui, path: &Path) {
+        if is_video_ext(path) {
+            self.play_video(ui, path);
+            return;
+        }
+        if is_gif(path) {
+            self.play_gif(ui, path);
+            return;
+        }
+
+        let needs_full = self.full.as_ref().map(|d| d.path != path).unwrap_or(true);
+        if needs_full
+            && !self.full_pending.contains_key(path)
+            && !self.full_failed.contains_key(path)
+        {
+            let id = self.next_id();
+            self.full_pending.insert(path.to_path_buf(), id);
+            self.tile_tx.open(path, id);
+            ui.ctx().request_repaint();
+        }
+
+        let ctx = ui.ctx().clone();
+        let avail = ui.available_rect_before_wrap();
+        let resp = ui.allocate_rect(avail, Sense::click_and_drag());
+        let painter = ui.painter_at(avail);
+        painter.rect_filled(avail, 0.0, dark::CANVAS);
+
+        if resp.hovered() {
+            let scroll = ctx.input_mut(|i| {
+                let d = i.smooth_scroll_delta.y;
+                i.smooth_scroll_delta = Vec2::ZERO;
+                d
+            });
+            if scroll != 0.0 {
+                dbg_info!("viewer wheel scroll={:.3} zoom={:.4}", scroll, self.zoom);
+                let factor = (scroll * 0.0025).exp();
+                let old_zoom = self.zoom;
+                let new_zoom = (old_zoom * factor).clamp(0.05, 64.0);
+                if (new_zoom - old_zoom).abs() > f32::EPSILON {
+                    let anchor = ctx
+                        .input(|i| i.pointer.hover_pos())
+                        .unwrap_or(avail.center());
+                    let center = avail.center() + self.pan;
+                    let rel = anchor - center;
+                    let ratio = new_zoom / old_zoom;
+                    self.pan += rel * (1.0 - ratio);
+                    self.zoom = new_zoom;
+                }
+            }
+        }
+        if resp.dragged() {
+            self.pan += resp.drag_delta();
+        }
+        if resp.double_clicked() {
+            dbg_info!("viewer double click zoom={:.4}", self.zoom);
+            if (self.zoom - 1.0).abs() < 0.01 && self.pan.length_sq() < 1.0 {
+                self.zoom = 1.0 / self.last_fit.max(0.001);
+            } else {
+                self.zoom = 1.0;
+                self.pan = Vec2::ZERO;
+            }
+            self.pan = Vec2::ZERO;
+        }
+
+        let loaded = self.full.as_ref().filter(|d| d.path == path).map(|d| {
+            (
+                d.request_id,
+                d.overview.clone(),
+                d.width,
+                d.height,
+                d.overview_scale,
+                d.tiled,
+                d.tiles
+                    .iter()
+                    .map(|(k, v)| (*k, v.clone()))
+                    .collect::<Vec<_>>(),
+                d.tile_pending.clone(),
+            )
+        });
+        if let Some((
+            doc_request_id,
+            overview_tex,
+            w,
+            h,
+            overview_scale,
+            tiled,
+            cached_tiles,
+            tile_pending,
+        )) = loaded
+        {
+            let rot_swap = self.rotation % 2 == 1;
+            let (ew, eh) = if rot_swap {
+                (h as f32, w as f32)
+            } else {
+                (w as f32, h as f32)
+            };
+            let pad = 24.0;
+            let base = ((avail.width() - pad * 2.0) / ew)
+                .min((avail.height() - pad * 2.0) / eh)
+                .clamp(0.001, 1.0);
+            self.last_fit = base;
+            let scale = (base * self.zoom).max(0.001);
+            let rw = ew * scale;
+            let rh = eh * scale;
+            let max_x = ((rw - avail.width()) / 2.0).max(0.0);
+            let max_y = ((rh - avail.height()) / 2.0).max(0.0);
+            self.pan.x = self.pan.x.clamp(-max_x, max_x);
+            self.pan.y = self.pan.y.clamp(-max_y, max_y);
+            let center = avail.center() + self.pan;
+            let size = Vec2::new(w as f32 * scale, h as f32 * scale);
+            let img_rect = egui::Rect::from_center_size(center, size);
+            let uv = if self.flip_h || self.flip_v {
+                egui::Rect::from_min_max(
+                    egui::pos2(
+                        if self.flip_h { 1.0 } else { 0.0 },
+                        if self.flip_v { 1.0 } else { 0.0 },
+                    ),
+                    egui::pos2(
+                        if self.flip_h { 0.0 } else { 1.0 },
+                        if self.flip_v { 0.0 } else { 1.0 },
+                    ),
+                )
+            } else {
+                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0))
+            };
+            let angle = self.rotation as f32 * std::f32::consts::FRAC_PI_2;
+            egui::Image::new(egui::load::SizedTexture::new(overview_tex.id(), size))
+                .uv(uv)
+                .rotate(angle, Vec2::splat(0.5))
+                .paint_at(ui, img_rect);
+
+            if tiled && scale > overview_scale * 1.15 {
+                let (cols, rows) = tile_count(w, h);
+                let mut to_request: Vec<((u32, u32), f32)> = Vec::new();
+                let hit_rect = avail.expand(32.0);
+                for row in 0..rows {
+                    for col in 0..cols {
+                        let key = (col, row);
+                        let (x0, y0, x1, y1) = tile_bounds(col, row, w, h);
+                        let tw = (x1 - x0) as f32 * scale;
+                        let th = (y1 - y0) as f32 * scale;
+                        let ox = ((x0 + x1) as f32 * 0.5 - w as f32 * 0.5) * scale;
+                        let oy = ((y0 + y1) as f32 * 0.5 - h as f32 * 0.5) * scale;
+                        let (rx, ry) = rotate_offset(ox, oy, self.rotation);
+                        let tile_center = center + Vec2::new(rx, ry);
+                        let (half_w, half_h) = if rot_swap {
+                            (th * 0.5, tw * 0.5)
+                        } else {
+                            (tw * 0.5, th * 0.5)
+                        };
+                        let tile_rect = egui::Rect::from_min_max(
+                            tile_center - Vec2::new(half_w, half_h),
+                            tile_center + Vec2::new(half_w, half_h),
+                        );
+                        if !tile_rect.intersects(hit_rect) {
+                            continue;
+                        }
+                        if let Some((_, tile_tex)) = cached_tiles.iter().find(|(k, _)| *k == key) {
+                            // The tile texture already contains only this crop; apply
+                            // flips in tile-local UV space (full 0..1, reversed if flipped).
+                            let tile_uv = egui::Rect::from_min_max(
+                                egui::pos2(
+                                    if self.flip_h { 1.0 } else { 0.0 },
+                                    if self.flip_v { 1.0 } else { 0.0 },
+                                ),
+                                egui::pos2(
+                                    if self.flip_h { 0.0 } else { 1.0 },
+                                    if self.flip_v { 0.0 } else { 1.0 },
+                                ),
+                            );
+                            egui::Image::new(egui::load::SizedTexture::new(
+                                tile_tex.id(),
+                                Vec2::new(tw, th),
+                            ))
+                            .uv(tile_uv)
+                            .rotate(angle, Vec2::splat(0.5))
+                            .paint_at(ui, tile_rect);
+                        } else if !tile_pending.contains(&key) {
+                            let dist = (tile_center - avail.center()).length_sq();
+                            to_request.push((key, dist));
+                        }
+                    }
+                }
+                const MAX_TILE_PENDING: usize = 6;
+                to_request.sort_by(|a, b| a.1.total_cmp(&b.1));
+                let free_slots = MAX_TILE_PENDING.saturating_sub(tile_pending.len());
+                let request: Vec<(u32, u32)> = to_request
+                    .into_iter()
+                    .take(free_slots)
+                    .map(|(k, _)| k)
+                    .collect();
+                if !request.is_empty() {
+                    if let Some(doc) = self.full.as_mut() {
+                        for (col, row) in request {
+                            doc.tile_pending.insert((col, row));
+                            self.tile_tx.request_tile(path, doc_request_id, col, row);
+                        }
+                    }
+                    ctx.request_repaint();
+                }
+            }
+        } else if self.full_failed.contains_key(path) {
+            painter.text(
+                avail.center() - Vec2::new(0.0, 18.0),
+                Align2::CENTER_CENTER,
+                "无法解码这张图片",
+                FontId::proportional(15.0),
+                dark::TEXT_2,
+            );
+            let btn_rect = egui::Rect::from_center_size(
+                avail.center() + Vec2::new(0.0, 14.0),
+                Vec2::new(76.0, 28.0),
+            );
+            let btn = ui.put(
+                btn_rect,
+                egui::Button::new(egui::RichText::new("重试").color(dark::TEXT).size(12.0))
+                    .fill(dark::PANEL_2)
+                    .stroke(egui::Stroke::new(1.0, dark::BORDER))
+                    .corner_radius(8),
+            );
+            if btn.clicked() {
+                self.full_failed.remove(path);
+                self.full = None;
+                let id = self.next_id();
+                self.full_pending.insert(path.to_path_buf(), id);
+                self.tile_tx.open(path, id);
+                ctx.request_repaint();
+            }
+        } else {
+            painter.text(
+                avail.center(),
+                Align2::CENTER_CENTER,
+                "正在加载…",
+                FontId::proportional(15.0),
+                dark::TEXT_2,
+            );
+            ctx.request_repaint_after(Duration::from_millis(50));
+        }
+        if self.show_info {
+            self.viewer_info(&ctx, path);
+        }
+    }
+
+    pub(crate) fn detail_strip(&mut self, ui: &mut egui::Ui) {
+        let files = self.media_files();
+        egui::Panel::top("strip")
+            .exact_size(116.0)
+            .frame(egui::Frame::default().fill(dark::PANEL))
+            .show(ui, |ui| {
+                ui.add_space(6.0);
+                let cell_w = 108.0;
+                let cell_h = 96.0;
+                let cur_idx = self
+                    .view_image
+                    .as_ref()
+                    .and_then(|p| files.iter().position(|f| f == p))
+                    .unwrap_or(0);
+                let viewport_w = ui.available_width();
+                let mut area = egui::ScrollArea::horizontal()
+                    .id_salt("strip_scroll")
+                    .auto_shrink([false, true]);
+                if self.strip_last_image.as_ref() != self.view_image.as_ref() {
+                    let off = (cur_idx as f32 * cell_w - viewport_w / 2.0 + cell_w / 2.0).max(0.0);
+                    area = area.horizontal_scroll_offset(off);
+                    self.strip_last_image = self.view_image.clone();
+                }
+                area.show_viewport(ui, |ui, viewport| {
+                    if files.is_empty() {
+                        return;
+                    }
+                    let total_w = files.len() as f32 * cell_w;
+                    let (full_rect, _) =
+                        ui.allocate_exact_size(Vec2::new(total_w, cell_h), Sense::hover());
+                    let start = ((viewport.min.x / cell_w).floor() as isize).max(0) as usize;
+                    let end = (((viewport.max.x / cell_w).ceil() as usize) + 1).min(files.len());
+                    let vis: Vec<PathBuf> = files[start..end].to_vec();
+                    self.request_thumbs(&vis, ui.ctx());
+                    for (i, f) in files.iter().enumerate().take(end).skip(start) {
+                        let rect = egui::Rect::from_min_size(
+                            full_rect.min + egui::vec2(i as f32 * cell_w, 0.0),
+                            Vec2::new(cell_w - 6.0, cell_h),
+                        );
+                        let is_cur = self.view_image.as_ref() == Some(f);
+                        let resp = ui.interact(
+                            rect,
+                            ui.scope_id().with(("strip_item", i)),
+                            Sense::click(),
+                        );
+                        let painter = ui.painter();
+                        painter.rect_filled(rect, 6.0, dark::PANEL_2);
+                        let img_rect = egui::Rect::from_min_size(
+                            rect.min + egui::vec2(4.0, 4.0),
+                            Vec2::new(rect.width() - 8.0, 68.0),
+                        );
+                        if let Some((t, _, _)) = self.thumbs.get(f).cloned() {
+                            let ts = t.resolution_vec2();
+                            if ts.x > 0.0 && ts.y > 0.0 {
+                                let scale = (img_rect.width() / ts.x)
+                                    .min(img_rect.height() / ts.y)
+                                    .min(1.0);
+                                let disp = ts * scale;
+                                let r = egui::Rect::from_center_size(img_rect.center(), disp);
+                                painter.image(
+                                    t.id(),
+                                    r,
+                                    egui::Rect::from_min_max(
+                                        egui::pos2(0.0, 0.0),
+                                        egui::pos2(1.0, 1.0),
+                                    ),
+                                    Color32::WHITE,
+                                );
+                            }
+                        } else if self.thumb_failed.contains_key(f) {
+                            painter.text(
+                                img_rect.center(),
+                                Align2::CENTER_CENTER,
+                                "失败",
+                                FontId::proportional(11.0),
+                                dark::TEXT_MUTED,
+                            );
+                        }
+                        let fname = f
+                            .file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .to_string();
+                        let short: String = if fname.chars().count() > 14 {
+                            format!("{}...", fname.chars().take(11).collect::<String>())
+                        } else {
+                            fname
+                        };
+                        painter.text(
+                            egui::pos2(rect.center().x, rect.bottom() - 5.0),
+                            Align2::CENTER_BOTTOM,
+                            short,
+                            FontId::proportional(10.0),
+                            dark::TEXT_2,
+                        );
+                        if is_cur {
+                            painter.rect_stroke(
+                                rect,
+                                6.0,
+                                egui::Stroke::new(2.0, pal().accent),
+                                egui::StrokeKind::Inside,
+                            );
+                        }
+                        if resp.clicked() {
+                            self.open_viewer(f.clone());
+                        }
+                    }
+                });
+                ui.add_space(6.0);
+            });
+    }
+}

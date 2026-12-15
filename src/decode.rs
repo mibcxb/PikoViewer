@@ -43,18 +43,6 @@ pub(crate) fn dimensions_allowed(w: u32, h: u32) -> bool {
     w > 0 && h > 0 && pixels <= MAX_PIXELS
 }
 
-fn constrain_texture_dims(w: u32, h: u32) -> (u32, u32) {
-    let largest = w.max(h);
-    if largest <= MAX_TEXTURE_EDGE {
-        return (w.max(1), h.max(1));
-    }
-    let scale = MAX_TEXTURE_EDGE as f64 / largest as f64;
-    (
-        ((w as f64 * scale).round() as u32).max(1),
-        ((h as f64 * scale).round() as u32).max(1),
-    )
-}
-
 fn decode_file_limited(path: &Path) -> Option<DynamicImage> {
     // Read header dimensions first so decompression bombs never reach allocation.
     let dims = ImageReader::open(io_path(path))
@@ -399,26 +387,6 @@ pub(crate) fn decode_thumb(
     thumb_from_image(img, target)
 }
 
-pub(crate) fn decode_full(
-    path: &Path,
-    archive: &ArchiveService,
-) -> Option<(ColorImage, usize, usize)> {
-    let img = load_image_from_path(path, archive)?;
-    let (orig_w, orig_h) = (img.width(), img.height());
-    let mut img = img;
-    let (tw, th) = constrain_texture_dims(orig_w, orig_h);
-    if (tw, th) != (orig_w, orig_h) {
-        img = img.resize(tw, th, FilterType::CatmullRom);
-    }
-    let rgba = img.to_rgba8();
-    let (w, h) = rgba.dimensions();
-    if w == 0 || h == 0 {
-        return None;
-    }
-    let ci = ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
-    Some((ci, orig_w as usize, orig_h as usize))
-}
-
 pub(crate) fn decode_preview(path: &Path, archive: &ArchiveService) -> Option<ColorImage> {
     let img = load_image_from_path(path, archive)?;
     let (w, h) = (img.width(), img.height());
@@ -481,14 +449,6 @@ mod tests {
         assert!(!dimensions_allowed(0, 100));
         assert!(!dimensions_allowed(30_000, 10_001));
         assert!(!dimensions_allowed(u32::MAX, u32::MAX));
-    }
-
-    #[test]
-    fn texture_dims_are_capped_at_max_edge() {
-        assert_eq!(constrain_texture_dims(800, 600), (800, 600));
-        assert_eq!(constrain_texture_dims(12_288, 6_144), (6_144, 3_072));
-        assert_eq!(constrain_texture_dims(3_000, 12_000), (1_536, 6_144));
-        assert_eq!(constrain_texture_dims(u32::MAX, 0), (6_144, 1));
     }
 
     #[test]

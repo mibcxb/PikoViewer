@@ -70,10 +70,6 @@ pub(crate) enum Work {
         generation: u64,
         size: u32,
     },
-    Full {
-        path: PathBuf,
-        request_id: u64,
-    },
     Gif {
         path: PathBuf,
         request_id: u64,
@@ -86,13 +82,6 @@ pub(crate) enum WorkResult {
         request_id: u64,
         generation: u64,
         img: Result<ColorImage, DecodeError>,
-    },
-    Full {
-        path: PathBuf,
-        request_id: u64,
-        img: Result<ColorImage, DecodeError>,
-        w: usize,
-        h: usize,
     },
     Preview {
         path: PathBuf,

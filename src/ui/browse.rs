@@ -1,0 +1,916 @@
+//! Browser UI: toolbar, grid thumbnails, preview, dialogs and file actions.
+
+use crate::*;
+use eframe::egui;
+use egui::{Align2, Color32, FontId, Key, Sense, Vec2};
+
+impl ImageBrowser {
+    pub(crate) fn icon_button(&self, ui: &mut egui::Ui, name: &str, tip: &str) -> bool {
+        ui::widgets::icon_button(ui, &self.icons, name, tip)
+    }
+
+    pub(crate) fn select_only(&mut self, p: &Path) {
+        self.selected = Some(p.to_path_buf());
+        self.selection_multi.clear();
+        self.selection_multi.insert(p.to_path_buf());
+        self.selection_anchor = Some(p.to_path_buf());
+    }
+
+    pub(crate) fn selected_paths(&self) -> Vec<PathBuf> {
+        if !self.selection_multi.is_empty() {
+            self.selection_multi.iter().cloned().collect()
+        } else if let Some(s) = &self.selected {
+            vec![s.clone()]
+        } else {
+            Vec::new()
+        }
+    }
+
+    pub(crate) fn toggle_select(&mut self, p: &Path) {
+        if self.selection_multi.contains(p) {
+            self.selection_multi.remove(p);
+            if self.selection_multi.is_empty() {
+                self.selected = None;
+            } else if self.selected.as_deref() == Some(p) {
+                self.selected = self.selection_multi.iter().next().cloned();
+            }
+        } else {
+            self.selection_multi.insert(p.to_path_buf());
+            self.selected = Some(p.to_path_buf());
+        }
+        self.selection_anchor = Some(p.to_path_buf());
+    }
+
+    pub(crate) fn select_range(&mut self, p: &Path) {
+        let files = self.filtered_files();
+        let anchor = self
+            .selection_anchor
+            .clone()
+            .unwrap_or_else(|| p.to_path_buf());
+        let a = files.iter().position(|f| f == &anchor).unwrap_or(0);
+        let b = files.iter().position(|f| f == p).unwrap_or(a);
+        let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+        self.selection_multi.clear();
+        for f in &files[lo..=hi.min(files.len().saturating_sub(1))] {
+            self.selection_multi.insert(f.clone());
+        }
+        self.selected = Some(p.to_path_buf());
+    }
+
+    pub(crate) fn open_path(&mut self, p: &Path) {
+        if self.view_dirs.contains(p) {
+            self.navigate(p);
+        } else if is_archive_ext(p) {
+            self.enter_archive(p);
+        } else if is_media_ext(p) {
+            self.open_viewer(p.to_path_buf());
+        }
+    }
+
+    pub(crate) fn context_menu_for(&mut self, ui: &mut egui::Ui, f: &Path) {
+        let virtual_entry = is_archive_entry(f);
+        if ui.button("打开").clicked() {
+            self.open_path(f);
+            ui.close();
+        }
+        if !virtual_entry {
+            if ui.button("用默认程序打开").clicked() {
+                let _ = platform::open_with_default(f);
+                ui.close();
+            }
+            if ui.button("在资源管理器中显示").clicked() {
+                platform::reveal_in_explorer(f);
+                ui.close();
+            }
+        }
+        ui.separator();
+        if ui.button("复制路径").clicked() {
+            let _ = platform::copy_text(&f.to_string_lossy());
+            self.toast = Some(("已复制路径".into(), Instant::now()));
+            ui.close();
+        }
+        if ui.button("复制图片").clicked() {
+            let res = if virtual_entry {
+                match self.archive.read_entry_bytes_of_path(f) {
+                    Some(bytes) => platform::copy_image_bytes(&bytes),
+                    None => Err("无法读取压缩包内文件".into()),
+                }
+            } else {
+                platform::copy_image(f)
+            };
+            match res {
+                Ok(()) => self.toast = Some(("已复制图片".into(), Instant::now())),
+                Err(e) => self.toast = Some((format!("复制失败: {}", e), Instant::now())),
+            }
+            ui.close();
+        }
+        if !virtual_entry {
+            ui.separator();
+            if ui.button("重命名").clicked() {
+                let name = f
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .to_string();
+                self.rename_target = Some((f.to_path_buf(), name));
+                ui.close();
+            }
+            if ui.button("删除到回收站").clicked() {
+                let paths = if self.selection_multi.contains(f) {
+                    self.selected_paths()
+                } else {
+                    vec![f.to_path_buf()]
+                };
+                self.confirm_delete = Some(paths);
+                ui.close();
+            }
+            if ui.button("设为桌面背景").clicked() {
+                match platform::set_wallpaper(f) {
+                    Ok(()) => self.toast = Some(("已设置桌面背景".into(), Instant::now())),
+                    Err(e) => self.toast = Some((e, Instant::now())),
+                }
+                ui.close();
+            }
+        }
+        ui.separator();
+        if ui.button("信息 / EXIF").clicked() {
+            self.select_only(f);
+            self.show_info = true;
+            ui.close();
+        }
+    }
+
+    pub(crate) fn apply_rename(&mut self, old: &Path, new_name: &str) {
+        match platform::rename_file(old, new_name) {
+            Ok(new_path) => {
+                self.forget_thumb(old);
+                if self.view_image.as_deref() == Some(old) {
+                    self.view_image = Some(new_path.clone());
+                }
+                if self.selected.as_deref() == Some(old) {
+                    self.selected = Some(new_path.clone());
+                }
+                self.selection_multi.remove(old);
+                self.selection_multi.insert(new_path);
+                self.toast = Some(("已重命名".into(), Instant::now()));
+                self.refresh_dir();
+            }
+            Err(e) => {
+                self.toast = Some((format!("重命名失败: {}", e), Instant::now()));
+            }
+        }
+    }
+
+    pub(crate) fn apply_delete(&mut self, paths: &[PathBuf]) {
+        match platform::delete_to_trash(paths) {
+            Ok(()) => {
+                for path in paths {
+                    self.forget_thumb(path);
+                }
+                if let Some(cur) = &self.view_image
+                    && paths.contains(cur)
+                {
+                    self.reset_gif();
+                    self.reset_video();
+                    self.view_image = None;
+                    self.pan = Vec2::ZERO;
+                    self.zoom = 1.0;
+                    self.rotation = 0;
+                    self.flip_h = false;
+                    self.flip_v = false;
+                }
+                self.selection_multi.clear();
+                self.selected = None;
+                self.toast = Some((format!("已删除 {} 项到回收站", paths.len()), Instant::now()));
+                self.refresh_dir();
+            }
+            Err(e) => {
+                self.toast = Some((format!("删除失败: {}", e), Instant::now()));
+            }
+        }
+    }
+
+    pub(crate) fn show_dialogs(&mut self, ctx: &egui::Context) {
+        if let Some((path, mut name)) = self.rename_target.clone() {
+            let mut apply = false;
+            let mut cancel = false;
+            egui::Window::new("重命名")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+                .show(ctx, |ui| {
+                    let resp = ui.add(egui::TextEdit::singleline(&mut name).desired_width(260.0));
+                    resp.request_focus();
+                    if resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                        apply = true;
+                    }
+                    if ui.input(|i| i.key_pressed(Key::Escape)) {
+                        cancel = true;
+                    }
+                    ui.horizontal(|ui| {
+                        if ui.button("确定").clicked() {
+                            apply = true;
+                        }
+                        if ui.button("取消").clicked() {
+                            cancel = true;
+                        }
+                    });
+                });
+            if apply {
+                self.apply_rename(&path, &name);
+                self.rename_target = None;
+            } else if cancel {
+                self.rename_target = None;
+            } else {
+                self.rename_target = Some((path, name));
+            }
+        }
+        if let Some(paths) = self.confirm_delete.clone() {
+            let mut apply = false;
+            let mut cancel = false;
+            egui::Window::new("删除确认")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+                .show(ctx, |ui| {
+                    ui.label(format!("将 {} 个项目移到回收站？", paths.len()));
+                    ui.horizontal(|ui| {
+                        if ui.button("删除").clicked() {
+                            apply = true;
+                        }
+                        if ui.button("取消").clicked() {
+                            cancel = true;
+                        }
+                    });
+                });
+            if apply {
+                self.apply_delete(&paths);
+                self.confirm_delete = None;
+            } else if cancel {
+                self.confirm_delete = None;
+            }
+        }
+        if self.show_settings {
+            let mut open = true;
+            let mut unsupported_changed = false;
+            egui::Window::new("设置")
+                .collapsible(false)
+                .resizable(false)
+                .open(&mut open)
+                .show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label("主题");
+                        for (label, t) in [
+                            ("浅色", ThemePref::Light),
+                            ("深色", ThemePref::Dark),
+                            ("跟随系统", ThemePref::System),
+                        ] {
+                            if ui
+                                .selectable_label(self.settings.theme == t, label)
+                                .clicked()
+                            {
+                                self.settings.theme = t;
+                                ui.ctx().request_repaint();
+                            }
+                        }
+                    });
+                    ui.checkbox(&mut self.recursive_search, "搜索包含子文件夹");
+                    if ui
+                        .checkbox(&mut self.settings.show_unsupported, "显示不支持的文件")
+                        .changed()
+                    {
+                        unsupported_changed = true;
+                    }
+                    ui.add(
+                        egui::Slider::new(&mut self.settings.slide_interval_ms, 500..=15000)
+                            .text("幻灯片间隔 (ms)"),
+                    );
+                    if ui.button("清空缩略图缓存").clicked() {
+                        self.thumbs.clear();
+                        self.thumb_order.clear();
+                        self.thumb_failed.clear();
+                        self.refresh_dir();
+                        self.toast = Some(("已清空内存缩略图缓存".into(), Instant::now()));
+                    }
+                });
+            self.show_settings = open;
+            if unsupported_changed {
+                self.refresh_dir();
+            }
+        }
+        if self.show_help {
+            let mut open = true;
+            egui::Window::new("快捷键")
+                .collapsible(false)
+                .resizable(false)
+                .open(&mut open)
+                .show(ctx, |ui| {
+                    for line in [
+                        "← / →  上一张 / 下一张",
+                        "↑ / ↓  网格移动选择",
+                        "Enter  打开选中项",
+                        "Esc    退出查看 / 全屏",
+                        "F 或 F11  全屏",
+                        "+ / -  缩放   0 适应   1 原始像素",
+                        "滚轮  光标锚点缩放   拖拽  平移",
+                        "R 旋转   H 水平翻转   V 垂直翻转",
+                        "空格  幻灯片   I 信息",
+                        "Ctrl+A 全选   Delete 删除   F2 重命名",
+                        "Backspace 上级目录   F5 刷新",
+                        "? 快捷键帮助",
+                    ] {
+                        ui.label(line);
+                    }
+                });
+            self.show_help = open;
+        }
+    }
+
+    pub(crate) fn top_global(&mut self, ui: &mut egui::Ui) {
+        let mut nav: Option<PathBuf> = None;
+        let mut go_up = false;
+        let mut refresh = false;
+        let mut copy_path = false;
+        egui::Panel::top("toolbar")
+            .frame(
+                egui::Frame::default()
+                    .fill(pal().surface)
+                    .inner_margin(egui::Margin::symmetric(12, 8)),
+            )
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                egui::RichText::new("↑").size(15.0).color(pal().text),
+                            )
+                            .frame(false)
+                            .min_size(Vec2::splat(30.0)),
+                        )
+                        .on_hover_text("上一级 (Backspace)")
+                        .clicked()
+                    {
+                        go_up = true;
+                    }
+                    if self.icon_button(ui, "ic_refresh", "刷新 (F5)") {
+                        refresh = true;
+                    }
+                    ui.separator();
+                    let parts = self.path_components();
+                    for (i, p) in parts.iter().enumerate() {
+                        if i > 0 {
+                            ui.label(egui::RichText::new("/").color(pal().text_muted).size(13.0));
+                        }
+                        let is_sel = self.current_dir == *p;
+                        let label = {
+                            let s = p.to_string_lossy().to_string();
+                            if s.ends_with("!/") {
+                                let name = s.trim_end_matches("!/");
+                                std::path::Path::new(name)
+                                    .file_name()
+                                    .map(|f| f.to_string_lossy().to_string())
+                                    .unwrap_or(name.to_string())
+                            } else {
+                                p.file_name()
+                                    .and_then(|f| f.to_str())
+                                    .map(|f| f.to_string())
+                                    .unwrap_or_else(|| p.to_string_lossy().to_string())
+                            }
+                        };
+                        if ui
+                            .add(
+                                egui::Button::new(egui::RichText::new(label).size(13.0).color(
+                                    if is_sel {
+                                        pal().accent_text
+                                    } else {
+                                        pal().text_2
+                                    },
+                                ))
+                                .frame(false),
+                            )
+                            .on_hover_text(format!("{}", p.display()))
+                            .clicked()
+                        {
+                            nav = Some(p.clone());
+                        }
+                    }
+                    if self.icon_button(ui, "ic_copy", "复制路径") {
+                        copy_path = true;
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.menu_button("更多", |ui| {
+                            if ui.button("设置").clicked() {
+                                self.show_settings = true;
+                                ui.close();
+                            }
+                            if ui.button("快捷键 (?)").clicked() {
+                                self.show_help = true;
+                                ui.close();
+                            }
+                            if ui.button("刷新").clicked() {
+                                self.refresh_all();
+                                ui.close();
+                            }
+                        });
+                        ui.menu_button("尺寸", |ui| {
+                            for (label, gs) in [
+                                ("小", GridSize::Small),
+                                ("中", GridSize::Middle),
+                                ("大", GridSize::Large),
+                            ] {
+                                if ui.selectable_label(self.grid_size == gs, label).clicked() {
+                                    self.grid_size = gs;
+                                    self.settings.grid_size = gs;
+                                    ui.close();
+                                }
+                            }
+                        });
+                        ui.menu_button("排序", |ui| {
+                            for (label, t) in [
+                                ("名称", SortType::FileName),
+                                ("大小", SortType::FileLength),
+                                ("类型", SortType::FileType),
+                                ("创建时间", SortType::CreateTime),
+                                ("修改时间", SortType::LastModified),
+                            ] {
+                                if ui.selectable_label(self.sort_type == t, label).clicked() {
+                                    self.sort_type = t;
+                                    self.settings.sort_type = t;
+                                    self.sort_files();
+                                    ui.close();
+                                }
+                            }
+                            ui.separator();
+                            if ui.checkbox(&mut self.settings.sort_desc, "降序").changed() {
+                                self.sort_files();
+                            }
+                        });
+                        ui.checkbox(&mut self.recursive_search, "子目录");
+                        ui.checkbox(&mut self.settings.preview_bar, "预览");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.filter)
+                                .hint_text("搜索文件名")
+                                .desired_width(170.0),
+                        );
+                    });
+                });
+            });
+        if let Some(p) = nav {
+            self.navigate(&p);
+        }
+        if go_up {
+            self.go_up();
+        }
+        if refresh {
+            self.refresh_all();
+        }
+        if copy_path {
+            let _ = platform::copy_text(&self.current_dir.to_string_lossy());
+            self.toast = Some(("已复制路径".into(), Instant::now()));
+        }
+    }
+
+    pub(crate) fn path_components(&self) -> Vec<PathBuf> {
+        crate::paths::path_components(&self.current_dir)
+    }
+
+    pub(crate) fn paint_badge(&self, ui: &egui::Ui, bottom_right: egui::Pos2, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        let w = text.chars().count() as f32 * 6.0 + 8.0;
+        let h = 15.0;
+        let rect = egui::Rect::from_min_max(
+            bottom_right - Vec2::new(w + 3.0, h + 3.0),
+            bottom_right - Vec2::new(3.0, 3.0),
+        );
+        ui.painter()
+            .rect_filled(rect, 4.0, Color32::from_rgba_unmultiplied(0, 0, 0, 150));
+        ui.painter().text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            text,
+            FontId::proportional(9.0),
+            Color32::WHITE,
+        );
+    }
+
+    pub(crate) fn paint_play_icon(&self, ui: &egui::Ui, center: egui::Pos2, r: f32) {
+        ui.painter()
+            .circle_filled(center, r, Color32::from_rgba_unmultiplied(0, 0, 0, 130));
+        let tri = [
+            center + egui::vec2(-r * 0.35, -r * 0.55),
+            center + egui::vec2(-r * 0.35, r * 0.55),
+            center + egui::vec2(r * 0.65, 0.0),
+        ];
+        ui.painter().add(egui::Shape::convex_polygon(
+            tri.to_vec(),
+            Color32::WHITE,
+            egui::Stroke::NONE,
+        ));
+    }
+
+    pub(crate) fn grid_cell(&mut self, ui: &mut egui::Ui, f: &PathBuf, tw: f32, img_h: f32) {
+        let selected = self.selection_multi.contains(f) || self.selected.as_ref() == Some(f);
+        let is_dir = self.view_dirs.contains(f);
+        let tex = if is_dir {
+            None
+        } else {
+            self.thumbs.get(f).map(|(t, _, _)| t.clone())
+        };
+        let cell_w = tw + 20.0;
+        let cell_h = img_h + 44.0;
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(cell_w, cell_h), Sense::click());
+        let painter = ui.painter_at(rect);
+        if selected {
+            painter.rect_filled(rect, 10.0, pal().selection_bg);
+            painter.rect_stroke(
+                rect,
+                10.0,
+                egui::Stroke::new(2.0, pal().accent),
+                egui::StrokeKind::Inside,
+            );
+        } else if resp.hovered() {
+            painter.rect_filled(rect, 10.0, pal().hover);
+        }
+        let img_rect =
+            egui::Rect::from_min_size(rect.min + egui::vec2(10.0, 8.0), Vec2::new(tw, img_h));
+        painter.rect_filled(img_rect, 8.0, pal().surface_2);
+        let ext = f
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_uppercase();
+        let short_ext: String = ext.chars().take(4).collect();
+        if is_dir {
+            if let Some(icon) = self.icons.texture("ic_folder") {
+                let tex_id = icon.tex.id();
+                let ts = icon.size;
+                if ts.y > 0.0 {
+                    let scale = 40.0 / ts.y;
+                    let disp = ts * scale;
+                    let r = egui::Rect::from_center_size(img_rect.center(), disp);
+                    painter.image(
+                        tex_id,
+                        r,
+                        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                        pal().text_muted,
+                    );
+                }
+            }
+        } else if is_archive_ext(f) {
+            let box_rect = egui::Rect::from_center_size(img_rect.center(), Vec2::new(48.0, 42.0));
+            painter.rect_filled(box_rect, 8.0, pal().border);
+            painter.text(
+                box_rect.center(),
+                Align2::CENTER_CENTER,
+                if short_ext.is_empty() {
+                    "ZIP"
+                } else {
+                    &short_ext
+                },
+                FontId::proportional(13.0),
+                pal().text_2,
+            );
+        } else if !is_media_ext(f) {
+            let box_rect = egui::Rect::from_center_size(img_rect.center(), Vec2::new(48.0, 42.0));
+            painter.rect_filled(box_rect, 8.0, pal().border);
+            painter.text(
+                box_rect.center(),
+                Align2::CENTER_CENTER,
+                "不支持",
+                FontId::proportional(11.0),
+                pal().text_2,
+            );
+        } else if let Some(t) = &tex {
+            let ts = t.resolution_vec2();
+            if ts.x > 0.0 && ts.y > 0.0 {
+                let scale = (img_rect.width() / ts.x)
+                    .min(img_rect.height() / ts.y)
+                    .min(1.0);
+                let disp = ts * scale;
+                let r = egui::Rect::from_center_size(img_rect.center(), disp);
+                painter.image(
+                    t.id(),
+                    r,
+                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                    Color32::WHITE,
+                );
+            }
+        } else if self.thumb_failed.contains_key(f) {
+            painter.text(
+                img_rect.center(),
+                Align2::CENTER_CENTER,
+                "无法预览",
+                FontId::proportional(11.0),
+                pal().danger,
+            );
+        } else {
+            painter.text(
+                img_rect.center(),
+                Align2::CENTER_CENTER,
+                "…",
+                FontId::proportional(18.0),
+                pal().text_muted,
+            );
+        }
+        if !is_dir && !is_archive_ext(f) && !short_ext.is_empty() {
+            self.paint_badge(
+                ui,
+                img_rect.right_bottom() - egui::vec2(0.0, 2.0),
+                &short_ext,
+            );
+        }
+        if is_video_ext(f) {
+            self.paint_play_icon(ui, img_rect.center(), 16.0);
+        }
+        let fname = f
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string();
+        let short = if fname.chars().count() > 18 {
+            format!("{}…", fname.chars().take(17).collect::<String>())
+        } else {
+            fname
+        };
+        painter.text(
+            egui::pos2(rect.center().x, rect.bottom() - 8.0),
+            Align2::CENTER_BOTTOM,
+            short,
+            FontId::proportional(12.0),
+            if selected {
+                pal().accent_text
+            } else {
+                pal().text
+            },
+        );
+
+        if resp.double_clicked() {
+            self.select_only(f);
+            self.open_path(f);
+        } else if resp.clicked() {
+            let (shift, ctrl) =
+                ui.input(|i| (i.modifiers.shift, i.modifiers.ctrl || i.modifiers.command));
+            if shift {
+                self.select_range(f);
+            } else if ctrl {
+                self.toggle_select(f);
+            } else {
+                self.select_only(f);
+            }
+        }
+        if resp.secondary_clicked() && !self.selection_multi.contains(f) {
+            self.select_only(f);
+        }
+        resp.context_menu(|ui| {
+            self.context_menu_for(ui, f);
+        });
+    }
+
+    pub(crate) fn thumbnail_grid(&mut self, ui: &mut egui::Ui) {
+        if self.scanning {
+            ui.centered_and_justified(|ui| {
+                ui.spinner();
+                ui.label(
+                    egui::RichText::new("正在读取…")
+                        .size(13.0)
+                        .color(pal().text_2),
+                );
+            });
+            return;
+        }
+        let files = self.filtered_files();
+        if files.is_empty() {
+            if let Some(err) = self.scan_error.clone() {
+                let mut retry = false;
+                ui.centered_and_justified(|ui| {
+                    ui.vertical_centered(|ui| {
+                        ui.label(egui::RichText::new(err).size(15.0).color(pal().danger));
+                        ui.add_space(8.0);
+                        if ui.button("重试").clicked() {
+                            retry = true;
+                        }
+                    });
+                });
+                if retry {
+                    self.refresh_dir();
+                }
+                return;
+            }
+            ui.centered_and_justified(|ui| {
+                let msg = if self.filter.trim().is_empty() {
+                    "这个文件夹里没有图片"
+                } else {
+                    "没有匹配的文件"
+                };
+                ui.label(egui::RichText::new(msg).size(15.0).color(pal().text_2));
+            });
+            return;
+        }
+        let tw = self.grid_size.width();
+        let img_h = tw * 0.75;
+        let cell_w = tw + 20.0;
+        let cols = ((ui.available_width() / cell_w) as usize).max(1);
+        let row_h = img_h + 48.0;
+        let total_rows = files.len().div_ceil(cols);
+        egui::Frame::default()
+            .inner_margin(egui::Margin::symmetric(14, 14))
+            .show(ui, |ui| {
+                egui::ScrollArea::both()
+                    .id_salt("thumbs_scroll")
+                    .auto_shrink([false, false])
+                    .show_rows(ui, row_h, total_rows, |ui, range| {
+                        let start = range.start * cols;
+                        let end = (range.end * cols).min(files.len());
+                        if start < end {
+                            let vis: Vec<PathBuf> = files[start..end]
+                                .iter()
+                                .filter(|f| !self.view_dirs.contains(*f))
+                                .cloned()
+                                .collect();
+                            self.request_thumbs(&vis, ui.ctx());
+                        }
+                        for row in range {
+                            let row_start = row * cols;
+                            ui.horizontal(|ui| {
+                                for c in 0..cols {
+                                    let i = row_start + c;
+                                    if i >= files.len() {
+                                        break;
+                                    }
+                                    self.grid_cell(ui, &files[i], tw, img_h);
+                                }
+                            });
+                        }
+                    });
+            });
+    }
+
+    pub(crate) fn preview_under_tree(&mut self, ui: &mut egui::Ui, img_h: f32) {
+        let sel = self.selected.clone();
+        let w = ui.available_width();
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, img_h), Sense::click());
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(rect, 8.0, pal().surface_2);
+        if let Some(sel) = &sel {
+            let is_dir = self.view_dirs.contains(sel);
+            let is_archive = is_archive_ext(sel);
+            if is_dir || is_archive {
+                let icon_name = if is_dir { "ic_folder" } else { "ic_file_image" };
+                if let Some(icon) = self.icons.texture(icon_name) {
+                    let ts = icon.size;
+                    if ts.y > 0.0 {
+                        let scale = 46.0 / ts.y;
+                        let r = egui::Rect::from_center_size(rect.center(), ts * scale);
+                        painter.image(
+                            icon.tex.id(),
+                            r,
+                            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                            if is_dir {
+                                pal().accent
+                            } else {
+                                pal().text_muted
+                            },
+                        );
+                    }
+                }
+            } else {
+                let tex_opt = if is_video_ext(sel) {
+                    self.thumbs.get(sel).map(|(t, _, _)| t.clone())
+                } else {
+                    self.previews
+                        .get(sel)
+                        .cloned()
+                        .or_else(|| self.thumbs.get(sel).map(|(t, _, _)| t.clone()))
+                };
+                if let Some(t) = tex_opt {
+                    let inner = rect.shrink(6.0);
+                    let ts = t.resolution_vec2();
+                    if ts.x > 0.0 && ts.y > 0.0 {
+                        let scale = (inner.width() / ts.x).min(inner.height() / ts.y).min(1.0);
+                        let r = egui::Rect::from_center_size(inner.center(), ts * scale);
+                        painter.image(
+                            t.id(),
+                            r,
+                            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                            Color32::WHITE,
+                        );
+                    }
+                } else if !is_media_ext(sel) {
+                    painter.text(
+                        rect.center(),
+                        Align2::CENTER_CENTER,
+                        "不支持预览此文件",
+                        FontId::proportional(12.0),
+                        pal().text_muted,
+                    );
+                } else {
+                    if !is_video_ext(sel) && !self.preview_pending.contains_key(sel) {
+                        let id = self.next_id();
+                        self.preview_pending.insert(sel.clone(), id);
+                        let _ = self.prev_tx.send((sel.clone(), id));
+                        ui.ctx().request_repaint();
+                    }
+                    painter.text(
+                        rect.center(),
+                        Align2::CENTER_CENTER,
+                        "正在加载…",
+                        FontId::proportional(12.0),
+                        pal().text_muted,
+                    );
+                }
+                if is_video_ext(sel) {
+                    self.paint_play_icon(ui, rect.center(), 18.0);
+                }
+            }
+            if resp.clicked() {
+                self.open_path(sel);
+            }
+        } else {
+            painter.text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                "选择一张图片查看预览",
+                FontId::proportional(12.0),
+                pal().text_muted,
+            );
+        }
+        ui.add_space(6.0);
+        egui::ScrollArea::vertical()
+            .id_salt("preview_meta_scroll")
+            .max_height(112.0)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                if let Some(sel) = &sel {
+                    let fname = sel
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .to_string();
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(fname)
+                                .size(14.0)
+                                .strong()
+                                .color(pal().text),
+                        )
+                        .truncate(),
+                    );
+                    ui.add_space(2.0);
+                    let mut parts: Vec<String> = Vec::new();
+                    let dims = if is_video_ext(sel) {
+                        self.video
+                            .as_ref()
+                            .filter(|v| v.path == *sel && v.width > 0)
+                            .map(|v| format!("{} × {}", v.width, v.height))
+                    } else {
+                        image::image_dimensions(io_path(sel))
+                            .ok()
+                            .map(|(w, h)| format!("{} × {}", w, h))
+                    };
+                    if let Some(d) = dims {
+                        parts.push(d);
+                    }
+                    if let Ok(meta) = fs::metadata(io_path(sel)) {
+                        parts.push(format!("{:.1} KB", meta.len() as f64 / 1024.0));
+                        if let Ok(t) = meta.modified()
+                            && let Ok(d) = t.duration_since(SystemTime::UNIX_EPOCH)
+                        {
+                            parts.push(format_epoch(d.as_secs()));
+                        }
+                    }
+                    let ext = sel
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .unwrap_or("")
+                        .to_uppercase();
+                    if !ext.is_empty() {
+                        parts.push(ext);
+                    }
+                    if !parts.is_empty() {
+                        ui.label(
+                            egui::RichText::new(parts.join("  ·  "))
+                                .size(12.0)
+                                .color(pal().text_2),
+                        );
+                    }
+                    if let Some(exif) = crate::decode::exif_summary(sel) {
+                        ui.add_space(2.0);
+                        ui.label(egui::RichText::new(exif).size(11.5).color(pal().text_2));
+                    }
+                    if let Some(hint) = crate::decode::image_extra_hint(sel) {
+                        ui.add_space(2.0);
+                        ui.label(egui::RichText::new(hint).size(11.5).color(pal().text_2));
+                    }
+                } else {
+                    ui.label(
+                        egui::RichText::new("单击缩略图查看预览与信息，双击进入查看器。")
+                            .size(12.0)
+                            .color(pal().text_2),
+                    );
+                }
+            });
+    }
+}

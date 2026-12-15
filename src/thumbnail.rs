@@ -370,20 +370,6 @@ pub(crate) fn spawn_workers(
                                 img,
                             }
                         }
-                        Work::Full { path, request_id } => {
-                            let r = crate::decode::decode_full(&path, &archive);
-                            let (img, w, h) = match r {
-                                Some((i, w, h)) => (Ok(i), w, h),
-                                None => (Err(DecodeError::Decode), 0, 0),
-                            };
-                            WorkResult::Full {
-                                path,
-                                request_id,
-                                img,
-                                w,
-                                h,
-                            }
-                        }
                         Work::Gif { path, request_id } => {
                             let frames =
                                 crate::media::gif::decode_gif(&path).ok_or(DecodeError::Decode);

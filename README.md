@@ -40,6 +40,9 @@ rImageViewer.exe --smoke-screenshot out-150.png --smoke-scale 1.5 "D:\Pictures"
 # 打开目录中第一张图
 rImageViewer.exe --smoke-screenshot out-single.png --smoke-single "D:\Pictures"
 
+# 指定放大倍数（用于大图分块加载回归，例如 6 倍适应缩放）
+rImageViewer.exe --smoke-screenshot out-large.png --smoke-single --smoke-zoom 6 "D:\Pictures"
+
 # 进入第一个压缩包
 rImageViewer.exe --smoke-screenshot out-archive.png --smoke-archive "D:\Pictures"
 ```
@@ -61,19 +64,20 @@ src/
   paths.rs       压缩包虚拟路径（archive!/inner）
   model.rs       排序/网格/worker 消息
   archive.rs     zip/7z 读取与目录列举
-  decode.rs      缩略图/预览/全图解码（解压前尺寸校验、解码限制）
+  decode.rs      缩略图/预览/全图解码（解压前尺寸校验、解码限制、SVG 渲染）
   thumbnail.rs   SQLite 缩略图缓存与 worker
+  tile.rs        大图分块加载：概览纹理 + 1024px 按需瓦片 + LRU 纹理解码服务
   config.rs      设置持久化（窗口尺寸/位置）
   platform.rs    回收站、剪贴板、壁纸、虚拟桌面范围
   fs_scan.rs     异步扫描、搜索、排序
   media/         扩展名识别、GIF、FFmpeg 视频
-  ui/            字体、主题、图标
+  ui/            字体、主题、图标；viewer.rs 查看器、browse.rs 浏览/工具栏/网格、tree.rs 目录树
 ```
 
 ## 功能概览
 
 - 浏览：异步扫描、目录树异步加载、浅色/深色/跟随系统主题切换、缩略图 SQLite 缓存（按 DPI 分档 224/336/448）、自然排序 / 降序 / 文件夹优先 / 类型排序、递归搜索防抖与取消、隐藏不支持文件计数并可一键显示。
-- 查看：深色画布、顶部固定胶片条、底部固定工具栏、光标锚点缩放、拖拽平移、旋转/翻转、全屏、幻灯片、EXIF 信息；GIF 与视频支持同样的缩放/平移并复用纹理；解码失败可重试；多页 TIFF、动态 WebP/APNG 会提示当前仅显示首帧（APNG 扩展名可直接打开）。
+- 查看：深色画布、顶部固定胶片条、底部固定工具栏、光标锚点缩放、拖拽平移、旋转/翻转、全屏、幻灯片、EXIF 信息、大图分块按需加载（概览纹理 + 1024px tiles）；GIF 与视频支持同样的缩放/平移并复用纹理；解码失败可重试；多页 TIFF、动态 WebP/APNG 会提示当前仅显示首帧（APNG 扩展名可直接打开）。
 - 压缩包：zip/7z 浏览、嵌套压缩包、包内图片复制；损坏/加密包明确报错；7z 固实块目前仅缓存最近一个条目，不同条目仍从块首解压；zip 文件名优先 UTF-8（带标志或未带标志但内容为合法 UTF-8），旧式中文包在 Windows 下按 GBK 解码，其余回退 CP437；重名条目按目录项去重并读取首个匹配条目。
 - 格式：支持 JPG/PNG/APNG/GIF/BMP/WebP/TIFF/ICO/SVG（SVG 用 resvg 栅格化），以及 FFmpeg 视频。
 - 状态：窗口尺寸/位置持久化并在启动时 clamp 到虚拟桌面范围内，设置每 2 秒有变更时落盘，正常退出也会保存。
