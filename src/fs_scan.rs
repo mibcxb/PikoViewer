@@ -10,7 +10,7 @@ use crate::media::is_media_ext;
 use crate::model::SortType;
 use crate::paths::{is_archive_ext, split_archive};
 
-use crossbeam_channel::{Receiver as XReceiver, Sender as XSender};
+use crossbeam_channel::{Receiver as XReceiver, Sender as XSender, unbounded};
 
 pub(crate) struct ScanRequest {
     pub(crate) dir: PathBuf,
@@ -76,7 +76,13 @@ pub(crate) struct ScanResult {
     pub(crate) generation: u64,
     pub(crate) files: Vec<PathBuf>,
     pub(crate) dirs: HashSet<PathBuf>,
+    pub(crate) error: Option<String>,
 }
+
+/// At most this many directory reads run at once. A blocked read (e.g. a dead
+/// network share) therefore cannot stall scans of healthy directories, and
+/// pending requests are coalesced to the latest one.
+const MAX_SCAN_THREADS: usize = 2;
 
 pub(crate) fn spawn_scan_worker(
     req: XReceiver<ScanRequest>,
@@ -84,20 +90,53 @@ pub(crate) fn spawn_scan_worker(
     archive: ArchiveService,
 ) {
     std::thread::Builder::new()
-        .name("scan-worker".into())
+        .name("scan-dispatcher".into())
         .spawn(move || {
-            while let Ok(r) = req.recv() {
-                let (files, dirs) = if let Some((archive_path, inner)) = split_archive(&r.dir) {
-                    archive.list_archive_dir(&archive_path, &inner)
-                } else {
-                    list_fs_dir(&r.dir)
-                };
-                let _ = res.send(ScanResult {
-                    dir: r.dir,
-                    generation: r.generation,
-                    files,
-                    dirs,
-                });
+            let (done_tx, done_rx) = unbounded::<()>();
+            let mut in_flight = 0usize;
+            let mut pending: Option<ScanRequest> = None;
+            loop {
+                crossbeam_channel::select! {
+                    recv(req) -> msg => match msg {
+                        Ok(r) => pending = Some(r),
+                        Err(_) => break,
+                    },
+                    recv(done_rx) -> _ => {
+                        in_flight = in_flight.saturating_sub(1);
+                    }
+                }
+                while in_flight < MAX_SCAN_THREADS {
+                    let Some(r) = pending.take() else { break };
+                    in_flight += 1;
+                    let res = res.clone();
+                    let archive = archive.clone();
+                    let done_tx = done_tx.clone();
+                    let spawned = std::thread::Builder::new()
+                        .name("scan-worker".into())
+                        .spawn(move || {
+                            let (files, dirs, error) =
+                                if let Some((archive_path, inner)) = split_archive(&r.dir) {
+                                    let (f, d) = archive.list_archive_dir(&archive_path, &inner);
+                                    (f, d, None)
+                                } else {
+                                    match list_fs_dir(&r.dir) {
+                                        Ok((f, d)) => (f, d, None),
+                                        Err(e) => (Vec::new(), HashSet::new(), Some(e)),
+                                    }
+                                };
+                            let _ = res.send(ScanResult {
+                                dir: r.dir,
+                                generation: r.generation,
+                                files,
+                                dirs,
+                                error,
+                            });
+                            let _ = done_tx.send(());
+                        });
+                    if spawned.is_err() {
+                        in_flight = in_flight.saturating_sub(1);
+                    }
+                }
             }
         })
         .ok();
@@ -170,23 +209,23 @@ pub(crate) fn home_dir() -> PathBuf {
     }
 }
 
-pub(crate) fn list_fs_dir(dir: &Path) -> (Vec<PathBuf>, HashSet<PathBuf>) {
+pub(crate) fn list_fs_dir(dir: &Path) -> Result<(Vec<PathBuf>, HashSet<PathBuf>), String> {
     let mut files: Vec<PathBuf> = Vec::new();
     let mut dirs: HashSet<PathBuf> = HashSet::new();
-    if let Ok(rd) = fs::read_dir(dir) {
-        for e in rd.filter_map(|e| e.ok()) {
-            let p = e.path();
-            if hidden_or_system(&p) {
-                continue;
-            }
-            if p.is_dir() {
-                dirs.insert(p);
-            } else if is_media_ext(&p) || is_archive_ext(&p) {
-                files.push(p);
-            }
+    let rd = fs::read_dir(dir).map_err(|e| format!("无法读取文件夹：{}", e))?;
+    for e in rd {
+        let Ok(e) = e else { continue };
+        let p = e.path();
+        if hidden_or_system(&p) {
+            continue;
+        }
+        if p.is_dir() {
+            dirs.insert(p);
+        } else if is_media_ext(&p) || is_archive_ext(&p) {
+            files.push(p);
         }
     }
-    (files, dirs)
+    Ok((files, dirs))
 }
 
 pub(crate) fn name_key(p: &Path) -> String {
@@ -248,6 +287,13 @@ mod tests {
             .map(|p| p.file_name().unwrap().to_string_lossy().to_string())
             .collect();
         assert_eq!(names, ["A.jpg", "b.JPG", "c.jpg"]);
+    }
+
+    #[test]
+    fn list_fs_dir_reports_missing_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(list_fs_dir(&dir.path().join("missing")).is_err());
+        assert!(list_fs_dir(dir.path()).is_ok());
     }
 
     #[test]

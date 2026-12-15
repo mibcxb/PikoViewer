@@ -134,6 +134,7 @@ struct ImageBrowser {
     scan_tx: XSender<ScanRequest>,
     scan_rx: XReceiver<ScanResult>,
     scanning: bool,
+    scan_error: Option<String>,
     preview_order: VecDeque<PathBuf>,
     toast: Option<(String, Instant)>,
     settings: Settings,
@@ -269,6 +270,7 @@ impl ImageBrowser {
             scan_tx,
             scan_rx: scan_res_rx,
             scanning: false,
+            scan_error: None,
             preview_order: VecDeque::new(),
             toast: None,
             settings,
@@ -328,6 +330,7 @@ impl ImageBrowser {
     fn refresh_dir(&mut self) {
         self.dir_gen += 1;
         self.scanning = true;
+        self.scan_error = None;
         self.view_files.clear();
         self.view_dirs.clear();
         self.selected = None;
@@ -698,6 +701,7 @@ impl ImageBrowser {
             if sr.generation == self.search_generation {
                 self.view_files = sr.files;
                 self.view_dirs.clear();
+                self.scan_error = None;
                 self.sort_files();
                 self.scanning = false;
                 self.selected = None;
@@ -708,6 +712,7 @@ impl ImageBrowser {
         while let Ok(sr) = self.scan_rx.try_recv() {
             if sr.generation == self.dir_gen && sr.dir == self.current_dir {
                 self.scanning = false;
+                self.scan_error = sr.error;
                 self.view_dirs = sr.dirs;
                 self.view_files = sr.files;
                 for d in &self.view_dirs {
@@ -1835,6 +1840,22 @@ impl ImageBrowser {
         }
         let files = self.filtered_files();
         if files.is_empty() {
+            if let Some(err) = self.scan_error.clone() {
+                let mut retry = false;
+                ui.centered_and_justified(|ui| {
+                    ui.vertical_centered(|ui| {
+                        ui.label(egui::RichText::new(err).size(15.0).color(light::DANGER));
+                        ui.add_space(8.0);
+                        if ui.button("重试").clicked() {
+                            retry = true;
+                        }
+                    });
+                });
+                if retry {
+                    self.refresh_dir();
+                }
+                return;
+            }
             ui.centered_and_justified(|ui| {
                 let msg = if self.filter.trim().is_empty() {
                     "这个文件夹里没有图片"
