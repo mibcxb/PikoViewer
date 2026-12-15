@@ -2988,19 +2988,25 @@ impl eframe::App for ImageBrowser {
                         .id_salt("tree_scroll")
                         .auto_shrink([false, false])
                         .max_height(tree_h);
-                    if let Some(off) = self.tree_scroll_offset.take() {
+                    let applying = self.tree_scroll_offset.take();
+                    if let Some(off) = applying {
                         area = area.vertical_scroll_offset(off);
                     }
                     area.show(ui, |ui| {
                         ui.set_min_width(ui.available_width());
                         self.tree_sidebar(ui);
                     });
-                    if let Some(y) = self.tree_scroll_y.take() {
-                        let desired = (y - tree_h * 0.5 + 14.0).max(0.0);
-                        self.tree_scroll_offset = Some(desired);
-                        ui.ctx().request_repaint();
-                    } else if self.tree_scroll_offset.is_none() && self.tree_scroll_to > 0 {
+                    if applying.is_some() && self.tree_scroll_to > 0 {
                         self.tree_scroll_to -= 1;
+                    }
+                    if self.tree_scroll_to > 0 {
+                        if let Some(y) = self.tree_scroll_y.take() {
+                            let desired = (y - tree_h * 0.5 + 14.0).max(0.0);
+                            self.tree_scroll_offset = Some(desired);
+                            ui.ctx().request_repaint();
+                        }
+                    } else {
+                        self.tree_scroll_y = None;
                     }
                     if show_preview {
                         ui.add_space(4.0);
