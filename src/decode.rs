@@ -159,7 +159,50 @@ pub(crate) fn exif_summary(path: &Path) -> Option<String> {
     }
 }
 
+pub(crate) fn render_svg(bytes: &[u8]) -> Option<DynamicImage> {
+    let tree = resvg::usvg::Tree::from_data(bytes, &resvg::usvg::Options::default()).ok()?;
+    let size = tree.size();
+    let (w, h) = (size.width(), size.height());
+    if !w.is_finite() || !h.is_finite() || w <= 0.0 || h <= 0.0 {
+        return None;
+    }
+    let scale = (MAX_TEXTURE_EDGE as f32 / w.max(h)).min(1.0);
+    let tw = ((w * scale).round() as u32).max(1);
+    let th = ((h * scale).round() as u32).max(1);
+    if !dimensions_allowed(tw, th) {
+        return None;
+    }
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(tw, th)?;
+    let ts = resvg::tiny_skia::Transform::from_scale(tw as f32 / w, th as f32 / h);
+    resvg::render(&tree, ts, &mut pixmap.as_mut());
+    let mut rgba = pixmap.data().to_vec();
+    // tiny-skia outputs premultiplied RGBA; image::RgbaImage expects straight alpha.
+    for px in rgba.chunks_exact_mut(4) {
+        let a = px[3] as u32;
+        if a > 0 && a < 255 {
+            for c in &mut px[..3] {
+                *c = ((*c as u32 * 255 + a / 2) / a).min(255) as u8;
+            }
+        }
+    }
+    let img = image::RgbaImage::from_raw(tw, th, rgba)?;
+    Some(DynamicImage::ImageRgba8(img))
+}
+
 pub(crate) fn load_image_from_path(path: &Path, archive: &ArchiveService) -> Option<DynamicImage> {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+    if ext == "svg" {
+        let bytes = if is_archive_entry(path) {
+            archive.read_entry_bytes_of_path(path)?
+        } else {
+            std::fs::read(io_path(path)).ok()?
+        };
+        return render_svg(&bytes);
+    }
     let (img, orientation) = if is_archive_entry(path) {
         let bytes = archive.read_entry_bytes_of_path(path)?;
         let mut cur = Cursor::new(bytes.as_slice());
@@ -482,6 +525,16 @@ mod tests {
         assert!(is_animated_webp_bytes(&webp));
         webp[20] = 0;
         assert!(!is_animated_webp_bytes(&webp));
+    }
+
+    #[test]
+    fn renders_svg_to_rgba_image() {
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="8"><rect width="10" height="8" fill="#ff0000"/></svg>"##;
+        let img = render_svg(svg).unwrap();
+        assert_eq!((img.width(), img.height()), (10, 8));
+        let rgba = img.to_rgba8();
+        assert_eq!(rgba.get_pixel(1, 1).0, [255, 0, 0, 255]);
+        assert!(render_svg(b"not svg").is_none());
     }
 
     #[test]

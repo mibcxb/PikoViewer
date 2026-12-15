@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::fs_scan::home_dir;
-use crate::model::{GridSize, SortType};
+use crate::model::{GridSize, SortType, ThemePref};
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub(crate) struct Settings {
@@ -18,6 +18,8 @@ pub(crate) struct Settings {
     pub(crate) grid_size: GridSize,
     #[serde(default)]
     pub(crate) sort_desc: bool,
+    #[serde(default)]
+    pub(crate) theme: ThemePref,
     #[serde(default = "default_true")]
     pub(crate) preview_bar: bool,
     #[serde(default)]
@@ -45,6 +47,7 @@ impl Default for Settings {
             sort_type: SortType::FileName,
             grid_size: GridSize::Middle,
             sort_desc: false,
+            theme: ThemePref::Light,
             preview_bar: true,
             show_unsupported: false,
             window: None,
@@ -122,6 +125,7 @@ mod tests {
         assert_eq!(back.sort_type, SortType::FileName);
         assert_eq!(back.grid_size, GridSize::Middle);
         assert!(!back.sort_desc);
+        assert_eq!(back.theme, ThemePref::Light);
         assert!(back.preview_bar);
         assert!(!back.show_unsupported);
         assert_eq!(back.slide_interval_ms, 3000);

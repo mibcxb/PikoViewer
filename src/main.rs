@@ -17,7 +17,7 @@ use paths::{
 };
 
 mod model;
-use model::{GifAnim, GridSize, SortType, Work, WorkResult};
+use model::{GifAnim, GridSize, SortType, ThemePref, Work, WorkResult};
 
 mod media;
 use media::video::{VideoCmd, VideoEvent, VideoUiState, format_ts, video_worker};
@@ -42,7 +42,7 @@ use thumbnail::{
 };
 
 mod ui;
-use ui::tokens::{dark, light};
+use ui::tokens::{dark, pal};
 
 mod config;
 use config::Settings;
@@ -176,11 +176,18 @@ struct ImageBrowser {
     window_pos_checked: bool,
     settings_saved_at: Instant,
     settings_dirty: bool,
+    theme_dark: bool,
 }
 
 impl ImageBrowser {
     fn new(cc: &eframe::CreationContext, settings: Settings) -> Self {
         let ctx = &cc.egui_ctx;
+        let theme_dark = match settings.theme {
+            ThemePref::Light => false,
+            ThemePref::Dark => true,
+            ThemePref::System => matches!(ctx.system_theme(), Some(egui::Theme::Dark)),
+        };
+        ui::tokens::set_dark(theme_dark);
         ui::theme::install_fonts(ctx);
         ui::theme::install_theme(ctx);
         let icons = ui::theme::install_icons(ctx);
@@ -323,6 +330,7 @@ impl ImageBrowser {
             window_pos_checked: false,
             settings_saved_at: Instant::now(),
             settings_dirty: false,
+            theme_dark,
         };
         b.rebuild_drives();
         b.refresh_dir();
@@ -1267,6 +1275,22 @@ impl ImageBrowser {
                 .resizable(false)
                 .open(&mut open)
                 .show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label("主题");
+                        for (label, t) in [
+                            ("浅色", ThemePref::Light),
+                            ("深色", ThemePref::Dark),
+                            ("跟随系统", ThemePref::System),
+                        ] {
+                            if ui
+                                .selectable_label(self.settings.theme == t, label)
+                                .clicked()
+                            {
+                                self.settings.theme = t;
+                                ui.ctx().request_repaint();
+                            }
+                        }
+                    });
                     ui.checkbox(&mut self.recursive_search, "搜索包含子文件夹");
                     if ui
                         .checkbox(&mut self.settings.show_unsupported, "显示不支持的文件")
@@ -1327,7 +1351,7 @@ impl ImageBrowser {
         egui::Panel::top("toolbar")
             .frame(
                 egui::Frame::default()
-                    .fill(light::SURFACE)
+                    .fill(pal().surface)
                     .inner_margin(egui::Margin::symmetric(12, 8)),
             )
             .show(ui, |ui| {
@@ -1335,7 +1359,7 @@ impl ImageBrowser {
                     if ui
                         .add(
                             egui::Button::new(
-                                egui::RichText::new("↑").size(15.0).color(light::TEXT),
+                                egui::RichText::new("↑").size(15.0).color(pal().text),
                             )
                             .frame(false)
                             .min_size(Vec2::splat(30.0)),
@@ -1352,7 +1376,7 @@ impl ImageBrowser {
                     let parts = self.path_components();
                     for (i, p) in parts.iter().enumerate() {
                         if i > 0 {
-                            ui.label(egui::RichText::new("/").color(light::TEXT_MUTED).size(13.0));
+                            ui.label(egui::RichText::new("/").color(pal().text_muted).size(13.0));
                         }
                         let is_sel = self.current_dir == *p;
                         let label = {
@@ -1374,9 +1398,9 @@ impl ImageBrowser {
                             .add(
                                 egui::Button::new(egui::RichText::new(label).size(13.0).color(
                                     if is_sel {
-                                        light::ACCENT_TEXT
+                                        pal().accent_text
                                     } else {
-                                        light::TEXT_2
+                                        pal().text_2
                                     },
                                 ))
                                 .frame(false),
@@ -1470,10 +1494,10 @@ impl ImageBrowser {
         let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, row_h), Sense::click());
         let painter = ui.painter_at(rect);
         if resp.hovered() {
-            painter.rect_filled(rect, 6.0, light::HOVER);
+            painter.rect_filled(rect, 6.0, pal().hover);
         }
         let c = egui::pos2(rect.left() + 16.0, rect.center().y);
-        let stroke = egui::Stroke::new(1.5, light::TEXT_2);
+        let stroke = egui::Stroke::new(1.5, pal().text_2);
         if expanded {
             painter.line_segment(
                 [egui::pos2(c.x - 4.0, c.y - 2.0), egui::pos2(c.x, c.y + 2.0)],
@@ -1498,7 +1522,7 @@ impl ImageBrowser {
             Align2::LEFT_CENTER,
             label,
             FontId::proportional(12.0),
-            light::TEXT_2,
+            pal().text_2,
         );
         resp.on_hover_text(label).clicked()
     }
@@ -1521,9 +1545,9 @@ impl ImageBrowser {
         let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, row_h), Sense::click());
         let painter = ui.painter_at(rect);
         if selected {
-            painter.rect_filled(rect, 6.0, light::SELECTION_BG);
+            painter.rect_filled(rect, 6.0, pal().selection_bg);
         } else if resp.hovered() {
-            painter.rect_filled(rect, 6.0, light::HOVER);
+            painter.rect_filled(rect, 6.0, pal().hover);
         }
         let indent = 8.0 + depth as f32 * 14.0;
         let chev_rect = egui::Rect::from_min_size(
@@ -1536,9 +1560,9 @@ impl ImageBrowser {
             let stroke = egui::Stroke::new(
                 1.5,
                 if selected {
-                    light::ACCENT_TEXT
+                    pal().accent_text
                 } else {
-                    light::TEXT_2
+                    pal().text_2
                 },
             );
             if expanded {
@@ -1575,7 +1599,7 @@ impl ImageBrowser {
                 t.tex.id(),
                 r,
                 egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                if selected { light::ACCENT } else { tint },
+                if selected { pal().accent } else { tint },
             );
         }
         let text_x = icon_x + 22.0;
@@ -1587,9 +1611,9 @@ impl ImageBrowser {
             shown,
             FontId::proportional(13.0),
             if selected {
-                light::ACCENT_TEXT
+                pal().accent_text
             } else {
-                light::TEXT
+                pal().text
             },
         );
         if selected {
@@ -1599,7 +1623,7 @@ impl ImageBrowser {
                     Vec2::new(2.0, 16.0),
                 ),
                 1.0,
-                light::ACCENT,
+                pal().accent,
             );
         }
         let row_clicked = resp.clicked();
@@ -1640,7 +1664,7 @@ impl ImageBrowser {
                         false,
                         selected,
                         icon,
-                        Color32::from_rgb(100, 116, 139),
+                        pal().text_muted,
                     );
                     if clicked {
                         go = Some(path);
@@ -1712,7 +1736,7 @@ impl ImageBrowser {
             expanded,
             selected,
             icon,
-            Color32::from_rgb(100, 116, 139),
+            pal().text_muted,
         );
         if chev {
             *toggle = Some((path.to_path_buf(), !expanded));
@@ -1741,7 +1765,7 @@ impl ImageBrowser {
             Align2::LEFT_CENTER,
             "加载中…",
             FontId::proportional(12.0),
-            light::TEXT_MUTED,
+            pal().text_muted,
         );
     }
 
@@ -1798,19 +1822,19 @@ impl ImageBrowser {
         let (rect, resp) = ui.allocate_exact_size(Vec2::new(cell_w, cell_h), Sense::click());
         let painter = ui.painter_at(rect);
         if selected {
-            painter.rect_filled(rect, 10.0, light::SELECTION_BG);
+            painter.rect_filled(rect, 10.0, pal().selection_bg);
             painter.rect_stroke(
                 rect,
                 10.0,
-                egui::Stroke::new(2.0, light::ACCENT),
+                egui::Stroke::new(2.0, pal().accent),
                 egui::StrokeKind::Inside,
             );
         } else if resp.hovered() {
-            painter.rect_filled(rect, 10.0, light::HOVER);
+            painter.rect_filled(rect, 10.0, pal().hover);
         }
         let img_rect =
             egui::Rect::from_min_size(rect.min + egui::vec2(10.0, 8.0), Vec2::new(tw, img_h));
-        painter.rect_filled(img_rect, 8.0, light::SURFACE_2);
+        painter.rect_filled(img_rect, 8.0, pal().surface_2);
         let ext = f
             .extension()
             .and_then(|e| e.to_str())
@@ -1829,13 +1853,13 @@ impl ImageBrowser {
                         tex_id,
                         r,
                         egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                        Color32::from_rgb(148, 163, 184),
+                        pal().text_muted,
                     );
                 }
             }
         } else if is_archive_ext(f) {
             let box_rect = egui::Rect::from_center_size(img_rect.center(), Vec2::new(48.0, 42.0));
-            painter.rect_filled(box_rect, 8.0, light::BORDER);
+            painter.rect_filled(box_rect, 8.0, pal().border);
             painter.text(
                 box_rect.center(),
                 Align2::CENTER_CENTER,
@@ -1845,17 +1869,17 @@ impl ImageBrowser {
                     &short_ext
                 },
                 FontId::proportional(13.0),
-                light::TEXT_2,
+                pal().text_2,
             );
         } else if !is_media_ext(f) {
             let box_rect = egui::Rect::from_center_size(img_rect.center(), Vec2::new(48.0, 42.0));
-            painter.rect_filled(box_rect, 8.0, light::BORDER);
+            painter.rect_filled(box_rect, 8.0, pal().border);
             painter.text(
                 box_rect.center(),
                 Align2::CENTER_CENTER,
                 "不支持",
                 FontId::proportional(11.0),
-                light::TEXT_2,
+                pal().text_2,
             );
         } else if let Some(t) = &tex {
             let ts = t.resolution_vec2();
@@ -1878,7 +1902,7 @@ impl ImageBrowser {
                 Align2::CENTER_CENTER,
                 "无法预览",
                 FontId::proportional(11.0),
-                light::DANGER,
+                pal().danger,
             );
         } else {
             painter.text(
@@ -1886,7 +1910,7 @@ impl ImageBrowser {
                 Align2::CENTER_CENTER,
                 "…",
                 FontId::proportional(18.0),
-                light::TEXT_MUTED,
+                pal().text_muted,
             );
         }
         if !is_dir && !is_archive_ext(f) && !short_ext.is_empty() {
@@ -1915,9 +1939,9 @@ impl ImageBrowser {
             short,
             FontId::proportional(12.0),
             if selected {
-                light::ACCENT_TEXT
+                pal().accent_text
             } else {
-                light::TEXT
+                pal().text
             },
         );
 
@@ -1950,7 +1974,7 @@ impl ImageBrowser {
                 ui.label(
                     egui::RichText::new("正在读取…")
                         .size(13.0)
-                        .color(light::TEXT_2),
+                        .color(pal().text_2),
                 );
             });
             return;
@@ -1961,7 +1985,7 @@ impl ImageBrowser {
                 let mut retry = false;
                 ui.centered_and_justified(|ui| {
                     ui.vertical_centered(|ui| {
-                        ui.label(egui::RichText::new(err).size(15.0).color(light::DANGER));
+                        ui.label(egui::RichText::new(err).size(15.0).color(pal().danger));
                         ui.add_space(8.0);
                         if ui.button("重试").clicked() {
                             retry = true;
@@ -1979,7 +2003,7 @@ impl ImageBrowser {
                 } else {
                     "没有匹配的文件"
                 };
-                ui.label(egui::RichText::new(msg).size(15.0).color(light::TEXT_2));
+                ui.label(egui::RichText::new(msg).size(15.0).color(pal().text_2));
             });
             return;
         }
@@ -2027,7 +2051,7 @@ impl ImageBrowser {
         let w = ui.available_width();
         let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, img_h), Sense::click());
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 8.0, light::SURFACE_2);
+        painter.rect_filled(rect, 8.0, pal().surface_2);
         if let Some(sel) = &sel {
             let is_dir = self.view_dirs.contains(sel);
             let is_archive = is_archive_ext(sel);
@@ -2043,9 +2067,9 @@ impl ImageBrowser {
                             r,
                             egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
                             if is_dir {
-                                Color32::from_rgb(59, 130, 246)
+                                pal().accent
                             } else {
-                                light::TEXT_MUTED
+                                pal().text_muted
                             },
                         );
                     }
@@ -2078,7 +2102,7 @@ impl ImageBrowser {
                         Align2::CENTER_CENTER,
                         "不支持预览此文件",
                         FontId::proportional(12.0),
-                        light::TEXT_MUTED,
+                        pal().text_muted,
                     );
                 } else {
                     if !is_video_ext(sel) && !self.preview_pending.contains_key(sel) {
@@ -2092,7 +2116,7 @@ impl ImageBrowser {
                         Align2::CENTER_CENTER,
                         "正在加载…",
                         FontId::proportional(12.0),
-                        light::TEXT_MUTED,
+                        pal().text_muted,
                     );
                 }
                 if is_video_ext(sel) {
@@ -2108,7 +2132,7 @@ impl ImageBrowser {
                 Align2::CENTER_CENTER,
                 "选择一张图片查看预览",
                 FontId::proportional(12.0),
-                light::TEXT_MUTED,
+                pal().text_muted,
             );
         }
         ui.add_space(6.0);
@@ -2129,7 +2153,7 @@ impl ImageBrowser {
                             egui::RichText::new(fname)
                                 .size(14.0)
                                 .strong()
-                                .color(light::TEXT),
+                                .color(pal().text),
                         )
                         .truncate(),
                     );
@@ -2168,22 +2192,22 @@ impl ImageBrowser {
                         ui.label(
                             egui::RichText::new(parts.join("  ·  "))
                                 .size(12.0)
-                                .color(light::TEXT_2),
+                                .color(pal().text_2),
                         );
                     }
                     if let Some(exif) = crate::decode::exif_summary(sel) {
                         ui.add_space(2.0);
-                        ui.label(egui::RichText::new(exif).size(11.5).color(light::TEXT_2));
+                        ui.label(egui::RichText::new(exif).size(11.5).color(pal().text_2));
                     }
                     if let Some(hint) = crate::decode::image_extra_hint(sel) {
                         ui.add_space(2.0);
-                        ui.label(egui::RichText::new(hint).size(11.5).color(light::TEXT_2));
+                        ui.label(egui::RichText::new(hint).size(11.5).color(pal().text_2));
                     }
                 } else {
                     ui.label(
                         egui::RichText::new("单击缩略图查看预览与信息，双击进入查看器。")
                             .size(12.0)
-                            .color(light::TEXT_2),
+                            .color(pal().text_2),
                     );
                 }
             });
@@ -2986,7 +3010,7 @@ impl ImageBrowser {
                             painter.rect_stroke(
                                 rect,
                                 6.0,
-                                egui::Stroke::new(2.0, light::ACCENT),
+                                egui::Stroke::new(2.0, pal().accent),
                                 egui::StrokeKind::Inside,
                             );
                         }
@@ -3011,6 +3035,17 @@ impl Drop for ImageBrowser {
 impl eframe::App for ImageBrowser {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        let want_dark = match self.settings.theme {
+            ThemePref::Light => false,
+            ThemePref::Dark => true,
+            ThemePref::System => matches!(ctx.system_theme(), Some(egui::Theme::Dark)),
+        };
+        if want_dark != self.theme_dark {
+            self.theme_dark = want_dark;
+            ui::tokens::set_dark(want_dark);
+            ui::theme::install_theme(&ctx);
+            ctx.request_repaint();
+        }
         let win = ctx.content_rect();
         if self.smoke.is_none() {
             let new_size = [win.width(), win.height()];
@@ -3313,7 +3348,7 @@ impl eframe::App for ImageBrowser {
                 .max_size(400.0)
                 .frame(
                     egui::Frame::default()
-                        .fill(light::SURFACE)
+                        .fill(pal().surface)
                         .inner_margin(egui::Margin::symmetric(10, 8)),
                 )
                 .show(ui, |ui| {
@@ -3382,7 +3417,7 @@ impl eframe::App for ImageBrowser {
                 egui::Panel::bottom("footer")
                     .frame(
                         egui::Frame::default()
-                            .fill(light::SURFACE_2)
+                            .fill(pal().surface_2)
                             .inner_margin(egui::Margin::symmetric(12, 5)),
                     )
                     .show(ui, |ui| {
@@ -3400,7 +3435,7 @@ impl eframe::App for ImageBrowser {
                             } else {
                                 format!("{} 个项目", total)
                             };
-                            ui.label(egui::RichText::new(text).size(12.0).color(light::TEXT_2));
+                            ui.label(egui::RichText::new(text).size(12.0).color(pal().text_2));
                             if !self.filter.trim().is_empty() {
                                 ui.separator();
                                 ui.label(
@@ -3410,7 +3445,7 @@ impl eframe::App for ImageBrowser {
                                         self.filtered_files().len()
                                     ))
                                     .size(12.0)
-                                    .color(light::TEXT_2),
+                                    .color(pal().text_2),
                                 );
                             }
                             if self.hidden_unsupported > 0 {
@@ -3422,7 +3457,7 @@ impl eframe::App for ImageBrowser {
                                             self.hidden_unsupported
                                         ))
                                         .size(12.0)
-                                        .color(light::TEXT_2),
+                                        .color(pal().text_2),
                                     )
                                     .frame(false),
                                 );

@@ -5,7 +5,7 @@ use std::fs;
 
 use egui::{Color32, FontFamily, TextureHandle, Vec2};
 
-use crate::ui::tokens::{RADIUS_CONTROL, SPACE_2, SPACE_3, light};
+use crate::ui::tokens::{RADIUS_CONTROL, SPACE_2, SPACE_3, is_dark, pal};
 
 pub(crate) const ICON_NAMES: [&str; 18] = [
     "ic_folder_upward",
@@ -81,20 +81,25 @@ pub(crate) fn install_fonts(ctx: &egui::Context) {
 }
 
 pub(crate) fn install_theme(ctx: &egui::Context) {
-    let accent = light::ACCENT;
-    let fg = light::TEXT;
-    let border = light::BORDER;
-    let bg = light::BG;
-    let white = light::SURFACE;
+    let p = pal();
+    let accent = p.accent;
+    let fg = p.text;
+    let border = p.border;
+    let bg = p.bg;
+    let white = p.surface;
 
-    let mut v = egui::Visuals::light();
+    let mut v = if is_dark() {
+        egui::Visuals::dark()
+    } else {
+        egui::Visuals::light()
+    };
     v.window_fill = bg;
     v.panel_fill = bg;
-    v.faint_bg_color = light::SURFACE_2;
+    v.faint_bg_color = p.surface_2;
     v.extreme_bg_color = white;
     v.selection.bg_fill = accent;
-    v.selection.stroke = egui::Stroke::new(1.0_f32, light::ACCENT_HOVER);
-    v.hyperlink_color = light::ACCENT_TEXT;
+    v.selection.stroke = egui::Stroke::new(1.0_f32, p.accent_hover);
+    v.hyperlink_color = p.accent_text;
 
     let w = |state: &mut egui::style::WidgetVisuals| {
         state.weak_bg_fill = white;
@@ -105,10 +110,10 @@ pub(crate) fn install_theme(ctx: &egui::Context) {
     };
     w(&mut v.widgets.noninteractive);
     w(&mut v.widgets.inactive);
-    v.widgets.hovered.weak_bg_fill = light::HOVER;
-    v.widgets.hovered.bg_fill = light::HOVER;
+    v.widgets.hovered.weak_bg_fill = p.hover;
+    v.widgets.hovered.bg_fill = p.hover;
     v.widgets.hovered.fg_stroke = egui::Stroke::new(1.0_f32, fg);
-    v.widgets.hovered.bg_stroke = egui::Stroke::new(1.0_f32, light::BORDER_STRONG);
+    v.widgets.hovered.bg_stroke = egui::Stroke::new(1.0_f32, p.border_strong);
     v.widgets.hovered.corner_radius = egui::CornerRadius::same(RADIUS_CONTROL);
     v.widgets.active.weak_bg_fill = accent;
     v.widgets.active.bg_fill = accent;

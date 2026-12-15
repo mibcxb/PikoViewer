@@ -13,7 +13,7 @@ pub(crate) fn is_image_ext(path: &Path) -> bool {
         .to_lowercase();
     matches!(
         ext.as_str(),
-        "jpg" | "jpeg" | "png" | "apng" | "gif" | "bmp" | "webp" | "tiff" | "tif"
+        "jpg" | "jpeg" | "png" | "apng" | "gif" | "bmp" | "webp" | "tiff" | "tif" | "ico" | "svg"
     )
 }
 

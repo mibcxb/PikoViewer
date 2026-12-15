@@ -16,6 +16,14 @@ pub(crate) enum SortType {
     FileType,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub(crate) enum ThemePref {
+    #[default]
+    Light,
+    Dark,
+    System,
+}
+
 #[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
 pub(crate) enum GridSize {
     Small,

@@ -41,6 +41,89 @@ pub(crate) mod dark {
     pub(crate) const FOCUS: Color32 = Color32::from_rgb(0x60, 0xA5, 0xFA);
 }
 
+/// Runtime UI palette switchable between light and dark browser themes.
+#[derive(Clone, Copy)]
+pub(crate) struct Palette {
+    pub(crate) bg: egui::Color32,
+    pub(crate) surface: egui::Color32,
+    pub(crate) surface_2: egui::Color32,
+    pub(crate) hover: egui::Color32,
+    pub(crate) border: egui::Color32,
+    pub(crate) border_strong: egui::Color32,
+    pub(crate) text: egui::Color32,
+    pub(crate) text_2: egui::Color32,
+    pub(crate) text_muted: egui::Color32,
+    pub(crate) accent: egui::Color32,
+    pub(crate) accent_text: egui::Color32,
+    pub(crate) accent_hover: egui::Color32,
+    pub(crate) selection_bg: egui::Color32,
+    pub(crate) focus: egui::Color32,
+    pub(crate) disabled: egui::Color32,
+    pub(crate) scrollbar: egui::Color32,
+    pub(crate) danger: egui::Color32,
+    pub(crate) warning: egui::Color32,
+}
+
+const LIGHT_PALETTE: Palette = Palette {
+    bg: light::BG,
+    surface: light::SURFACE,
+    surface_2: light::SURFACE_2,
+    hover: light::HOVER,
+    border: light::BORDER,
+    border_strong: light::BORDER_STRONG,
+    text: light::TEXT,
+    text_2: light::TEXT_2,
+    text_muted: light::TEXT_MUTED,
+    accent: light::ACCENT,
+    accent_text: light::ACCENT_TEXT,
+    accent_hover: light::ACCENT_HOVER,
+    selection_bg: light::SELECTION_BG,
+    focus: light::FOCUS,
+    disabled: light::DISABLED,
+    scrollbar: light::SCROLLBAR,
+    danger: light::DANGER,
+    warning: light::WARNING,
+};
+
+const DARK_PALETTE: Palette = Palette {
+    bg: dark::CANVAS,
+    surface: dark::PANEL,
+    surface_2: egui::Color32::from_rgb(0x11, 0x13, 0x16),
+    hover: egui::Color32::from_rgb(0x22, 0x27, 0x2E),
+    border: dark::BORDER,
+    border_strong: egui::Color32::from_rgb(0x3A, 0x40, 0x48),
+    text: dark::TEXT,
+    text_2: dark::TEXT_2,
+    text_muted: dark::TEXT_MUTED,
+    accent: dark::ACCENT,
+    accent_text: dark::ACCENT_TEXT,
+    accent_hover: egui::Color32::from_rgb(0x38, 0x9B, 0xFF),
+    selection_bg: egui::Color32::from_rgb(0x1E, 0x3A, 0x5F),
+    focus: dark::FOCUS,
+    disabled: egui::Color32::from_rgb(0x55, 0x5B, 0x63),
+    scrollbar: egui::Color32::from_rgb(0x3A, 0x40, 0x48),
+    danger: egui::Color32::from_rgb(0xF8, 0x71, 0x71),
+    warning: egui::Color32::from_rgb(0xFB, 0xBF, 0x24),
+};
+
+static DARK_MODE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn set_dark(dark: bool) {
+    DARK_MODE.store(dark, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub(crate) fn is_dark() -> bool {
+    DARK_MODE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub(crate) fn pal() -> &'static Palette {
+    if is_dark() {
+        &DARK_PALETTE
+    } else {
+        &LIGHT_PALETTE
+    }
+}
+
 pub(crate) const SPACE_1: f32 = 4.0;
 pub(crate) const SPACE_2: f32 = 8.0;
 pub(crate) const SPACE_3: f32 = 12.0;
