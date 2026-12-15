@@ -163,7 +163,6 @@ struct ImageBrowser {
     tree_scroll_offset: Option<f32>,
     dbg_zoom: f32,
     dbg_avail: Vec2,
-    last_activity: Instant,
 }
 
 impl ImageBrowser {
@@ -288,7 +287,6 @@ impl ImageBrowser {
             tree_scroll_offset: None,
             dbg_zoom: 1.0,
             dbg_avail: Vec2::ZERO,
-            last_activity: Instant::now(),
         };
         b.rebuild_drives();
         b.refresh_dir();
@@ -875,7 +873,6 @@ impl ImageBrowser {
     fn open_viewer(&mut self, p: PathBuf) {
         self.view_image = Some(p.clone());
         self.selected = Some(p);
-        self.last_activity = Instant::now();
         self.zoom = 1.0;
         self.pan = Vec2::ZERO;
         self.rotation = 0;
@@ -1137,7 +1134,6 @@ impl ImageBrowser {
                 .resizable(false)
                 .open(&mut open)
                 .show(ctx, |ui| {
-                    ui.checkbox(&mut self.settings.filmstrip, "查看时显示底部胶片条");
                     ui.checkbox(&mut self.recursive_search, "搜索包含子文件夹");
                     ui.add(
                         egui::Slider::new(&mut self.settings.slide_interval_ms, 500..=15000)
@@ -1169,7 +1165,7 @@ impl ImageBrowser {
                         "+ / -  缩放   0 适应   1 原始像素",
                         "滚轮  光标锚点缩放   拖拽  平移",
                         "R 旋转   H 水平翻转   V 垂直翻转",
-                        "空格  幻灯片   T 胶片条   I 信息",
+                        "空格  幻灯片   I 信息",
                         "Ctrl+A 全选   Delete 删除   F2 重命名",
                         "Backspace 上级目录   F5 刷新",
                         "? 快捷键帮助",
@@ -2305,14 +2301,7 @@ impl ImageBrowser {
         .on_hover_text(tip)
     }
 
-    fn viewer_chrome_visible(&self) -> bool {
-        self.last_activity.elapsed() < Duration::from_millis(2200)
-    }
-
     fn viewer_controls(&mut self, ui: &mut egui::Ui) {
-        if !self.viewer_chrome_visible() {
-            return;
-        }
         let Some(path) = self.view_image.clone() else {
             return;
         };
@@ -2420,9 +2409,6 @@ impl ImageBrowser {
             if Self::dark_button(ui, "信息", "EXIF / 文件信息 (I)").clicked() {
                 self.show_info = !self.show_info;
             }
-            if Self::dark_button(ui, "胶片条", "显示/隐藏胶片条 (T)").clicked() {
-                self.settings.filmstrip = !self.settings.filmstrip;
-            }
         });
     }
 
@@ -2430,7 +2416,7 @@ impl ImageBrowser {
         let meta = image::image_dimensions(path).ok();
         let size = fs::metadata(path).ok().map(|m| m.len());
         let exif_text = crate::decode::exif_summary(path);
-        let top = if self.settings.filmstrip { 132.0 } else { 20.0 };
+        let top = 132.0;
         egui::Area::new(egui::Id::unique("viewer_info"))
             .anchor(Align2::LEFT_TOP, egui::vec2(20.0, top))
             .order(egui::Order::Foreground)
@@ -2829,15 +2815,6 @@ impl eframe::App for ImageBrowser {
 
         let single = self.view_image.is_some();
         if single {
-            let active = ctx.input(|i| {
-                i.pointer.delta() != Vec2::ZERO
-                    || i.pointer.any_click()
-                    || !i.keys_down.is_empty()
-                    || i.smooth_scroll_delta != Vec2::ZERO
-            });
-            if active {
-                self.last_activity = Instant::now();
-            }
             if ctx.input(|i| i.key_pressed(Key::Escape)) {
                 if self.fullscreen {
                     self.toggle_fullscreen(&ctx);
@@ -2871,9 +2848,6 @@ impl eframe::App for ImageBrowser {
             if ctx.input(|i| i.key_pressed(Key::V)) {
                 self.flip_v = !self.flip_v;
             }
-            if ctx.input(|i| i.key_pressed(Key::T)) {
-                self.settings.filmstrip = !self.settings.filmstrip;
-            }
             if ctx.input(|i| i.key_pressed(Key::I)) {
                 self.show_info = !self.show_info;
             }
@@ -2899,11 +2873,6 @@ impl eframe::App for ImageBrowser {
                 } else {
                     ctx.request_repaint_after(interval.saturating_sub(now.duration_since(last)));
                 }
-            }
-            let elapsed = self.last_activity.elapsed();
-            let hide_after = Duration::from_millis(2200);
-            if elapsed < hide_after {
-                ctx.request_repaint_after(hide_after - elapsed);
             }
         } else if !ctx.egui_wants_keyboard_input() {
             let mods = ctx.input(|i| i.modifiers);
@@ -2988,9 +2957,7 @@ impl eframe::App for ImageBrowser {
         }
 
         if single {
-            if self.settings.filmstrip {
-                self.detail_strip(ui);
-            }
+            self.detail_strip(ui);
             egui::Panel::bottom("viewer_bar")
                 .exact_size(50.0)
                 .frame(
