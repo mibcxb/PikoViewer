@@ -228,6 +228,21 @@ pub(crate) fn list_fs_dir(dir: &Path) -> Result<(Vec<PathBuf>, HashSet<PathBuf>)
     Ok((files, dirs))
 }
 
+/// List child directories of `path` for the navigation tree (runs off the UI thread).
+pub(crate) fn list_subdirs(path: &Path) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = fs::read_dir(path)
+        .ok()
+        .map(|rd| {
+            rd.filter_map(|e| e.ok())
+                .map(|e| e.path())
+                .filter(|p| p.is_dir() && !hidden_or_system(p))
+                .collect()
+        })
+        .unwrap_or_default();
+    v.sort_by_key(|a| name_key(a));
+    v
+}
+
 pub(crate) fn name_key(p: &Path) -> String {
     p.file_name()
         .unwrap_or_default()
@@ -294,6 +309,20 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         assert!(list_fs_dir(&dir.path().join("missing")).is_err());
         assert!(list_fs_dir(dir.path()).is_ok());
+    }
+
+    #[test]
+    fn list_subdirs_sorts_and_skips_files() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("beta")).unwrap();
+        fs::create_dir(dir.path().join("Alpha")).unwrap();
+        fs::write(dir.path().join("file.jpg"), b"x").unwrap();
+        let subs = list_subdirs(dir.path());
+        let names: Vec<String> = subs
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().to_string())
+            .collect();
+        assert_eq!(names, ["Alpha", "beta"]);
     }
 
     #[test]

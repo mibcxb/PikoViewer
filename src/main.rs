@@ -27,8 +27,8 @@ use archive::ArchiveService;
 
 mod fs_scan;
 use fs_scan::{
-    ScanRequest, ScanResult, SearchRequest, SearchResult, hidden_or_system, home_dir, name_key,
-    sort_files, spawn_scan_worker, spawn_search_worker,
+    ScanRequest, ScanResult, SearchRequest, SearchResult, home_dir, list_subdirs, sort_files,
+    spawn_scan_worker, spawn_search_worker,
 };
 
 mod platform;
@@ -106,6 +106,10 @@ struct ImageBrowser {
     full: Option<(PathBuf, TextureHandle, (usize, usize))>,
     icons: ui::theme::Icons,
     subdirs: HashMap<PathBuf, Vec<PathBuf>>,
+    subdirs_loading: HashSet<PathBuf>,
+    tree_tx: XSender<(u64, PathBuf, Vec<PathBuf>)>,
+    tree_rx: XReceiver<(u64, PathBuf, Vec<PathBuf>)>,
+    tree_gen: u64,
     archive: ArchiveService,
     work_tx: XSender<Work>,
     work_rx: XReceiver<WorkResult>,
@@ -204,6 +208,8 @@ impl ImageBrowser {
         let (search_res_tx, search_res_rx) = unbounded();
         spawn_search_worker(search_req_rx, search_res_tx);
 
+        let (tree_tx, tree_rx) = unbounded();
+
         let (video_cmd_tx, video_cmd_rx) = unbounded();
         let (video_ev_tx, video_ev_rx) = unbounded();
         thread::Builder::new()
@@ -242,6 +248,10 @@ impl ImageBrowser {
             full: None,
             icons,
             subdirs: HashMap::new(),
+            subdirs_loading: HashSet::new(),
+            tree_tx,
+            tree_rx,
+            tree_gen: 0,
             archive,
             work_tx: req_tx,
             work_rx: res_rx,
@@ -347,6 +357,9 @@ impl ImageBrowser {
         self.search_generation += 1;
         self.last_search_key = (PathBuf::new(), String::new());
         self.watch_stamp = fs::metadata(&dir).ok().and_then(|m| m.modified().ok());
+        let cur = dir.clone();
+        self.subdirs.remove(&cur);
+        self.subdirs_loading.remove(&cur);
         let _ = self.scan_tx.send(ScanRequest {
             dir: dir.clone(),
             generation,
@@ -425,25 +438,30 @@ impl ImageBrowser {
     }
 
     fn subdirs_clear(&mut self) {
+        self.tree_gen += 1;
         self.subdirs.clear();
+        self.subdirs_loading.clear();
     }
 
-    fn subdirs_of(&mut self, path: &Path) -> Vec<PathBuf> {
-        if let Some(v) = self.subdirs.get(path) {
-            return v.clone();
+    fn request_subdirs(&mut self, path: &Path, ctx: &egui::Context) {
+        if self.subdirs.contains_key(path) || self.subdirs_loading.contains(path) {
+            return;
         }
-        let mut v: Vec<PathBuf> = fs::read_dir(path)
-            .ok()
-            .map(|rd| {
-                rd.filter_map(|e| e.ok())
-                    .map(|e| e.path())
-                    .filter(|p| p.is_dir() && !hidden_or_system(p))
-                    .collect()
-            })
-            .unwrap_or_default();
-        v.sort_by_key(|a| name_key(a));
-        self.subdirs.insert(path.to_path_buf(), v.clone());
-        v
+        self.subdirs_loading.insert(path.to_path_buf());
+        let p = path.to_path_buf();
+        let tx = self.tree_tx.clone();
+        let generation = self.tree_gen;
+        let ctx = ctx.clone();
+        let spawned = thread::Builder::new()
+            .name("tree-scan".into())
+            .spawn(move || {
+                let subs = list_subdirs(&p);
+                let _ = tx.send((generation, p, subs));
+                ctx.request_repaint();
+            });
+        if spawned.is_err() {
+            self.subdirs_loading.remove(path);
+        }
     }
 
     fn filtered_files(&self) -> Vec<PathBuf> {
@@ -697,6 +715,13 @@ impl ImageBrowser {
     }
 
     fn poll_worker(&mut self, ctx: &egui::Context) {
+        while let Ok((generation, path, subs)) = self.tree_rx.try_recv() {
+            if generation == self.tree_gen {
+                self.subdirs_loading.remove(&path);
+                self.subdirs.insert(path, subs);
+                ctx.request_repaint();
+            }
+        }
         while let Ok(sr) = self.search_rx.try_recv() {
             if sr.generation == self.search_generation {
                 self.view_files = sr.files;
@@ -789,6 +814,7 @@ impl ImageBrowser {
             }
         }
         if self.scanning
+            || !self.subdirs_loading.is_empty()
             || !self.thumb_pending.is_empty()
             || !self.full_pending.is_empty()
             || !self.preview_pending.is_empty()
@@ -1595,7 +1621,13 @@ impl ImageBrowser {
         if depth > 14 {
             return;
         }
-        let subs = self.subdirs_of(path);
+        let loaded = self.subdirs.contains_key(path);
+        if !loaded {
+            self.request_subdirs(path, ui.ctx());
+        }
+        let subs = self.subdirs.get(path).cloned().unwrap_or_default();
+        let loading = !loaded && self.subdirs_loading.contains(path);
+        let has_children = !loaded || !subs.is_empty();
         let name = path
             .file_name()
             .and_then(|s| s.to_str())
@@ -1619,7 +1651,7 @@ impl ImageBrowser {
             id,
             &name,
             depth,
-            !subs.is_empty(),
+            has_children,
             expanded,
             selected,
             icon,
@@ -1631,11 +1663,29 @@ impl ImageBrowser {
         if clicked {
             *go = Some(path.to_path_buf());
         }
-        if expanded && !subs.is_empty() {
-            for sub in subs {
-                self.tree_node(ui, &sub, depth + 1, go, toggle);
+        if expanded {
+            if loading {
+                self.tree_loading_row(ui, depth + 1);
+            } else {
+                for sub in subs {
+                    self.tree_node(ui, &sub, depth + 1, go, toggle);
+                }
             }
         }
+    }
+
+    fn tree_loading_row(&self, ui: &mut egui::Ui, depth: usize) {
+        let row_h = 24.0;
+        let w = ui.available_width().max(120.0);
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(w, row_h), Sense::hover());
+        let indent = 8.0 + depth as f32 * 14.0 + 20.0;
+        ui.painter().text(
+            egui::pos2(rect.left() + indent, rect.center().y),
+            Align2::LEFT_CENTER,
+            "加载中…",
+            FontId::proportional(12.0),
+            light::TEXT_MUTED,
+        );
     }
 
     fn path_components(&self) -> Vec<PathBuf> {
