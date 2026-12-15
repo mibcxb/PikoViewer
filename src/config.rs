@@ -18,6 +18,8 @@ pub(crate) struct Settings {
     pub(crate) grid_size: GridSize,
     #[serde(default = "default_true")]
     pub(crate) filmstrip: bool,
+    #[serde(default = "default_true")]
+    pub(crate) preview_bar: bool,
     #[serde(default)]
     pub(crate) window: Option<[f32; 2]>,
     #[serde(default = "default_interval")]
@@ -39,6 +41,7 @@ impl Default for Settings {
             sort_type: SortType::FileName,
             grid_size: GridSize::Middle,
             filmstrip: true,
+            preview_bar: true,
             window: None,
             slide_interval_ms: default_interval(),
         }
@@ -98,6 +101,7 @@ mod tests {
         assert_eq!(back.sort_type, SortType::FileName);
         assert_eq!(back.grid_size, GridSize::Middle);
         assert!(back.filmstrip);
+        assert!(back.preview_bar);
         assert_eq!(back.slide_interval_ms, 3000);
     }
 

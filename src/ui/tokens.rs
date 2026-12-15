@@ -5,22 +5,22 @@
 pub(crate) mod light {
     use egui::Color32;
 
-    pub(crate) const BG: Color32 = Color32::from_rgb(0xF5, 0xF6, 0xF8);
+    pub(crate) const BG: Color32 = Color32::from_rgb(0xF8, 0xFA, 0xFC);
     pub(crate) const SURFACE: Color32 = Color32::WHITE;
-    pub(crate) const SURFACE_2: Color32 = Color32::from_rgb(0xEE, 0xF0, 0xF3);
-    pub(crate) const HOVER: Color32 = Color32::from_rgb(0xEC, 0xF0, 0xF8);
-    pub(crate) const BORDER: Color32 = Color32::from_rgb(0xE2, 0xE5, 0xEA);
-    pub(crate) const BORDER_STRONG: Color32 = Color32::from_rgb(0xC9, 0xCE, 0xD6);
-    pub(crate) const TEXT: Color32 = Color32::from_rgb(0x1D, 0x21, 0x29);
-    pub(crate) const TEXT_2: Color32 = Color32::from_rgb(0x5C, 0x64, 0x70);
-    pub(crate) const TEXT_MUTED: Color32 = Color32::from_rgb(0x5F, 0x67, 0x73);
+    pub(crate) const SURFACE_2: Color32 = Color32::from_rgb(0xF1, 0xF5, 0xFD);
+    pub(crate) const HOVER: Color32 = Color32::from_rgb(0xEF, 0xF6, 0xFF);
+    pub(crate) const BORDER: Color32 = Color32::from_rgb(0xE4, 0xEC, 0xFC);
+    pub(crate) const BORDER_STRONG: Color32 = Color32::from_rgb(0xCB, 0xD5, 0xE1);
+    pub(crate) const TEXT: Color32 = Color32::from_rgb(0x0F, 0x17, 0x2A);
+    pub(crate) const TEXT_2: Color32 = Color32::from_rgb(0x47, 0x55, 0x69);
+    pub(crate) const TEXT_MUTED: Color32 = Color32::from_rgb(0x64, 0x74, 0x8B);
     pub(crate) const ACCENT: Color32 = Color32::from_rgb(0x3B, 0x82, 0xF6);
     pub(crate) const ACCENT_TEXT: Color32 = Color32::from_rgb(0x25, 0x63, 0xEB);
     pub(crate) const ACCENT_HOVER: Color32 = Color32::from_rgb(0x1D, 0x4E, 0xD8);
     pub(crate) const SELECTION_BG: Color32 = Color32::from_rgb(0xDB, 0xEA, 0xFE);
     pub(crate) const FOCUS: Color32 = Color32::from_rgb(0x25, 0x63, 0xEB);
-    pub(crate) const DISABLED: Color32 = Color32::from_rgb(0x9C, 0xA3, 0xAF);
-    pub(crate) const SCROLLBAR: Color32 = Color32::from_rgb(0xC7, 0xCB, 0xD1);
+    pub(crate) const DISABLED: Color32 = Color32::from_rgb(0x94, 0xA3, 0xB8);
+    pub(crate) const SCROLLBAR: Color32 = Color32::from_rgb(0xCB, 0xD5, 0xE1);
     pub(crate) const DANGER: Color32 = Color32::from_rgb(0xDC, 0x26, 0x26);
     pub(crate) const WARNING: Color32 = Color32::from_rgb(0xB4, 0x53, 0x09);
 }
