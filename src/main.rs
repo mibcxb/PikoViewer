@@ -161,6 +161,8 @@ struct ImageBrowser {
     tree_scroll_to: u8,
     tree_scroll_y: Option<f32>,
     tree_scroll_offset: Option<f32>,
+    dbg_zoom: f32,
+    dbg_avail: Vec2,
 }
 
 impl ImageBrowser {
@@ -283,6 +285,8 @@ impl ImageBrowser {
             tree_scroll_to: 2,
             tree_scroll_y: None,
             tree_scroll_offset: None,
+            dbg_zoom: 1.0,
+            dbg_avail: Vec2::ZERO,
         };
         b.rebuild_drives();
         b.refresh_dir();
@@ -2506,6 +2510,10 @@ impl ImageBrowser {
         let painter = ui.painter_at(avail);
         painter.rect_filled(avail, 0.0, dark::CANVAS);
 
+        if avail.size() != self.dbg_avail {
+            dbg_info!("viewer avail {:.1}x{:.1}", avail.width(), avail.height());
+            self.dbg_avail = avail.size();
+        }
         if resp.hovered() {
             let scroll = ctx.input_mut(|i| {
                 let d = i.smooth_scroll_delta.y;
@@ -2513,6 +2521,7 @@ impl ImageBrowser {
                 d
             });
             if scroll != 0.0 {
+                dbg_info!("viewer wheel scroll={:.3} zoom={:.4}", scroll, self.zoom);
                 let factor = (scroll * 0.0025).exp();
                 let old_zoom = self.zoom;
                 let new_zoom = (old_zoom * factor).clamp(0.05, 64.0);
@@ -2532,6 +2541,7 @@ impl ImageBrowser {
             self.pan += resp.drag_delta();
         }
         if resp.double_clicked() {
+            dbg_info!("viewer double click zoom={:.4}", self.zoom);
             if (self.zoom - 1.0).abs() < 0.01 && self.pan.length_sq() < 1.0 {
                 self.zoom = 1.0 / self.last_fit.max(0.001);
             } else {
@@ -2541,6 +2551,14 @@ impl ImageBrowser {
             self.pan = Vec2::ZERO;
         }
 
+        if (self.zoom - self.dbg_zoom).abs() > 1e-6 {
+            dbg_info!(
+                "viewer zoom changed {:.4} -> {:.4}",
+                self.dbg_zoom,
+                self.zoom
+            );
+            self.dbg_zoom = self.zoom;
+        }
         let loaded = match &self.full {
             Some((p, t, d)) if p == path => Some((t.clone(), *d)),
             _ => None,
@@ -2614,6 +2632,7 @@ impl ImageBrowser {
     fn detail_strip(&mut self, ui: &mut egui::Ui) {
         let files = self.media_files();
         egui::Panel::bottom("strip")
+            .exact_size(116.0)
             .frame(egui::Frame::default().fill(dark::PANEL))
             .show(ui, |ui| {
                 ui.add_space(6.0);
@@ -2627,7 +2646,7 @@ impl ImageBrowser {
                 let viewport_w = ui.available_width();
                 let mut area = egui::ScrollArea::horizontal()
                     .id_salt("strip_scroll")
-                    .auto_shrink([false, false]);
+                    .auto_shrink([false, true]);
                 if self.strip_last_image.as_ref() != self.view_image.as_ref() {
                     let off = (cur_idx as f32 * cell_w - viewport_w / 2.0 + cell_w / 2.0).max(0.0);
                     area = area.horizontal_scroll_offset(off);
