@@ -100,7 +100,7 @@ struct ImageBrowser {
     grid_size: GridSize,
     zoom: f32,
     last_fit: f32,
-    thumbs: HashMap<PathBuf, TextureHandle>,
+    thumbs: HashMap<PathBuf, (TextureHandle, (u64, u64))>,
     full: Option<(PathBuf, TextureHandle, (usize, usize))>,
     icons: ui::theme::Icons,
     subdirs: HashMap<PathBuf, Vec<PathBuf>>,
@@ -176,6 +176,16 @@ impl ImageBrowser {
         let (req_tx, req_rx) = unbounded();
         let (res_tx, res_rx) = unbounded();
         let db = ThumbDb::open(&db_path()).map(Arc::new);
+        if let Some(prune_db) = db.clone() {
+            let _ = thread::Builder::new()
+                .name("thumb-prune".into())
+                .spawn(move || {
+                    let removed = prune_db.prune_orphans();
+                    if removed > 0 {
+                        dbg_info!("thumb cache: pruned {} orphan rows", removed);
+                    }
+                });
+        }
         spawn_workers(req_rx, res_tx, 4, db.clone(), archive.clone());
 
         let (prev_tx, prev_rx) = unbounded();
@@ -459,6 +469,17 @@ impl ImageBrowser {
         (mtime, meta.len())
     }
 
+    fn forget_thumb(&mut self, path: &Path) {
+        self.thumbs.remove(path);
+        self.thumb_order.retain(|p| p != path);
+        self.thumb_failed.remove(path);
+        self.thumb_pending.remove(path);
+        self.previews.remove(path);
+        if let Some(db) = &self._db {
+            db.delete(&thumbnail::path_hash(path));
+        }
+    }
+
     fn request_thumbs(&mut self, files: &[PathBuf], ctx: &egui::Context) {
         const MAX_OUT: usize = 24;
         let now = Instant::now();
@@ -468,11 +489,19 @@ impl ImageBrowser {
             if self.thumb_pending.len() >= MAX_OUT {
                 break;
             }
-            if self.thumbs.contains_key(f) || self.thumb_pending.contains_key(f) {
+            let stamp = Self::thumb_stamp(f);
+            if let Some((_, cached)) = self.thumbs.get(f) {
+                if *cached == stamp {
+                    continue;
+                }
+                // File changed on disk since the texture was cached.
+                self.thumbs.remove(f);
+                self.thumb_order.retain(|p| p != f);
+            }
+            if self.thumb_pending.contains_key(f) {
                 continue;
             }
-            let (mtime, size) = Self::thumb_stamp(f);
-            if should_skip_failed(&self.thumb_failed, f, (mtime, size), now) {
+            if should_skip_failed(&self.thumb_failed, f, stamp, now) {
                 continue;
             }
             let id = self.next_id();
@@ -528,18 +557,23 @@ impl ImageBrowser {
                 match img {
                     Ok(ci) => {
                         self.thumb_failed.remove(&path);
-                        if self.parent_is_current(&path) && !self.thumbs.contains_key(&path) {
-                            if self.thumbs.len() >= MAX_THUMB_CACHE
-                                && let Some(old) = self.thumb_order.pop_front()
-                            {
+                        if self.parent_is_current(&path) {
+                            if self.thumbs.remove(&path).is_some() {
+                                self.thumb_order.retain(|p| p != &path);
+                            }
+                            while self.thumbs.len() >= MAX_THUMB_CACHE {
+                                let Some(old) = self.thumb_order.pop_front() else {
+                                    break;
+                                };
                                 self.thumbs.remove(&old);
                             }
+                            let stamp = Self::thumb_stamp(&path);
                             let tex = ctx.load_texture(
                                 format!("thumb:{}", path.to_string_lossy()),
                                 ci,
                                 TextureOptions::LINEAR,
                             );
-                            self.thumbs.insert(path.clone(), tex);
+                            self.thumbs.insert(path.clone(), (tex, stamp));
                             self.thumb_order.push_back(path);
                             ctx.request_repaint();
                         }
@@ -1024,6 +1058,7 @@ impl ImageBrowser {
     fn apply_rename(&mut self, old: &Path, new_name: &str) {
         match platform::rename_file(old, new_name) {
             Ok(new_path) => {
+                self.forget_thumb(old);
                 if self.view_image.as_deref() == Some(old) {
                     self.view_image = Some(new_path.clone());
                 }
@@ -1044,6 +1079,9 @@ impl ImageBrowser {
     fn apply_delete(&mut self, paths: &[PathBuf]) {
         match platform::delete_to_trash(paths) {
             Ok(()) => {
+                for path in paths {
+                    self.forget_thumb(path);
+                }
                 if let Some(cur) = &self.view_image
                     && paths.contains(cur)
                 {
@@ -1620,7 +1658,7 @@ impl ImageBrowser {
         let tex = if is_dir {
             None
         } else {
-            self.thumbs.get(f).cloned()
+            self.thumbs.get(f).map(|(t, _)| t.clone())
         };
         let cell_w = tw + 20.0;
         let cell_h = img_h + 44.0;
@@ -1855,12 +1893,12 @@ impl ImageBrowser {
                 }
             } else {
                 let tex_opt = if is_video_ext(sel) {
-                    self.thumbs.get(sel).cloned()
+                    self.thumbs.get(sel).map(|(t, _)| t.clone())
                 } else {
                     self.previews
                         .get(sel)
                         .cloned()
-                        .or_else(|| self.thumbs.get(sel).cloned())
+                        .or_else(|| self.thumbs.get(sel).map(|(t, _)| t.clone()))
                 };
                 if let Some(t) = tex_opt {
                     let inner = rect.shrink(6.0);
@@ -2661,7 +2699,7 @@ impl ImageBrowser {
                             rect.min + egui::vec2(4.0, 4.0),
                             Vec2::new(rect.width() - 8.0, 68.0),
                         );
-                        if let Some(t) = self.thumbs.get(f).cloned() {
+                        if let Some((t, _)) = self.thumbs.get(f).cloned() {
                             let ts = t.resolution_vec2();
                             if ts.x > 0.0 && ts.y > 0.0 {
                                 let scale = (img_rect.width() / ts.x)

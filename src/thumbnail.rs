@@ -17,6 +17,8 @@ use crate::decode::{THUMB_SIZE, decode_preview, decode_thumb};
 use crate::model::{DecodeError, Work, WorkResult};
 
 pub(crate) const MAX_THUMB_CACHE: usize = 300;
+pub(crate) const MAX_DB_ROWS: i64 = 20_000;
+pub(crate) const MAX_DB_BYTES: i64 = 512 * 1024 * 1024;
 
 pub(crate) fn db_path() -> PathBuf {
     if let Some(p) = std::env::var_os("APPDATA") {
@@ -77,7 +79,7 @@ impl ThumbDb {
         let db = ThumbDb {
             conn: Mutex::new(conn),
         };
-        db.evict_above(20_000);
+        db.evict(MAX_DB_ROWS, MAX_DB_BYTES);
         Some(db)
     }
 
@@ -111,22 +113,55 @@ impl ThumbDb {
                  ON CONFLICT(hash) DO UPDATE SET data = ?3, mtime = ?4, size = ?5, tsize = ?6, last_used = ?7",
                 params![hash, path, data, mtime, size, tsize, now_secs()],
             );
+            evict_locked(&conn, MAX_DB_ROWS, MAX_DB_BYTES);
         }
     }
 
-    pub(crate) fn evict_above(&self, max_rows: i64) {
+    pub(crate) fn delete(&self, hash: &str) {
         if let Ok(conn) = self.conn.lock() {
-            let count: i64 = conn
-                .query_row("SELECT COUNT(*) FROM thumb_cache", [], |r| r.get(0))
-                .unwrap_or(0);
-            if count > max_rows {
-                let _ = conn.execute(
-                    "DELETE FROM thumb_cache WHERE hash IN (
-                        SELECT hash FROM thumb_cache ORDER BY last_used ASC LIMIT ?1
-                    )",
-                    params![count - max_rows],
-                );
+            let _ = conn.execute("DELETE FROM thumb_cache WHERE hash = ?1", params![hash]);
+        }
+    }
+
+    /// Remove rows whose backing file no longer exists and return the number removed.
+    pub(crate) fn prune_orphans(&self) -> usize {
+        let rows: Vec<(String, String)> = match self.conn.lock() {
+            Ok(conn) => conn
+                .prepare("SELECT hash, path FROM thumb_cache")
+                .and_then(|mut st| {
+                    st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                        .and_then(|it| it.collect::<Result<Vec<_>, _>>())
+                })
+                .unwrap_or_default(),
+            Err(_) => return 0,
+        };
+        let missing: Vec<String> = rows
+            .into_iter()
+            .filter(|(_, path)| !matches!(Path::new(path).try_exists(), Ok(true)))
+            .map(|(hash, _)| hash)
+            .collect();
+        if missing.is_empty() {
+            return 0;
+        }
+        let Ok(mut conn) = self.conn.lock() else {
+            return 0;
+        };
+        let Ok(tx) = conn.transaction() else {
+            return 0;
+        };
+        let mut removed = 0;
+        for hash in &missing {
+            if let Ok(n) = tx.execute("DELETE FROM thumb_cache WHERE hash = ?1", params![hash]) {
+                removed += n;
             }
+        }
+        let _ = tx.commit();
+        removed
+    }
+
+    pub(crate) fn evict(&self, max_rows: i64, max_bytes: i64) {
+        if let Ok(conn) = self.conn.lock() {
+            evict_locked(&conn, max_rows, max_bytes);
         }
     }
 
@@ -141,6 +176,41 @@ impl ThumbDb {
             })
             .unwrap_or(0)
     }
+}
+
+fn evict_locked(conn: &Connection, max_rows: i64, max_bytes: i64) {
+    let Ok(mut stmt) = conn
+        .prepare("SELECT hash, LENGTH(data) FROM thumb_cache ORDER BY last_used ASC, rowid ASC")
+    else {
+        return;
+    };
+    let rows: Vec<(String, i64)> = match stmt
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
+        .and_then(|it| it.collect::<Result<Vec<_>, _>>())
+    {
+        Ok(v) => v,
+        Err(_) => return,
+    };
+    drop(stmt);
+    let mut count = rows.len() as i64;
+    let mut bytes: i64 = rows.iter().map(|(_, len)| *len).sum();
+    let mut doomed: Vec<String> = Vec::new();
+    for (hash, len) in rows {
+        if count <= max_rows && bytes <= max_bytes {
+            break;
+        }
+        doomed.push(hash);
+        count -= 1;
+        bytes -= len;
+    }
+    if doomed.is_empty() {
+        return;
+    }
+    let _ = conn.execute_batch("BEGIN IMMEDIATE");
+    for hash in &doomed {
+        let _ = conn.execute("DELETE FROM thumb_cache WHERE hash = ?1", params![hash]);
+    }
+    let _ = conn.execute_batch("COMMIT");
 }
 
 fn now_secs() -> i64 {
@@ -370,8 +440,40 @@ mod tests {
         db.upsert("h1", "C:\\a.jpg", b"1", 1, 1, 224);
         db.upsert("h2", "C:\\b.jpg", b"2", 1, 1, 224);
         db.upsert("h3", "C:\\c.jpg", b"3", 1, 1, 224);
-        db.evict_above(2);
+        db.evict(2, MAX_DB_BYTES);
         assert_eq!(db.row_count(), 2);
+        assert!(db.lookup("h1").is_none());
+        assert!(db.lookup("h3").is_some());
+    }
+
+    #[test]
+    fn thumb_db_evicts_by_byte_quota() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = ThumbDb::open(&dir.path().join("t.db")).unwrap();
+        db.upsert("h1", "C:\\a.jpg", b"12345", 1, 1, 224);
+        db.upsert("h2", "C:\\b.jpg", b"12345", 1, 1, 224);
+        db.evict(100, 6);
+        assert_eq!(db.row_count(), 1);
+        assert!(db.lookup("h1").is_none());
+        assert!(db.lookup("h2").is_some());
+    }
+
+    #[test]
+    fn thumb_db_delete_and_prune_orphans() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = ThumbDb::open(&dir.path().join("t.db")).unwrap();
+        let alive = dir.path().join("alive.jpg");
+        fs::write(&alive, b"x").unwrap();
+        let gone = dir.path().join("gone.jpg");
+        db.upsert("h1", &alive.to_string_lossy(), b"1", 1, 1, 224);
+        db.upsert("h2", &gone.to_string_lossy(), b"2", 1, 1, 224);
+        db.upsert("h3", &gone.to_string_lossy(), b"3", 1, 1, 224);
+        assert_eq!(db.prune_orphans(), 1);
+        assert!(db.lookup("h1").is_some());
+        assert!(db.lookup("h2").is_none());
+        db.delete("h1");
+        assert!(db.lookup("h1").is_none());
+        assert_eq!(db.row_count(), 0);
     }
 
     #[test]
