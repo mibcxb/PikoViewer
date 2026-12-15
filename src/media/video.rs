@@ -246,7 +246,6 @@ pub(crate) struct VideoUiState {
     pub(crate) fps: f64,
     pub(crate) playing: bool,
     pub(crate) pos_ms: f64,
-    pub(crate) frame: Option<ColorImage>,
     pub(crate) tex: Option<TextureHandle>,
     pub(crate) failed: Option<String>,
 }

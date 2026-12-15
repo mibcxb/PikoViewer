@@ -852,7 +852,16 @@ impl ImageBrowser {
                         continue;
                     }
                     if let Some(v) = &mut self.video {
-                        v.frame = Some(img);
+                        let dims = [img.width(), img.height()];
+                        let name = format!("video-frame:{}", v.path.display());
+                        match &mut v.tex {
+                            Some(tex) if tex.resolution() == dims => {
+                                tex.set(img, TextureOptions::LINEAR);
+                            }
+                            slot => {
+                                *slot = Some(ctx.load_texture(name, img, TextureOptions::LINEAR));
+                            }
+                        }
                         v.pos_ms = pos_ms;
                     }
                     ctx.request_repaint();
@@ -2110,33 +2119,74 @@ impl ImageBrowser {
             });
     }
 
-    fn handle_wheel_zoom(&mut self, ctx: &egui::Context) {
-        let scroll = ctx.input_mut(|i| {
-            let d = i.smooth_scroll_delta.y;
-            i.smooth_scroll_delta = Vec2::ZERO;
-            d
-        });
-        if scroll > 0.0 {
-            self.zoom *= 1.1;
-        } else if scroll < 0.0 {
-            self.zoom /= 1.1;
+    fn canvas_pan_zoom(&mut self, ui: &egui::Ui, resp: &egui::Response, avail: egui::Rect) {
+        if resp.hovered() {
+            let scroll = ui.ctx().input_mut(|i| {
+                let d = i.smooth_scroll_delta.y;
+                i.smooth_scroll_delta = Vec2::ZERO;
+                d
+            });
+            if scroll != 0.0 {
+                let factor = (scroll * 0.0025).exp();
+                let old_zoom = self.zoom;
+                let new_zoom = (old_zoom * factor).clamp(0.05, 64.0);
+                if (new_zoom - old_zoom).abs() > f32::EPSILON {
+                    let anchor = ui
+                        .ctx()
+                        .input(|i| i.pointer.hover_pos())
+                        .unwrap_or(avail.center());
+                    let center = avail.center() + self.pan;
+                    let rel = anchor - center;
+                    let ratio = new_zoom / old_zoom;
+                    self.pan += rel * (1.0 - ratio);
+                    self.zoom = new_zoom;
+                }
+            }
+        }
+        if resp.dragged() {
+            self.pan += resp.drag_delta();
+        }
+        if resp.double_clicked() {
+            if (self.zoom - 1.0).abs() < 0.01 && self.pan.length_sq() < 1.0 {
+                self.zoom = 1.0 / self.last_fit.max(0.001);
+            } else {
+                self.zoom = 1.0;
+            }
+            self.pan = Vec2::ZERO;
         }
     }
 
-    fn fit_disp(&mut self, ui: &egui::Ui, w: usize, h: usize) -> (Vec2, f32) {
-        let avail = ui.available_rect_before_wrap();
-        let fit = Vec2::new(
-            (avail.width() - 8.0).max(1.0),
-            (avail.height() - 8.0).max(1.0),
-        );
-        let base = (fit.x / w as f32).min(fit.y / h as f32).min(1.0);
+    fn draw_canvas_tex(
+        &mut self,
+        ui: &egui::Ui,
+        avail: egui::Rect,
+        tex: egui::TextureId,
+        w: usize,
+        h: usize,
+    ) {
+        let w = w.max(1) as f32;
+        let h = h.max(1) as f32;
+        let pad = 8.0;
+        let base = ((avail.width() - pad * 2.0) / w)
+            .min((avail.height() - pad * 2.0) / h)
+            .clamp(0.001, 1.0);
         self.last_fit = base;
-        let disp_scale = (base * self.zoom).max(0.01);
-        let disp = Vec2::new(
-            (w as f32 * disp_scale).max(1.0),
-            (h as f32 * disp_scale).max(1.0),
+        let scale = (base * self.zoom).max(0.001);
+        let rw = w * scale;
+        let rh = h * scale;
+        let max_x = ((rw - avail.width()) / 2.0).max(0.0);
+        let max_y = ((rh - avail.height()) / 2.0).max(0.0);
+        self.pan.x = self.pan.x.clamp(-max_x, max_x);
+        self.pan.y = self.pan.y.clamp(-max_y, max_y);
+        let center = avail.center() + self.pan;
+        let img_rect = egui::Rect::from_center_size(center, Vec2::new(rw, rh));
+        let painter = ui.painter_at(avail);
+        painter.image(
+            tex,
+            img_rect,
+            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+            Color32::WHITE,
         );
-        (disp, disp_scale)
     }
 
     fn play_gif(&mut self, ui: &mut egui::Ui, path: &Path) {
@@ -2158,9 +2208,7 @@ impl ImageBrowser {
             });
             return;
         }
-        self.handle_wheel_zoom(ui.ctx());
-
-        let (tex_id, next_delay, n) = {
+        let (tex_id, next_delay, n, frame_size) = {
             let anim = self.gif.as_mut().unwrap();
             let now = Instant::now();
             let dt = now.duration_since(anim.last_tick);
@@ -2196,20 +2244,17 @@ impl ImageBrowser {
                 anim.drawn_idx = Some(idx);
                 id
             };
-            (id, next, n)
+            let frame_size = anim
+                .tex
+                .as_ref()
+                .map(|t| t.resolution_vec2())
+                .unwrap_or(Vec2::new(1.0, 1.0));
+            (id, next, n, frame_size)
         };
         ui.ctx().request_repaint_after(
             next_delay.clamp(Duration::from_millis(30), Duration::from_secs(1)),
         );
-
-        let frame_size = self
-            .gif
-            .as_ref()
-            .and_then(|a| a.tex.as_ref())
-            .map(|t| t.resolution_vec2())
-            .unwrap_or(Vec2::new(1.0, 1.0));
         let (w, h) = (frame_size.x as usize, frame_size.y as usize);
-        let (disp, disp_scale) = self.fit_disp(ui, w, h);
         egui::Panel::bottom("gif_status")
             .frame(
                 egui::Frame::default()
@@ -2222,23 +2267,17 @@ impl ImageBrowser {
                         egui::RichText::new(format!(
                             "GIF {} 帧 · 缩放 {:.0}%",
                             n,
-                            disp_scale * 100.0
+                            (self.last_fit * self.zoom * 100.0).max(1.0)
                         ))
                         .color(dark::TEXT_2),
                     );
                 });
             });
-        egui::ScrollArea::both()
-            .id_salt("single_scroll")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                ui.centered_and_justified(|ui| {
-                    let _ = ui.add(
-                        egui::Image::new(egui::load::SizedTexture::new(tex_id, disp))
-                            .sense(Sense::hover()),
-                    );
-                });
-            });
+        let avail = ui.available_rect_before_wrap();
+        let resp = ui.allocate_rect(avail, Sense::click_and_drag());
+        ui.painter_at(avail).rect_filled(avail, 0.0, dark::CANVAS);
+        self.canvas_pan_zoom(ui, &resp, avail);
+        self.draw_canvas_tex(ui, avail, tex_id, w, h);
     }
 
     fn play_video(&mut self, ui: &mut egui::Ui, path: &Path) {
@@ -2247,7 +2286,7 @@ impl ImageBrowser {
         let need_open = self
             .video
             .as_ref()
-            .map(|v| v.path != path || (v.width == 0 && v.frame.is_none()))
+            .map(|v| v.path != path || (v.width == 0 && v.tex.is_none()))
             .unwrap_or(true);
         if need_open {
             if self.video_open_pending.as_deref() != Some(path) {
@@ -2266,7 +2305,6 @@ impl ImageBrowser {
                     fps: 30.0,
                     playing: false,
                     pos_ms: 0.0,
-                    frame: None,
                     tex: None,
                     failed: None,
                 });
@@ -2282,110 +2320,103 @@ impl ImageBrowser {
 
         if let Some(err) = self.video.as_ref().and_then(|v| v.failed.clone()) {
             ui.centered_and_justified(|ui| {
-                ui.label(format!("Failed to open video: {}", err));
+                ui.label(egui::RichText::new(format!("无法打开视频：{}", err)).color(dark::TEXT_2));
             });
             return;
         }
 
-        let frame = self.video.as_ref().and_then(|v| v.frame.clone());
-        match frame {
-            None => {
+        let (tex_id, frame_w, frame_h) = match self.video.as_ref() {
+            Some(v) if v.tex.is_some() => {
+                let tex = v.tex.as_ref().unwrap();
+                let (w, h) = if v.width > 0 && v.height > 0 {
+                    (v.width as usize, v.height as usize)
+                } else {
+                    let r = tex.resolution();
+                    (r[0], r[1])
+                };
+                (tex.id(), w, h)
+            }
+            _ => {
                 ui.centered_and_justified(|ui| {
                     ui.label(egui::RichText::new("正在打开视频…").color(dark::TEXT_2));
                 });
+                return;
             }
-            Some(ci) => {
-                egui::Panel::bottom("video_controls")
-                    .frame(
-                        egui::Frame::default()
-                            .fill(dark::PANEL)
-                            .inner_margin(egui::Margin::symmetric(10, 6)),
-                    )
-                    .show(ui, |ui| {
-                        let (pos, dur, playing) = {
-                            let v = self.video.as_ref().unwrap();
-                            (v.pos_ms, v.duration_ms.max(1.0), v.playing)
-                        };
-                        let mut slider_val = self.video_scrub.unwrap_or(pos);
-                        let row_w = ui.available_width();
-                        let time_w = 80.0;
-                        let slider_w = (row_w - 56.0 - time_w - 16.0).max(40.0);
-                        ui.horizontal(|ui| {
-                            let btn = ui.add_sized(
-                                [56.0, 24.0],
-                                egui::Button::new(if playing { "暂停" } else { "播放" }),
-                            );
-                            if btn.clicked() {
-                                let v = self.video.as_mut().unwrap();
-                                v.playing = !v.playing;
-                                let _ = self.video_cmd_tx.send(if v.playing {
-                                    VideoCmd::Play
-                                } else {
-                                    VideoCmd::Pause
-                                });
-                                ui.ctx().request_repaint();
+        };
+        {
+            egui::Panel::bottom("video_controls")
+                .frame(
+                    egui::Frame::default()
+                        .fill(dark::PANEL)
+                        .inner_margin(egui::Margin::symmetric(10, 6)),
+                )
+                .show(ui, |ui| {
+                    let (pos, dur, playing) = {
+                        let v = self.video.as_ref().unwrap();
+                        (v.pos_ms, v.duration_ms.max(1.0), v.playing)
+                    };
+                    let mut slider_val = self.video_scrub.unwrap_or(pos);
+                    let row_w = ui.available_width();
+                    let time_w = 80.0;
+                    let slider_w = (row_w - 56.0 - time_w - 16.0).max(40.0);
+                    ui.horizontal(|ui| {
+                        let btn = ui.add_sized(
+                            [56.0, 24.0],
+                            egui::Button::new(if playing { "暂停" } else { "播放" }),
+                        );
+                        if btn.clicked() {
+                            let v = self.video.as_mut().unwrap();
+                            v.playing = !v.playing;
+                            let _ = self.video_cmd_tx.send(if v.playing {
+                                VideoCmd::Play
+                            } else {
+                                VideoCmd::Pause
+                            });
+                            ui.ctx().request_repaint();
+                        }
+                        let time = format!("{} / {}", format_ts(pos), format_ts(dur));
+                        let (rect, _) =
+                            ui.allocate_exact_size(Vec2::new(slider_w, 24.0), Sense::hover());
+                        let resp = ui
+                            .scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+                                ui.spacing_mut().slider_width = slider_w;
+                                ui.add(
+                                    egui::Slider::new(&mut slider_val, 0.0..=dur)
+                                        .show_value(false)
+                                        .custom_formatter(|x, _| format_ts(x))
+                                        .custom_parser(|s| s.parse().ok()),
+                                )
+                            })
+                            .inner;
+                        if resp.dragged() {
+                            self.video_scrub = Some(slider_val);
+                        } else if resp.drag_stopped() {
+                            self.video_scrub = None;
+                            let _ = self.video_cmd_tx.send(VideoCmd::Seek(slider_val));
+                            if let Some(v) = &mut self.video {
+                                v.pos_ms = slider_val;
                             }
-                            let time = format!("{} / {}", format_ts(pos), format_ts(dur));
-                            let (rect, _) =
-                                ui.allocate_exact_size(Vec2::new(slider_w, 24.0), Sense::hover());
-                            let resp = ui
-                                .scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
-                                    ui.spacing_mut().slider_width = slider_w;
-                                    ui.add(
-                                        egui::Slider::new(&mut slider_val, 0.0..=dur)
-                                            .show_value(false)
-                                            .custom_formatter(|x, _| format_ts(x))
-                                            .custom_parser(|s| s.parse().ok()),
-                                    )
-                                })
-                                .inner;
-                            if resp.dragged() {
-                                self.video_scrub = Some(slider_val);
-                            } else if resp.drag_stopped() {
-                                self.video_scrub = None;
-                                let _ = self.video_cmd_tx.send(VideoCmd::Seek(slider_val));
-                                if let Some(v) = &mut self.video {
-                                    v.pos_ms = slider_val;
-                                }
-                                ui.ctx().request_repaint();
-                            }
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    ui.set_width(time_w);
-                                    ui.add(
-                                        egui::Label::new(
-                                            egui::RichText::new(time)
-                                                .size(11.0)
-                                                .color(Color32::from_gray(110)),
-                                        )
-                                        .truncate(),
-                                    );
-                                },
+                            ui.ctx().request_repaint();
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.set_width(time_w);
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(time)
+                                        .size(11.0)
+                                        .color(Color32::from_gray(110)),
+                                )
+                                .truncate(),
                             );
                         });
                     });
+                });
 
-                let (w, h) = (ci.width(), ci.height());
-                let (disp, _disp_scale) = self.fit_disp(ui, w, h);
-                let tex =
-                    ui.ctx()
-                        .load_texture(String::from("video-frame"), ci, TextureOptions::LINEAR);
-                if let Some(v) = &mut self.video {
-                    v.tex = Some(tex.clone());
-                }
-                egui::ScrollArea::both()
-                    .id_salt("single_scroll")
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        ui.centered_and_justified(|ui| {
-                            let _ = ui.add(
-                                egui::Image::new(egui::load::SizedTexture::new(tex.id(), disp))
-                                    .sense(Sense::hover()),
-                            );
-                        });
-                    });
-            }
+            let avail = ui.available_rect_before_wrap();
+            let resp = ui.allocate_rect(avail, Sense::click_and_drag());
+            ui.painter_at(avail).rect_filled(avail, 0.0, dark::CANVAS);
+            self.canvas_pan_zoom(ui, &resp, avail);
+            self.draw_canvas_tex(ui, avail, tex_id, frame_w, frame_h);
         }
     }
 
