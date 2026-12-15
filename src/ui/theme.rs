@@ -144,6 +144,11 @@ pub(crate) fn install_icons(ctx: &egui::Context) -> Icons {
         let Ok(bytes) = fs::read(&path) else {
             continue;
         };
+        // Normalize dark/white icon fills to white so callers can tint them for
+        // either light or dark theme.
+        let bytes = String::from_utf8_lossy(&bytes)
+            .replace("#1f1f1f", "#ffffff")
+            .into_bytes();
         let Ok(tree) = resvg::usvg::Tree::from_data(&bytes, &resvg::usvg::Options::default())
         else {
             continue;

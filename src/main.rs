@@ -177,6 +177,7 @@ struct ImageBrowser {
     settings_saved_at: Instant,
     settings_dirty: bool,
     theme_dark: bool,
+    visuals_applied: bool,
 }
 
 impl ImageBrowser {
@@ -331,6 +332,7 @@ impl ImageBrowser {
             settings_saved_at: Instant::now(),
             settings_dirty: false,
             theme_dark,
+            visuals_applied: false,
         };
         b.rebuild_drives();
         b.refresh_dir();
@@ -3040,8 +3042,9 @@ impl eframe::App for ImageBrowser {
             ThemePref::Dark => true,
             ThemePref::System => matches!(ctx.system_theme(), Some(egui::Theme::Dark)),
         };
-        if want_dark != self.theme_dark {
+        if !self.visuals_applied || want_dark != self.theme_dark {
             self.theme_dark = want_dark;
+            self.visuals_applied = true;
             ui::tokens::set_dark(want_dark);
             ui::theme::install_theme(&ctx);
             ctx.request_repaint();

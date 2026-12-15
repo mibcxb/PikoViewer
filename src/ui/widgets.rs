@@ -12,7 +12,8 @@ pub(crate) fn icon_button(ui: &mut Ui, icons: &Icons, name: &str, tip: &str) -> 
         let img = egui::Image::new(egui::load::SizedTexture::new(
             icon.tex.id(),
             icon.size * 0.25,
-        ));
+        ))
+        .tint(pal().text);
         ui.add(
             egui::Button::image(img)
                 .frame(false)
