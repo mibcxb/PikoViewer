@@ -14,7 +14,9 @@ use std::time::{Duration, SystemTime};
 use crossbeam_channel::{Sender, unbounded};
 
 use crate::media::is_media_ext;
-use crate::paths::{ArcFormat, arc_format, archive_entry_path, is_archive_ext, split_archive};
+use crate::paths::{
+    ArcFormat, arc_format, archive_entry_path, io_path, is_archive_ext, split_archive,
+};
 
 type ListResult = (Vec<PathBuf>, HashSet<PathBuf>);
 
@@ -107,13 +109,26 @@ struct Store {
     /// Real filesystem zips only. Nested archives are parsed from bytes per request.
     zips: HashMap<PathBuf, CachedZip>,
     order: VecDeque<PathBuf>,
+    /// Last decoded 7z entry. Solid 7z blocks cannot be randomly accessed with
+    /// `sevenz-rust`; this cache avoids re-decompressing the same entry for
+    /// thumbnail/preview/full-view requests. Different entries in the same solid
+    /// block still decode from the block start (documented limitation).
+    last_7z: Option<Cached7zEntry>,
+}
+
+struct Cached7zEntry {
+    archive: PathBuf,
+    stamp: (u64, u64),
+    entry: String,
+    data: Vec<u8>,
 }
 
 const MAX_NESTED_BYTES: u64 = 128 * 1024 * 1024;
+const MAX_7Z_ENTRY_CACHE: usize = 64 * 1024 * 1024;
 
 impl Store {
     fn file_stamp(path: &Path) -> Option<(u64, u64)> {
-        let meta = fs::metadata(path).ok()?;
+        let meta = fs::metadata(io_path(path)).ok()?;
         let mtime = meta
             .modified()
             .ok()
@@ -183,7 +198,7 @@ impl Store {
             ArcFormat::Zip => self
                 .with_zip(archive, |z| read_zip_entry(z, entry))
                 .flatten(),
-            ArcFormat::SevenZ => self.with_7z(archive, |r| read_7z_entry(r, entry)).flatten(),
+            ArcFormat::SevenZ => self.read_7z_entry_cached(archive, entry),
         }
     }
 
@@ -199,17 +214,40 @@ impl Store {
     fn read_archive_bytes(&mut self, archive: &Path) -> Option<Vec<u8>> {
         if let Some((outer, inner)) = split_archive(archive) {
             if inner.is_empty() {
-                fs::read(&outer).ok()
+                fs::read(io_path(&outer)).ok()
             } else {
-                let meta = fs::metadata(&outer).ok()?;
+                let meta = fs::metadata(io_path(&outer)).ok()?;
                 if meta.len() > MAX_NESTED_BYTES {
                     return None;
                 }
                 self.read_entry_bytes(&outer, &inner)
             }
         } else {
-            fs::read(archive).ok()
+            fs::read(io_path(archive)).ok()
         }
+    }
+
+    fn read_7z_entry_cached(&mut self, archive: &Path, entry: &str) -> Option<Vec<u8>> {
+        let stamp = Self::file_stamp(archive)?;
+        if let Some(c) = &self.last_7z
+            && c.archive == archive
+            && c.stamp == stamp
+            && c.entry == entry
+        {
+            return Some(c.data.clone());
+        }
+        let data = self
+            .with_7z(archive, |r| read_7z_entry(r, entry))
+            .flatten()?;
+        if data.len() <= MAX_7Z_ENTRY_CACHE {
+            self.last_7z = Some(Cached7zEntry {
+                archive: archive.to_path_buf(),
+                stamp,
+                entry: entry.to_string(),
+                data: data.clone(),
+            });
+        }
+        Some(data)
     }
 
     fn with_zip<R>(
@@ -223,7 +261,7 @@ impl Store {
             None => true,
         };
         if need_open {
-            let file = File::open(archive).ok()?;
+            let file = File::open(io_path(archive)).ok()?;
             let zip = zip::ZipArchive::new(file).ok()?;
             self.zips
                 .insert(archive.to_path_buf(), CachedZip { len, mtime, zip });
@@ -249,7 +287,7 @@ impl Store {
         f: impl FnOnce(&mut sevenz_rust::SevenZReader<File>) -> R,
     ) -> Option<R> {
         use sevenz_rust::{Password, SevenZReader};
-        let file = File::open(archive).ok()?;
+        let file = File::open(io_path(archive)).ok()?;
         let len = file.metadata().ok()?.len();
         let mut reader = SevenZReader::new(file, len, Password::empty()).ok()?;
         Some(f(&mut reader))
@@ -498,5 +536,45 @@ mod tests {
         );
         assert!(entry.starts_with(&nested_root));
         assert_eq!(svc.read_entry_bytes_of_path(&entry).unwrap(), b"nested");
+    }
+
+    #[test]
+    fn zip_backslash_names_are_normalized() {
+        let dir = tempfile::tempdir().unwrap();
+        let zip_path = dir.path().join("bs.zip");
+        {
+            let file = std::fs::File::create(&zip_path).unwrap();
+            let mut zw = zip::ZipWriter::new(file);
+            let opts = zip::write::SimpleFileOptions::default();
+            zw.start_file("sub\\img.png", opts).unwrap();
+            zw.write_all(b"slash").unwrap();
+            zw.finish().unwrap();
+        }
+        let svc = ArchiveService::new();
+        let (files, dirs) = svc.list_archive_dir(&zip_path, "");
+        assert!(dirs.iter().any(|p| p.to_string_lossy().ends_with("sub")));
+        assert!(files.is_empty());
+        let (files, _) = svc.list_archive_dir(&zip_path, "sub");
+        assert!(
+            files
+                .iter()
+                .any(|p| p.to_string_lossy().ends_with("img.png"))
+        );
+        let entry = archive_entry_path(&zip_path, "sub", "img.png");
+        assert_eq!(svc.read_entry_bytes_of_path(&entry).unwrap(), b"slash");
+    }
+
+    #[test]
+    fn corrupt_or_missing_7z_returns_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let bad = dir.path().join("bad.7z");
+        fs::write(&bad, b"not a 7z archive").unwrap();
+        let svc = ArchiveService::new();
+        assert!(
+            svc.read_entry_bytes_of_path(&archive_entry_path(&bad, "", "a.png"))
+                .is_none()
+        );
+        let (files, dirs) = svc.list_archive_dir(&bad, "");
+        assert!(files.is_empty() && dirs.is_empty());
     }
 }

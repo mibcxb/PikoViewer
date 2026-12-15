@@ -109,6 +109,29 @@ pub(crate) fn normalize_path(p: &Path) -> PathBuf {
     }
 }
 
+/// Windows long-path safe path for real filesystem I/O. Paths longer than the
+/// legacy MAX_PATH limit are converted to extended-length (`\\?\`) form.
+/// Virtual archive paths (`*.zip!/...`) are returned unchanged.
+pub(crate) fn io_path(p: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        let s = p.to_string_lossy();
+        if p.is_absolute()
+            && s.len() >= 240
+            && !s.starts_with(r"\\?\")
+            && !s.contains("!/")
+            && !s.contains('/')
+            && !s.contains("..")
+        {
+            if let Some(unc) = s.strip_prefix(r"\\") {
+                return PathBuf::from(format!(r"\\?\UNC\{}", unc));
+            }
+            return PathBuf::from(format!(r"\\?\{}", s));
+        }
+    }
+    p.to_path_buf()
+}
+
 pub(crate) fn strip_verbatim(p: &Path) -> PathBuf {
     let s = p.to_string_lossy();
     if let Some(rest) = s.strip_prefix(r"\\?\") {
@@ -245,6 +268,19 @@ mod tests {
                 PathBuf::from(r"C:\pics\outer.zip!/sub/inner.zip!/dir"),
             ]
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn io_path_prefixes_only_long_absolute_paths() {
+        let short = Path::new(r"C:\pics\a.jpg");
+        assert_eq!(io_path(short), short);
+        let long = format!(r"C:\{}\a.jpg", "x".repeat(260));
+        let p = io_path(Path::new(&long));
+        assert!(p.to_string_lossy().starts_with(r"\\?\C:\"));
+        assert_eq!(strip_verbatim(&p), PathBuf::from(&long));
+        let virtual_p = format!("{}!/a.jpg", "x".repeat(260));
+        assert_eq!(io_path(Path::new(&virtual_p)), PathBuf::from(&virtual_p));
     }
 
     #[test]

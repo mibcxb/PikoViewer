@@ -9,7 +9,7 @@ use egui::ColorImage;
 
 pub(crate) fn decode_gif(path: &Path) -> Option<Vec<(Duration, ColorImage)>> {
     use image::AnimationDecoder;
-    let file = fs::File::open(path).ok()?;
+    let file = fs::File::open(crate::paths::io_path(path)).ok()?;
     let dec = image::codecs::gif::GifDecoder::new(BufReader::new(file)).ok()?;
     let mut frames: Vec<(Duration, ColorImage)> = Vec::new();
     let mut total_bytes = 0usize;

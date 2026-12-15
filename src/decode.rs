@@ -11,7 +11,7 @@ use image::{DynamicImage, ImageReader, Limits};
 use crate::archive::ArchiveService;
 use crate::media::is_video_ext;
 use crate::media::video::decode_video_thumb;
-use crate::paths::is_archive_entry;
+use crate::paths::{io_path, is_archive_entry};
 
 pub(crate) const THUMB_SIZE: u32 = 224;
 pub(crate) const MAX_PIXELS: u64 = 300_000_000;
@@ -46,7 +46,7 @@ fn constrain_texture_dims(w: u32, h: u32) -> (u32, u32) {
 
 fn decode_file_limited(path: &Path) -> Option<DynamicImage> {
     // Read header dimensions first so decompression bombs never reach allocation.
-    let dims = ImageReader::open(path)
+    let dims = ImageReader::open(io_path(path))
         .ok()?
         .with_guessed_format()
         .ok()?
@@ -55,7 +55,10 @@ fn decode_file_limited(path: &Path) -> Option<DynamicImage> {
     if !dimensions_allowed(dims.0, dims.1) {
         return None;
     }
-    let mut reader = ImageReader::open(path).ok()?.with_guessed_format().ok()?;
+    let mut reader = ImageReader::open(io_path(path))
+        .ok()?
+        .with_guessed_format()
+        .ok()?;
     reader.limits(decode_limits());
     reader.decode().ok()
 }
@@ -107,7 +110,7 @@ pub(crate) fn exif_summary(path: &Path) -> Option<String> {
     if is_archive_entry(path) {
         return None;
     }
-    let mut reader = BufReader::new(File::open(path).ok()?);
+    let mut reader = BufReader::new(File::open(io_path(path)).ok()?);
     let exif = Reader::new().read_from_container(&mut reader).ok()?;
     let mut parts: Vec<String> = Vec::new();
     let text = |tag: Tag| -> Option<String> {
@@ -153,7 +156,7 @@ pub(crate) fn load_image_from_path(path: &Path, archive: &ArchiveService) -> Opt
         let img = decode_bytes_limited(&bytes)?;
         (img, orientation)
     } else {
-        let mut reader = BufReader::new(File::open(path).ok()?);
+        let mut reader = BufReader::new(File::open(io_path(path)).ok()?);
         let orientation = exif_orientation(&mut reader);
         let img = decode_file_limited(path)?;
         (img, orientation)

@@ -15,6 +15,7 @@ use sha2::{Digest, Sha256};
 use crate::archive::ArchiveService;
 use crate::decode::{THUMB_SIZE, decode_preview, decode_thumb};
 use crate::model::{DecodeError, Work, WorkResult};
+use crate::paths::io_path;
 
 pub(crate) const MAX_THUMB_CACHE: usize = 300;
 pub(crate) const MAX_DB_ROWS: i64 = 20_000;
@@ -257,7 +258,7 @@ pub(crate) fn cache_or_decode_thumb(
     if crate::paths::is_archive_entry(path) {
         return decode_thumb(path, archive);
     }
-    let meta = fs::metadata(path).ok()?;
+    let meta = fs::metadata(io_path(path)).ok()?;
     let mtime = meta
         .modified()
         .ok()?

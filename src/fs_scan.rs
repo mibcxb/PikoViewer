@@ -11,7 +11,7 @@ use std::time::SystemTime;
 use crate::archive::ArchiveService;
 use crate::media::is_media_ext;
 use crate::model::SortType;
-use crate::paths::{is_archive_ext, split_archive};
+use crate::paths::{io_path, is_archive_ext, split_archive};
 
 use crossbeam_channel::{Receiver as XReceiver, Sender as XSender, unbounded};
 
@@ -169,7 +169,7 @@ fn has_hidden_or_system_attr(p: &Path) -> bool {
     use std::os::windows::fs::MetadataExt;
     const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
     const FILE_ATTRIBUTE_SYSTEM: u32 = 0x4;
-    fs::metadata(p)
+    fs::metadata(io_path(p))
         .map(|m| m.file_attributes() & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM) != 0)
         .unwrap_or(false)
 }
@@ -238,7 +238,7 @@ pub(crate) fn list_fs_dir(
     let mut files: Vec<PathBuf> = Vec::new();
     let mut dirs: HashSet<PathBuf> = HashSet::new();
     let mut hidden_unsupported = 0usize;
-    let rd = fs::read_dir(dir).map_err(|e| format!("无法读取文件夹：{}", e))?;
+    let rd = fs::read_dir(io_path(dir)).map_err(|e| format!("无法读取文件夹：{}", e))?;
     for e in rd {
         let Ok(e) = e else { continue };
         let p = e.path();
@@ -258,7 +258,7 @@ pub(crate) fn list_fs_dir(
 
 /// List child directories of `path` for the navigation tree (runs off the UI thread).
 pub(crate) fn list_subdirs(path: &Path) -> Vec<PathBuf> {
-    let mut v: Vec<PathBuf> = fs::read_dir(path)
+    let mut v: Vec<PathBuf> = fs::read_dir(io_path(path))
         .ok()
         .map(|rd| {
             rd.filter_map(|e| e.ok())
@@ -279,7 +279,7 @@ pub(crate) fn name_key(p: &Path) -> String {
 }
 
 pub(crate) fn time_key<F: Fn(&fs::Metadata) -> Option<SystemTime>>(p: &Path, f: F) -> u128 {
-    fs::metadata(p)
+    fs::metadata(io_path(p))
         .ok()
         .and_then(|m| f(&m))
         .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
@@ -354,8 +354,8 @@ pub(crate) fn sort_files(
         let ord = match sort {
             SortType::FileName => natural_cmp(&name_key(a), &name_key(b)),
             SortType::FileLength => {
-                let la = fs::metadata(a).map(|m| m.len()).unwrap_or(0);
-                let lb = fs::metadata(b).map(|m| m.len()).unwrap_or(0);
+                let la = fs::metadata(io_path(a)).map(|m| m.len()).unwrap_or(0);
+                let lb = fs::metadata(io_path(b)).map(|m| m.len()).unwrap_or(0);
                 la.cmp(&lb)
             }
             SortType::CreateTime => {

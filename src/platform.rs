@@ -3,6 +3,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::paths::io_path;
+
 pub(crate) fn reveal_in_explorer(path: &Path) {
     #[cfg(windows)]
     {
@@ -19,7 +21,7 @@ pub(crate) fn reveal_in_explorer(path: &Path) {
 }
 
 pub(crate) fn open_with_default(path: &Path) -> Result<(), String> {
-    opener::open(path).map_err(|e| e.to_string())
+    opener::open(io_path(path)).map_err(|e| e.to_string())
 }
 
 pub(crate) fn copy_text(text: &str) -> Result<(), String> {
@@ -28,7 +30,9 @@ pub(crate) fn copy_text(text: &str) -> Result<(), String> {
 }
 
 pub(crate) fn copy_image(path: &Path) -> Result<(), String> {
-    let img = image::open(path).map_err(|e| e.to_string())?.to_rgba8();
+    let img = image::open(io_path(path))
+        .map_err(|e| e.to_string())?
+        .to_rgba8();
     copy_rgba(img)
 }
 
@@ -61,7 +65,7 @@ fn copy_rgba(img: image::RgbaImage) -> Result<(), String> {
 
 pub(crate) fn delete_to_trash(paths: &[PathBuf]) -> Result<(), String> {
     for p in paths {
-        trash::delete(p).map_err(|e| e.to_string())?;
+        trash::delete(io_path(p)).map_err(|e| e.to_string())?;
     }
     Ok(())
 }
@@ -79,7 +83,7 @@ pub(crate) fn rename_file(path: &Path, new_name: &str) -> Result<PathBuf, String
     if target.exists() {
         return Err("目标文件已存在".into());
     }
-    std::fs::rename(path, &target).map_err(|e| e.to_string())?;
+    std::fs::rename(io_path(path), io_path(&target)).map_err(|e| e.to_string())?;
     Ok(target)
 }
 
@@ -87,7 +91,7 @@ pub(crate) fn set_wallpaper(path: &Path) -> Result<(), String> {
     #[cfg(windows)]
     {
         use std::os::windows::ffi::OsStrExt;
-        let wide: Vec<u16> = path
+        let wide: Vec<u16> = io_path(path)
             .as_os_str()
             .encode_wide()
             .chain(std::iter::once(0))

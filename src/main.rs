@@ -12,7 +12,8 @@ use egui::{Align2, Color32, FontId, Key, Sense, TextureHandle, TextureOptions, V
 
 mod paths;
 use paths::{
-    archive_entry_parent, archive_root_dir, is_archive_entry, is_archive_ext, split_archive,
+    archive_entry_parent, archive_root_dir, io_path, is_archive_entry, is_archive_ext,
+    split_archive,
 };
 
 mod model;
@@ -365,7 +366,9 @@ impl ImageBrowser {
         self.search_generation.fetch_add(1, Ordering::Relaxed);
         self.last_search_key = (PathBuf::new(), String::new());
         self.search_debounce = None;
-        self.watch_stamp = fs::metadata(&dir).ok().and_then(|m| m.modified().ok());
+        self.watch_stamp = fs::metadata(io_path(&dir))
+            .ok()
+            .and_then(|m| m.modified().ok());
         let cur = dir.clone();
         self.subdirs.remove(&cur);
         self.subdirs_loading.remove(&cur);
@@ -496,7 +499,7 @@ impl ImageBrowser {
     }
 
     fn thumb_stamp(path: &Path) -> (u64, u64) {
-        let Ok(meta) = fs::metadata(path) else {
+        let Ok(meta) = fs::metadata(io_path(path)) else {
             return (0, 0);
         };
         let mtime = meta
@@ -2123,14 +2126,14 @@ impl ImageBrowser {
                             .filter(|v| v.path == *sel && v.width > 0)
                             .map(|v| format!("{} × {}", v.width, v.height))
                     } else {
-                        image::image_dimensions(sel)
+                        image::image_dimensions(io_path(sel))
                             .ok()
                             .map(|(w, h)| format!("{} × {}", w, h))
                     };
                     if let Some(d) = dims {
                         parts.push(d);
                     }
-                    if let Ok(meta) = fs::metadata(sel) {
+                    if let Ok(meta) = fs::metadata(io_path(sel)) {
                         parts.push(format!("{:.1} KB", meta.len() as f64 / 1024.0));
                         if let Ok(t) = meta.modified()
                             && let Ok(d) = t.duration_since(SystemTime::UNIX_EPOCH)
@@ -2622,8 +2625,8 @@ impl ImageBrowser {
     }
 
     fn viewer_info(&mut self, ctx: &egui::Context, path: &Path) {
-        let meta = image::image_dimensions(path).ok();
-        let size = fs::metadata(path).ok().map(|m| m.len());
+        let meta = image::image_dimensions(io_path(path)).ok();
+        let size = fs::metadata(io_path(path)).ok().map(|m| m.len());
         let exif_text = crate::decode::exif_summary(path);
         let top = 132.0;
         egui::Area::new(egui::Id::unique("viewer_info"))
@@ -3001,7 +3004,7 @@ impl eframe::App for ImageBrowser {
             && self.watch_last.elapsed() >= Duration::from_millis(250)
         {
             self.watch_last = Instant::now();
-            if let Some(now) = fs::metadata(&self.current_dir)
+            if let Some(now) = fs::metadata(io_path(&self.current_dir))
                 .ok()
                 .and_then(|m| m.modified().ok())
             {
