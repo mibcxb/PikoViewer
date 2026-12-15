@@ -137,8 +137,9 @@ pub(crate) fn spawn_scan_worker(
                         .spawn(move || {
                             let (files, dirs, hidden_unsupported, error) =
                                 if let Some((archive_path, inner)) = split_archive(&r.dir) {
-                                    let (f, d) = archive.list_archive_dir(&archive_path, &inner);
-                                    (f, d, 0, None)
+                                    let (f, d, err) =
+                                        archive.list_archive_dir(&archive_path, &inner);
+                                    (f, d, 0, err)
                                 } else {
                                     match list_fs_dir(&r.dir, r.show_unsupported) {
                                         Ok((f, d, skipped)) => (f, d, skipped, None),

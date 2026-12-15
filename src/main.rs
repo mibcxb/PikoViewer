@@ -122,6 +122,7 @@ struct ImageBrowser {
     thumb_order: VecDeque<PathBuf>,
     full_pending: HashMap<PathBuf, u64>,
     full_failed: HashMap<PathBuf, Instant>,
+    gif_failed: HashSet<PathBuf>,
     previews: HashMap<PathBuf, TextureHandle>,
     preview_pending: HashMap<PathBuf, u64>,
     gif: Option<GifAnim>,
@@ -268,6 +269,7 @@ impl ImageBrowser {
             thumb_order: VecDeque::new(),
             full_pending: HashMap::new(),
             full_failed: HashMap::new(),
+            gif_failed: HashSet::new(),
             previews: HashMap::new(),
             preview_pending: HashMap::new(),
             gif: None,
@@ -719,6 +721,7 @@ impl ImageBrowser {
                     Err(e) => {
                         self.gif = None;
                         self.gif_path = None;
+                        self.gif_failed.insert(path);
                         self.toast = Some((e.message().to_string(), Instant::now()));
                     }
                 }
@@ -730,6 +733,7 @@ impl ImageBrowser {
         self.gif = None;
         self.gif_path = None;
         self.gif_pending.clear();
+        self.gif_failed.clear();
     }
 
     fn poll_worker(&mut self, ctx: &egui::Context) {
@@ -2245,6 +2249,24 @@ impl ImageBrowser {
     fn play_gif(&mut self, ui: &mut egui::Ui, path: &Path) {
         ui.painter()
             .rect_filled(ui.available_rect_before_wrap(), 0.0, dark::CANVAS);
+        if self.gif_failed.contains(path) {
+            let mut retry = false;
+            ui.centered_and_justified(|ui| {
+                ui.vertical_centered(|ui| {
+                    ui.label(egui::RichText::new("无法解码 GIF").color(dark::TEXT_2));
+                    ui.add_space(8.0);
+                    if Self::dark_button(ui, "重试", "重新解码").clicked() {
+                        retry = true;
+                    }
+                });
+            });
+            if retry {
+                self.gif_failed.remove(path);
+                self.gif_pending.remove(path);
+                ui.ctx().request_repaint();
+            }
+            return;
+        }
         if self.gif_path.as_deref() != Some(path) || self.gif.is_none() {
             if !self.gif_pending.contains_key(path) {
                 let id = self.next_id();
@@ -2372,9 +2394,22 @@ impl ImageBrowser {
         }
 
         if let Some(err) = self.video.as_ref().and_then(|v| v.failed.clone()) {
+            let mut retry = false;
             ui.centered_and_justified(|ui| {
-                ui.label(egui::RichText::new(format!("无法打开视频：{}", err)).color(dark::TEXT_2));
+                ui.vertical_centered(|ui| {
+                    ui.label(
+                        egui::RichText::new(format!("无法打开视频：{}", err)).color(dark::TEXT_2),
+                    );
+                    ui.add_space(8.0);
+                    if Self::dark_button(ui, "重试", "重新打开视频").clicked() {
+                        retry = true;
+                    }
+                });
             });
+            if retry {
+                self.reset_video();
+                ui.ctx().request_repaint();
+            }
             return;
         }
 
@@ -2791,12 +2826,34 @@ impl ImageBrowser {
                 .paint_at(ui, img_rect);
         } else if self.full_failed.contains_key(path) {
             painter.text(
-                avail.center(),
+                avail.center() - Vec2::new(0.0, 18.0),
                 Align2::CENTER_CENTER,
                 "无法解码这张图片",
                 FontId::proportional(15.0),
                 dark::TEXT_2,
             );
+            let btn_rect = egui::Rect::from_center_size(
+                avail.center() + Vec2::new(0.0, 14.0),
+                Vec2::new(76.0, 28.0),
+            );
+            let btn = ui.put(
+                btn_rect,
+                egui::Button::new(egui::RichText::new("重试").color(dark::TEXT).size(12.0))
+                    .fill(dark::PANEL_2)
+                    .stroke(egui::Stroke::new(1.0, dark::BORDER))
+                    .corner_radius(8),
+            );
+            if btn.clicked() {
+                self.full_failed.remove(path);
+                self.full = None;
+                let id = self.next_id();
+                self.full_pending.insert(path.to_path_buf(), id);
+                let _ = self.work_tx.send(Work::Full {
+                    path: path.to_path_buf(),
+                    request_id: id,
+                });
+                ctx.request_repaint();
+            }
         } else {
             painter.text(
                 avail.center(),
