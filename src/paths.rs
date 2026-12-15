@@ -25,12 +25,25 @@ pub(crate) fn is_archive_entry(p: &Path) -> bool {
     p.to_string_lossy().contains("!/")
 }
 
+/// Split `outer.zip!/inner.zip!/dir/file` into the innermost archive path
+/// (`outer.zip!/inner.zip`) and the entry path inside it (`dir/file`).
 pub(crate) fn split_archive(p: &Path) -> Option<(PathBuf, String)> {
     let s = p.to_string_lossy().to_string();
-    let idx = s.find("!/")?;
+    let idx = s.rfind("!/")?;
     let (a, b) = s.split_at(idx);
-    let inner = b[1..].trim_start_matches('/').to_string();
+    let inner = b[2..].trim_start_matches('/').to_string();
     Some((PathBuf::from(a), inner))
+}
+
+/// For a nested archive (`outer.zip!/sub/inner.zip`), return the directory
+/// that contains it (`outer.zip!/sub` or `outer.zip!/`). `None` for a real file.
+pub(crate) fn archive_entry_parent(archive: &Path) -> Option<PathBuf> {
+    let (outer, entry) = split_archive(archive)?;
+    let t = entry.trim_end_matches('/');
+    Some(match t.rfind('/') {
+        Some(i) => PathBuf::from(format!("{}!/{}", outer.display(), &t[..i])),
+        None => archive_root_dir(&outer),
+    })
 }
 
 pub(crate) fn archive_root_dir(archive: &Path) -> PathBuf {
@@ -112,7 +125,7 @@ pub(crate) fn strip_verbatim(p: &Path) -> PathBuf {
 /// Breadcrumb components for a filesystem directory or an archive entry.
 pub(crate) fn path_components(current_dir: &Path) -> Vec<PathBuf> {
     if let Some((archive, inner)) = split_archive(current_dir) {
-        let mut parts = fs_path_components(&archive);
+        let mut parts = path_components(&archive);
         if let Some(last) = parts.pop() {
             parts.push(archive_root_dir(&last));
         }
@@ -190,6 +203,46 @@ mod tests {
                 PathBuf::from(r"C:\pics"),
                 PathBuf::from(r"C:\pics\a.zip!/"),
                 PathBuf::from(r"C:\pics\a.zip!/sub"),
+            ]
+        );
+    }
+
+    #[test]
+    fn split_archive_nested_uses_innermost_archive() {
+        let (archive, inner) =
+            split_archive(Path::new(r"C:\pics\outer.zip!/sub/inner.zip!/dir/a.png")).unwrap();
+        assert_eq!(archive, PathBuf::from(r"C:\pics\outer.zip!/sub/inner.zip"));
+        assert_eq!(inner, "dir/a.png");
+        let (archive, inner) = split_archive(Path::new(r"C:\pics\outer.zip!/inner.zip!/")).unwrap();
+        assert_eq!(archive, PathBuf::from(r"C:\pics\outer.zip!/inner.zip"));
+        assert_eq!(inner, "");
+    }
+
+    #[test]
+    fn archive_entry_parent_walks_nested_archives() {
+        assert_eq!(
+            archive_entry_parent(Path::new(r"C:\pics\outer.zip!/inner.zip")),
+            Some(PathBuf::from(r"C:\pics\outer.zip!/"))
+        );
+        assert_eq!(
+            archive_entry_parent(Path::new(r"C:\pics\outer.zip!/sub/inner.zip")),
+            Some(PathBuf::from(r"C:\pics\outer.zip!/sub"))
+        );
+        assert_eq!(archive_entry_parent(Path::new(r"C:\pics\a.zip")), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn nested_archive_path_components() {
+        assert_eq!(
+            path_components(Path::new(r"C:\pics\outer.zip!/sub/inner.zip!/dir")),
+            vec![
+                PathBuf::from(r"C:\"),
+                PathBuf::from(r"C:\pics"),
+                PathBuf::from(r"C:\pics\outer.zip!/"),
+                PathBuf::from(r"C:\pics\outer.zip!/sub"),
+                PathBuf::from(r"C:\pics\outer.zip!/sub/inner.zip!/"),
+                PathBuf::from(r"C:\pics\outer.zip!/sub/inner.zip!/dir"),
             ]
         );
     }

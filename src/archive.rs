@@ -449,4 +449,54 @@ mod tests {
             b"hello"
         );
     }
+
+    #[test]
+    fn nested_zip_lists_and_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        let inner_bytes = {
+            let mut buf = std::io::Cursor::new(Vec::new());
+            {
+                let mut zw = zip::ZipWriter::new(&mut buf);
+                let opts = zip::write::SimpleFileOptions::default();
+                zw.add_directory("pics/", opts).unwrap();
+                zw.start_file("pics/img.png", opts).unwrap();
+                zw.write_all(b"nested").unwrap();
+                zw.finish().unwrap();
+            }
+            buf.into_inner()
+        };
+        let outer_path = dir.path().join("outer.zip");
+        {
+            let file = std::fs::File::create(&outer_path).unwrap();
+            let mut zw = zip::ZipWriter::new(file);
+            let opts = zip::write::SimpleFileOptions::default();
+            zw.start_file("sub/inner.zip", opts).unwrap();
+            zw.write_all(&inner_bytes).unwrap();
+            zw.finish().unwrap();
+        }
+        let nested_root = PathBuf::from(format!("{}!/sub/inner.zip!/", outer_path.display()));
+        let svc = ArchiveService::new();
+        let (files, dirs) = svc.list_archive_dir(
+            &PathBuf::from(format!("{}!/sub/inner.zip", outer_path.display())),
+            "",
+        );
+        assert!(dirs.iter().any(|p| p.to_string_lossy().ends_with("pics")));
+        assert!(files.is_empty());
+        let (files, _) = svc.list_archive_dir(
+            &PathBuf::from(format!("{}!/sub/inner.zip", outer_path.display())),
+            "pics",
+        );
+        assert!(
+            files
+                .iter()
+                .any(|p| p.to_string_lossy().ends_with("img.png"))
+        );
+        let entry = archive_entry_path(
+            &PathBuf::from(format!("{}!/sub/inner.zip", outer_path.display())),
+            "pics",
+            "img.png",
+        );
+        assert!(entry.starts_with(&nested_root));
+        assert_eq!(svc.read_entry_bytes_of_path(&entry).unwrap(), b"nested");
+    }
 }

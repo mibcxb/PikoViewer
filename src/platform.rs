@@ -29,6 +29,17 @@ pub(crate) fn copy_text(text: &str) -> Result<(), String> {
 
 pub(crate) fn copy_image(path: &Path) -> Result<(), String> {
     let img = image::open(path).map_err(|e| e.to_string())?.to_rgba8();
+    copy_rgba(img)
+}
+
+pub(crate) fn copy_image_bytes(bytes: &[u8]) -> Result<(), String> {
+    let img = image::load_from_memory(bytes)
+        .map_err(|e| e.to_string())?
+        .to_rgba8();
+    copy_rgba(img)
+}
+
+fn copy_rgba(img: image::RgbaImage) -> Result<(), String> {
     let (w, h) = img.dimensions();
     let data = arboard::ImageData {
         width: w as usize,

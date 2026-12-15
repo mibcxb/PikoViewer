@@ -11,7 +11,9 @@ use eframe::egui;
 use egui::{Align2, Color32, FontId, Key, Sense, TextureHandle, TextureOptions, Vec2};
 
 mod paths;
-use paths::{archive_root_dir, is_archive_entry, is_archive_ext, split_archive};
+use paths::{
+    archive_entry_parent, archive_root_dir, is_archive_entry, is_archive_ext, split_archive,
+};
 
 mod model;
 use model::{GifAnim, GridSize, SortType, Work, WorkResult};
@@ -104,6 +106,7 @@ struct ImageBrowser {
     full: Option<(PathBuf, TextureHandle, (usize, usize))>,
     icons: ui::theme::Icons,
     subdirs: HashMap<PathBuf, Vec<PathBuf>>,
+    archive: ArchiveService,
     work_tx: XSender<Work>,
     work_rx: XReceiver<WorkResult>,
     prev_tx: XSender<(PathBuf, u64)>,
@@ -238,6 +241,7 @@ impl ImageBrowser {
             full: None,
             icons,
             subdirs: HashMap::new(),
+            archive,
             work_tx: req_tx,
             work_rx: res_rx,
             prev_tx,
@@ -385,11 +389,15 @@ impl ImageBrowser {
     fn go_up(&mut self) {
         if let Some((archive, inner)) = split_archive(&self.current_dir) {
             if inner.is_empty() {
-                let fs_parent = archive
-                    .parent()
-                    .map(|p| p.to_path_buf())
-                    .unwrap_or(archive.clone());
-                self.navigate(&fs_parent);
+                if let Some(parent) = archive_entry_parent(&archive) {
+                    self.navigate(&parent);
+                } else {
+                    let fs_parent = archive
+                        .parent()
+                        .map(|p| p.to_path_buf())
+                        .unwrap_or(archive.clone());
+                    self.navigate(&fs_parent);
+                }
             } else {
                 let t = inner.trim_end_matches('/');
                 let parent_inner = match t.rfind('/') {
@@ -988,7 +996,7 @@ impl ImageBrowser {
     fn open_path(&mut self, p: &Path) {
         if self.view_dirs.contains(p) {
             self.navigate(p);
-        } else if is_archive_ext(p) && !is_archive_entry(p) {
+        } else if is_archive_ext(p) {
             self.enter_archive(p);
         } else if is_media_ext(p) {
             self.open_viewer(p.to_path_buf());
@@ -996,17 +1004,20 @@ impl ImageBrowser {
     }
 
     fn context_menu_for(&mut self, ui: &mut egui::Ui, f: &Path) {
+        let virtual_entry = is_archive_entry(f);
         if ui.button("打开").clicked() {
             self.open_path(f);
             ui.close();
         }
-        if ui.button("用默认程序打开").clicked() {
-            let _ = platform::open_with_default(f);
-            ui.close();
-        }
-        if ui.button("在资源管理器中显示").clicked() {
-            platform::reveal_in_explorer(f);
-            ui.close();
+        if !virtual_entry {
+            if ui.button("用默认程序打开").clicked() {
+                let _ = platform::open_with_default(f);
+                ui.close();
+            }
+            if ui.button("在资源管理器中显示").clicked() {
+                platform::reveal_in_explorer(f);
+                ui.close();
+            }
         }
         ui.separator();
         if ui.button("复制路径").clicked() {
@@ -1015,37 +1026,47 @@ impl ImageBrowser {
             ui.close();
         }
         if ui.button("复制图片").clicked() {
-            match platform::copy_image(f) {
+            let res = if virtual_entry {
+                match self.archive.read_entry_bytes_of_path(f) {
+                    Some(bytes) => platform::copy_image_bytes(&bytes),
+                    None => Err("无法读取压缩包内文件".into()),
+                }
+            } else {
+                platform::copy_image(f)
+            };
+            match res {
                 Ok(()) => self.toast = Some(("已复制图片".into(), Instant::now())),
                 Err(e) => self.toast = Some((format!("复制失败: {}", e), Instant::now())),
             }
             ui.close();
         }
-        ui.separator();
-        if ui.button("重命名").clicked() {
-            let name = f
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .to_string();
-            self.rename_target = Some((f.to_path_buf(), name));
-            ui.close();
-        }
-        if ui.button("删除到回收站").clicked() {
-            let paths = if self.selection_multi.contains(f) {
-                self.selected_paths()
-            } else {
-                vec![f.to_path_buf()]
-            };
-            self.confirm_delete = Some(paths);
-            ui.close();
-        }
-        if ui.button("设为桌面背景").clicked() {
-            match platform::set_wallpaper(f) {
-                Ok(()) => self.toast = Some(("已设置桌面背景".into(), Instant::now())),
-                Err(e) => self.toast = Some((e, Instant::now())),
+        if !virtual_entry {
+            ui.separator();
+            if ui.button("重命名").clicked() {
+                let name = f
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .to_string();
+                self.rename_target = Some((f.to_path_buf(), name));
+                ui.close();
             }
-            ui.close();
+            if ui.button("删除到回收站").clicked() {
+                let paths = if self.selection_multi.contains(f) {
+                    self.selected_paths()
+                } else {
+                    vec![f.to_path_buf()]
+                };
+                self.confirm_delete = Some(paths);
+                ui.close();
+            }
+            if ui.button("设为桌面背景").clicked() {
+                match platform::set_wallpaper(f) {
+                    Ok(()) => self.toast = Some(("已设置桌面背景".into(), Instant::now())),
+                    Err(e) => self.toast = Some((e, Instant::now())),
+                }
+                ui.close();
+            }
         }
         ui.separator();
         if ui.button("信息 / EXIF").clicked() {
@@ -1871,7 +1892,7 @@ impl ImageBrowser {
         painter.rect_filled(rect, 8.0, light::SURFACE_2);
         if let Some(sel) = &sel {
             let is_dir = self.view_dirs.contains(sel);
-            let is_archive = is_archive_ext(sel) && !is_archive_entry(sel);
+            let is_archive = is_archive_ext(sel);
             if is_dir || is_archive {
                 let icon_name = if is_dir { "ic_folder" } else { "ic_file_image" };
                 if let Some(icon) = self.icons.texture(icon_name) {
@@ -2922,13 +2943,18 @@ impl eframe::App for ImageBrowser {
                 }
             }
             if pressed(Key::Delete) {
-                let paths = self.selected_paths();
+                let paths: Vec<PathBuf> = self
+                    .selected_paths()
+                    .into_iter()
+                    .filter(|p| !is_archive_entry(p))
+                    .collect();
                 if !paths.is_empty() {
                     self.confirm_delete = Some(paths);
                 }
             }
             if pressed(Key::F2)
                 && let Some(p) = self.selected.clone()
+                && !is_archive_entry(&p)
             {
                 let name = p
                     .file_name()
