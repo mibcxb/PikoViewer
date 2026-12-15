@@ -19,7 +19,7 @@ opener = "0.8"
 walkdir = "2"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.59", features = ["Win32_UI_WindowsAndMessaging", "Win32_Globalization"] }
 crossbeam-channel = "0.5"
 rusqlite = { version = "0.31", features = ["bundled"] }
 sha2 = "0.10"

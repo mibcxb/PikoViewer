@@ -317,6 +317,128 @@ impl Store {
     }
 }
 
+fn has_cjk(s: &str) -> bool {
+    s.chars().any(|c| {
+        matches!(
+            c as u32,
+            0x3400..=0x4DBF
+                | 0x4E00..=0x9FFF
+                | 0x3040..=0x30FF
+                | 0xAC00..=0xD7AF
+                | 0x20000..=0x2FA1F
+        )
+    })
+}
+
+fn suspicious_non_cjk(s: &str) -> bool {
+    s.chars().any(|c| {
+        matches!(
+            c as u32,
+            0x0250..=0x036F | 0x0370..=0x052F | 0x0590..=0x08FF
+        )
+    })
+}
+
+/// Decode a raw ZIP filename.
+/// - Flagged UTF-8 is always decoded as UTF-8.
+/// - Unflagged bytes that are valid UTF-8 are kept as UTF-8 unless they look
+///   like GBK bytes that accidentally form valid UTF-8 (Greek/Cyrillic glyphs
+///   where GBK yields CJK).
+/// - Other legacy bytes use GBK (strict, Windows) and fall back to CP437.
+///
+/// Backslashes are normalized to `/`.
+pub(crate) fn decode_zip_name(raw: &[u8], utf8_flag: bool) -> String {
+    let decoded = if utf8_flag {
+        String::from_utf8_lossy(raw).into_owned()
+    } else if let Ok(utf8) = std::str::from_utf8(raw) {
+        if utf8.is_ascii() || has_cjk(utf8) {
+            utf8.to_string()
+        } else if let Some(gbk) = decode_legacy_gbk(raw)
+            && has_cjk(&gbk)
+            && suspicious_non_cjk(utf8)
+        {
+            gbk
+        } else {
+            utf8.to_string()
+        }
+    } else if let Some(s) = decode_legacy_gbk(raw) {
+        s
+    } else {
+        decode_cp437(raw)
+    };
+    decoded.replace('\\', "/")
+}
+
+fn decoded_zip_entry_name(e: &zip::read::ZipFile<'_>) -> String {
+    let raw = e.name_raw();
+    // The zip crate decodes flagged UTF-8 directly and unflagged names as
+    // CP437, so equality with `name()` tells us whether the UTF-8 flag is set.
+    let utf8_flag = std::str::from_utf8(raw)
+        .map(|s| e.name() == s)
+        .unwrap_or(false);
+    decode_zip_name(raw, utf8_flag)
+}
+
+#[cfg(windows)]
+fn decode_legacy_gbk(raw: &[u8]) -> Option<String> {
+    use windows_sys::Win32::Globalization::MultiByteToWideChar;
+    const CP_GBK: u32 = 936;
+    let len = i32::try_from(raw.len()).ok()?;
+    const MB_ERR_INVALID_CHARS: u32 = 8;
+    let needed = unsafe {
+        MultiByteToWideChar(
+            CP_GBK,
+            MB_ERR_INVALID_CHARS,
+            raw.as_ptr(),
+            len,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if needed <= 0 {
+        return None;
+    }
+    let mut buf = vec![0u16; needed as usize];
+    let written = unsafe {
+        MultiByteToWideChar(
+            CP_GBK,
+            MB_ERR_INVALID_CHARS,
+            raw.as_ptr(),
+            len,
+            buf.as_mut_ptr(),
+            needed,
+        )
+    };
+    if written <= 0 {
+        return None;
+    }
+    Some(String::from_utf16_lossy(&buf[..written as usize]))
+}
+
+#[cfg(not(windows))]
+fn decode_legacy_gbk(_raw: &[u8]) -> Option<String> {
+    None
+}
+
+fn decode_cp437(raw: &[u8]) -> String {
+    const HIGH: &str = "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒáíóúñÑªº¿⌐¬½¼¡«»░▒▓│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■ ";
+    let chars: Vec<char> = HIGH.chars().collect();
+    let mut out = String::with_capacity(raw.len());
+    for &b in raw {
+        if b < 0x80 {
+            out.push(b as char);
+        } else {
+            out.push(
+                chars
+                    .get((b - 0x80) as usize)
+                    .copied()
+                    .unwrap_or('\u{FFFD}'),
+            );
+        }
+    }
+    out
+}
+
 fn collect_zip_entries(
     mut entries: impl Iterator<Item = (String, bool, u64, bool)>,
     prefix: &str,
@@ -325,7 +447,7 @@ fn collect_zip_entries(
     let mut encrypted = false;
     for (raw_name, is_dir, size, is_encrypted) in entries.by_ref() {
         encrypted |= is_encrypted;
-        let name = raw_name.replace('\\', "/");
+        let name = raw_name;
         if !name.starts_with(prefix) {
             continue;
         }
@@ -350,7 +472,12 @@ fn list_zip_entries_archive(z: &mut zip::ZipArchive<File>, prefix: &str) -> Opti
     let mut raw = Vec::with_capacity(z.len());
     for i in 0..z.len() {
         let e = z.by_index(i).ok()?;
-        raw.push((e.name().to_string(), e.is_dir(), e.size(), e.encrypted()));
+        raw.push((
+            decoded_zip_entry_name(&e),
+            e.is_dir(),
+            e.size(),
+            e.encrypted(),
+        ));
     }
     Some(collect_zip_entries(raw.into_iter(), prefix))
 }
@@ -360,7 +487,12 @@ pub(crate) fn list_zip_entries<R: Read + Seek>(mut source: R, prefix: &str) -> O
     let mut raw = Vec::with_capacity(z.len());
     for i in 0..z.len() {
         let e = z.by_index(i).ok()?;
-        raw.push((e.name().to_string(), e.is_dir(), e.size(), e.encrypted()));
+        raw.push((
+            decoded_zip_entry_name(&e),
+            e.is_dir(),
+            e.size(),
+            e.encrypted(),
+        ));
     }
     Some(collect_zip_entries(raw.into_iter(), prefix))
 }
@@ -395,16 +527,22 @@ fn list_7z_entries_from_bytes(bytes: &[u8], prefix: &str) -> Option<Vec<(String,
     Some(list_7z_entries(&r.archive().files, prefix))
 }
 
-fn read_zip_entry(z: &mut zip::ZipArchive<File>, entry: &str) -> Option<Vec<u8>> {
-    let direct = z.by_name(entry).ok().map(|_| ());
-    if direct.is_some() {
-        let mut f = z.by_name(entry).ok()?;
-        let mut out = Vec::new();
-        f.read_to_end(&mut out).ok()?;
-        return Some(out);
+/// Find the first entry whose decoded/normalized name matches `entry`.
+/// Duplicate names in a ZIP are listed once; reads pick the first matching entry.
+fn find_zip_index<R: Read + Seek>(z: &mut zip::ZipArchive<R>, entry: &str) -> Option<usize> {
+    let want = entry.replace('\\', "/");
+    for i in 0..z.len() {
+        let Ok(e) = z.by_index(i) else { continue };
+        if decoded_zip_entry_name(&e) == want {
+            return Some(i);
+        }
     }
-    let alt = entry.replace('/', "\\");
-    let mut f = z.by_name(&alt).ok()?;
+    None
+}
+
+fn read_zip_entry(z: &mut zip::ZipArchive<File>, entry: &str) -> Option<Vec<u8>> {
+    let idx = find_zip_index(z, entry)?;
+    let mut f = z.by_index(idx).ok()?;
     let mut out = Vec::new();
     f.read_to_end(&mut out).ok()?;
     Some(out)
@@ -412,15 +550,11 @@ fn read_zip_entry(z: &mut zip::ZipArchive<File>, entry: &str) -> Option<Vec<u8>>
 
 fn read_zip_entry_from_bytes(bytes: Vec<u8>, entry: &str) -> Option<Vec<u8>> {
     let mut z = zip::ZipArchive::new(Cursor::new(bytes)).ok()?;
-    let alt = entry.replace('/', "\\");
-    for name in [entry.to_string(), alt] {
-        if let Ok(mut f) = z.by_name(&name) {
-            let mut out = Vec::new();
-            f.read_to_end(&mut out).ok()?;
-            return Some(out);
-        }
-    }
-    None
+    let idx = find_zip_index(&mut z, entry)?;
+    let mut f = z.by_index(idx).ok()?;
+    let mut out = Vec::new();
+    f.read_to_end(&mut out).ok()?;
+    Some(out)
 }
 
 fn read_7z_entry(reader: &mut sevenz_rust::SevenZReader<File>, entry: &str) -> Option<Vec<u8>> {
@@ -582,6 +716,72 @@ mod tests {
         );
         let entry = archive_entry_path(&zip_path, "sub", "img.png");
         assert_eq!(svc.read_entry_bytes_of_path(&entry).unwrap(), b"slash");
+    }
+
+    #[test]
+    fn utf8_zip_names_list_and_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let zip_path = dir.path().join("utf8.zip");
+        {
+            let file = std::fs::File::create(&zip_path).unwrap();
+            let mut zw = zip::ZipWriter::new(file);
+            let opts = zip::write::SimpleFileOptions::default();
+            zw.add_directory("图片/", opts).unwrap();
+            zw.start_file("图片/猫咪.png", opts).unwrap();
+            zw.write_all(b"utf8-data").unwrap();
+            zw.finish().unwrap();
+        }
+        let svc = ArchiveService::new();
+        let (files, dirs, err) = svc.list_archive_dir(&zip_path, "");
+        assert!(err.is_none());
+        assert!(files.is_empty());
+        assert!(dirs.iter().any(|p| p.to_string_lossy().ends_with("图片")));
+        let (files, _, err) = svc.list_archive_dir(&zip_path, "图片");
+        assert!(err.is_none());
+        assert!(
+            files
+                .iter()
+                .any(|p| p.to_string_lossy().ends_with("猫咪.png"))
+        );
+        let entry = archive_entry_path(&zip_path, "图片", "猫咪.png");
+        assert_eq!(svc.read_entry_bytes_of_path(&entry).unwrap(), b"utf8-data");
+    }
+
+    #[test]
+    fn decode_zip_name_prefers_utf8_then_legacy() {
+        assert_eq!(
+            decode_zip_name("中文/文件.txt".as_bytes(), false),
+            "中文/文件.txt"
+        );
+        assert_eq!(
+            decode_zip_name("中文/文件.txt".as_bytes(), true),
+            "中文/文件.txt"
+        );
+        assert_eq!(decode_zip_name(b"dir\\sub\\a.png", false), "dir/sub/a.png");
+        assert_eq!(
+            decode_zip_name(&[0x82, b'.', b't', b'x', b't'], false),
+            "é.txt"
+        );
+        #[cfg(windows)]
+        assert_eq!(
+            decode_zip_name(&[0xCD, 0xBC, 0xC6, 0xAC, b'.', b'j', b'p', b'g'], false),
+            "图片.jpg"
+        );
+    }
+
+    #[test]
+    fn duplicate_zip_entries_are_deduped_first_wins() {
+        let entries = vec![
+            ("dup.txt".to_string(), false, 10u64, false),
+            ("dup.txt".to_string(), false, 20u64, false),
+            ("sub/a.png".to_string(), false, 5u64, false),
+        ];
+        let (list, encrypted) = collect_zip_entries(entries.into_iter(), "");
+        assert!(!encrypted);
+        let dup = list.iter().find(|(n, _, _)| n == "dup.txt").unwrap();
+        assert_eq!(dup.2, 10);
+        let sub = list.iter().find(|(n, _, _)| n == "sub").unwrap();
+        assert!(sub.1);
     }
 
     #[test]
