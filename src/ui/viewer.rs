@@ -13,6 +13,20 @@ use crate::ui::tokens::{dark, pal};
 use eframe::egui;
 use egui::{Align2, Color32, FontId, Sense, TextureOptions, Vec2};
 
+struct SingleViewTiles<'a> {
+    path: &'a Path,
+    doc_request_id: u64,
+    avail: egui::Rect,
+    center: egui::Pos2,
+    scale: f32,
+    rot_swap: bool,
+    angle: f32,
+    width: usize,
+    height: usize,
+    cached: &'a [((u32, u32), egui::TextureHandle)],
+    pending: &'a HashSet<(u32, u32)>,
+}
+
 impl ImageBrowser {
     pub(crate) fn reset_gif(&mut self) {
         self.gif = None;
@@ -850,7 +864,21 @@ impl ImageBrowser {
             self.play_gif(ui, path);
             return;
         }
+        self.ensure_full_requested(ui, path);
 
+        let ctx = ui.ctx().clone();
+        let avail = ui.available_rect_before_wrap();
+        let resp = ui.allocate_rect(avail, Sense::click_and_drag());
+        let painter = ui.painter_at(avail);
+        painter.rect_filled(avail, 0.0, dark::CANVAS);
+        self.handle_single_view_pointer(&ctx, &resp, avail);
+        self.draw_single_view(ui, &ctx, &painter, avail, path);
+        if self.show_info {
+            self.viewer_info(&ctx, path);
+        }
+    }
+
+    fn ensure_full_requested(&mut self, ui: &mut egui::Ui, path: &Path) {
         let needs_full = self.full.as_ref().map(|d| d.path != path).unwrap_or(true);
         if needs_full
             && !self.full_pending.contains_key(path)
@@ -861,13 +889,14 @@ impl ImageBrowser {
             self.tile_tx.open(path, id);
             ui.ctx().request_repaint();
         }
+    }
 
-        let ctx = ui.ctx().clone();
-        let avail = ui.available_rect_before_wrap();
-        let resp = ui.allocate_rect(avail, Sense::click_and_drag());
-        let painter = ui.painter_at(avail);
-        painter.rect_filled(avail, 0.0, dark::CANVAS);
-
+    fn handle_single_view_pointer(
+        &mut self,
+        ctx: &egui::Context,
+        resp: &egui::Response,
+        avail: egui::Rect,
+    ) {
         if resp.hovered() {
             let scroll = ctx.input_mut(|i| {
                 let d = i.smooth_scroll_delta.y;
@@ -904,7 +933,39 @@ impl ImageBrowser {
             }
             self.pan = Vec2::ZERO;
         }
+    }
 
+    fn draw_single_view(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        painter: &egui::Painter,
+        avail: egui::Rect,
+        path: &Path,
+    ) {
+        if self.full.as_ref().is_some_and(|d| d.path == path) {
+            self.draw_full_image(ui, ctx, avail, path);
+        } else if self.full_failed.contains_key(path) {
+            self.draw_failed_image(ui, ctx, painter, avail, path);
+        } else {
+            painter.text(
+                avail.center(),
+                Align2::CENTER_CENTER,
+                crate::i18n::t("\u{6b63}\u{5728}\u{52a0}\u{8f7d}\u{2026}"),
+                FontId::proportional(15.0),
+                dark::TEXT_2,
+            );
+            ctx.request_repaint_after(Duration::from_millis(50));
+        }
+    }
+
+    fn draw_full_image(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        avail: egui::Rect,
+        path: &Path,
+    ) {
         let loaded = self.full.as_ref().filter(|d| d.path == path).map(|d| {
             (
                 d.request_id,
@@ -920,7 +981,7 @@ impl ImageBrowser {
                 d.tile_pending.clone(),
             )
         });
-        if let Some((
+        let Some((
             doc_request_id,
             overview_tex,
             w,
@@ -930,165 +991,185 @@ impl ImageBrowser {
             cached_tiles,
             tile_pending,
         )) = loaded
-        {
-            let rot_swap = self.rotation % 2 == 1;
-            let (ew, eh) = if rot_swap {
-                (h as f32, w as f32)
-            } else {
-                (w as f32, h as f32)
-            };
-            let pad = 24.0;
-            let base = ((avail.width() - pad * 2.0) / ew)
-                .min((avail.height() - pad * 2.0) / eh)
-                .clamp(0.001, 1.0);
-            self.last_fit = base;
-            let scale = (base * self.zoom).max(0.001);
-            let rw = ew * scale;
-            let rh = eh * scale;
-            let max_x = ((rw - avail.width()) / 2.0).max(0.0);
-            let max_y = ((rh - avail.height()) / 2.0).max(0.0);
-            self.pan.x = self.pan.x.clamp(-max_x, max_x);
-            self.pan.y = self.pan.y.clamp(-max_y, max_y);
-            let center = avail.center() + self.pan;
-            let size = Vec2::new(w as f32 * scale, h as f32 * scale);
-            let img_rect = egui::Rect::from_center_size(center, size);
-            let uv = if self.flip_h || self.flip_v {
-                egui::Rect::from_min_max(
-                    egui::pos2(
-                        if self.flip_h { 1.0 } else { 0.0 },
-                        if self.flip_v { 1.0 } else { 0.0 },
-                    ),
-                    egui::pos2(
-                        if self.flip_h { 0.0 } else { 1.0 },
-                        if self.flip_v { 0.0 } else { 1.0 },
-                    ),
-                )
-            } else {
-                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0))
-            };
-            let angle = self.rotation as f32 * std::f32::consts::FRAC_PI_2;
-            egui::Image::new(egui::load::SizedTexture::new(overview_tex.id(), size))
-                .uv(uv)
-                .rotate(angle, Vec2::splat(0.5))
-                .paint_at(ui, img_rect);
-
-            if tiled && scale > overview_scale * 1.15 {
-                let (cols, rows) = tile_count(w, h);
-                let mut to_request: Vec<((u32, u32), f32)> = Vec::new();
-                let hit_rect = avail.expand(32.0);
-                for row in 0..rows {
-                    for col in 0..cols {
-                        let key = (col, row);
-                        let (x0, y0, x1, y1) = tile_bounds(col, row, w, h);
-                        let tw = (x1 - x0) as f32 * scale;
-                        let th = (y1 - y0) as f32 * scale;
-                        let ox = ((x0 + x1) as f32 * 0.5 - w as f32 * 0.5) * scale;
-                        let oy = ((y0 + y1) as f32 * 0.5 - h as f32 * 0.5) * scale;
-                        let (rx, ry) = tile_offset(ox, oy, self.flip_h, self.flip_v, self.rotation);
-                        let tile_center = center + Vec2::new(rx, ry);
-                        // Culling uses the rotated on-screen extents; painting uses the
-                        // unrotated tile rect because egui rotates the texture in-place.
-                        let (half_w, half_h) = if rot_swap {
-                            (th * 0.5, tw * 0.5)
-                        } else {
-                            (tw * 0.5, th * 0.5)
-                        };
-                        let cull_rect = egui::Rect::from_min_max(
-                            tile_center - Vec2::new(half_w, half_h),
-                            tile_center + Vec2::new(half_w, half_h),
-                        );
-                        if !cull_rect.intersects(hit_rect) {
-                            continue;
-                        }
-                        let tile_rect =
-                            egui::Rect::from_center_size(tile_center, Vec2::new(tw, th));
-                        if let Some((_, tile_tex)) = cached_tiles.iter().find(|(k, _)| *k == key) {
-                            // The tile texture already contains only this crop; apply
-                            // flips in tile-local UV space (full 0..1, reversed if flipped).
-                            let tile_uv = egui::Rect::from_min_max(
-                                egui::pos2(
-                                    if self.flip_h { 1.0 } else { 0.0 },
-                                    if self.flip_v { 1.0 } else { 0.0 },
-                                ),
-                                egui::pos2(
-                                    if self.flip_h { 0.0 } else { 1.0 },
-                                    if self.flip_v { 0.0 } else { 1.0 },
-                                ),
-                            );
-                            egui::Image::new(egui::load::SizedTexture::new(
-                                tile_tex.id(),
-                                Vec2::new(tw, th),
-                            ))
-                            .uv(tile_uv)
-                            .rotate(angle, Vec2::splat(0.5))
-                            .paint_at(ui, tile_rect);
-                        } else if !tile_pending.contains(&key) {
-                            let dist = (tile_center - avail.center()).length_sq();
-                            to_request.push((key, dist));
-                        }
-                    }
-                }
-                const MAX_TILE_PENDING: usize = 6;
-                to_request.sort_by(|a, b| a.1.total_cmp(&b.1));
-                let free_slots = MAX_TILE_PENDING.saturating_sub(tile_pending.len());
-                let request: Vec<(u32, u32)> = to_request
-                    .into_iter()
-                    .take(free_slots)
-                    .map(|(k, _)| k)
-                    .collect();
-                if !request.is_empty() {
-                    if let Some(doc) = self.full.as_mut() {
-                        for (col, row) in request {
-                            doc.tile_pending.insert((col, row));
-                            self.tile_tx.request_tile(path, doc_request_id, col, row);
-                        }
-                    }
-                    ctx.request_repaint();
-                }
-            }
-        } else if self.full_failed.contains_key(path) {
-            painter.text(
-                avail.center() - Vec2::new(0.0, 18.0),
-                Align2::CENTER_CENTER,
-                crate::i18n::t("无法解码这张图片"),
-                FontId::proportional(15.0),
-                dark::TEXT_2,
-            );
-            let btn_rect = egui::Rect::from_center_size(
-                avail.center() + Vec2::new(0.0, 14.0),
-                Vec2::new(76.0, 28.0),
-            );
-            let btn = ui.put(
-                btn_rect,
-                egui::Button::new(
-                    egui::RichText::new(crate::i18n::t("重试"))
-                        .color(dark::TEXT)
-                        .size(12.0),
-                )
-                .fill(dark::PANEL_2)
-                .stroke(egui::Stroke::new(1.0, dark::BORDER))
-                .corner_radius(8),
-            );
-            if btn.clicked() {
-                self.full_failed.remove(path);
-                self.full = None;
-                let id = self.next_id();
-                self.full_pending.insert(path.to_path_buf(), id);
-                self.tile_tx.open(path, id);
-                ctx.request_repaint();
-            }
+        else {
+            return;
+        };
+        let rot_swap = self.rotation % 2 == 1;
+        let (ew, eh) = if rot_swap {
+            (h as f32, w as f32)
         } else {
-            painter.text(
-                avail.center(),
-                Align2::CENTER_CENTER,
-                crate::i18n::t("正在加载…"),
-                FontId::proportional(15.0),
-                dark::TEXT_2,
-            );
-            ctx.request_repaint_after(Duration::from_millis(50));
+            (w as f32, h as f32)
+        };
+        let pad = 24.0;
+        let base = ((avail.width() - pad * 2.0) / ew)
+            .min((avail.height() - pad * 2.0) / eh)
+            .clamp(0.001, 1.0);
+        self.last_fit = base;
+        let scale = (base * self.zoom).max(0.001);
+        let rw = ew * scale;
+        let rh = eh * scale;
+        let max_x = ((rw - avail.width()) / 2.0).max(0.0);
+        let max_y = ((rh - avail.height()) / 2.0).max(0.0);
+        self.pan.x = self.pan.x.clamp(-max_x, max_x);
+        self.pan.y = self.pan.y.clamp(-max_y, max_y);
+        let center = avail.center() + self.pan;
+        let size = Vec2::new(w as f32 * scale, h as f32 * scale);
+        let img_rect = egui::Rect::from_center_size(center, size);
+        let uv = if self.flip_h || self.flip_v {
+            egui::Rect::from_min_max(
+                egui::pos2(
+                    if self.flip_h { 1.0 } else { 0.0 },
+                    if self.flip_v { 1.0 } else { 0.0 },
+                ),
+                egui::pos2(
+                    if self.flip_h { 0.0 } else { 1.0 },
+                    if self.flip_v { 0.0 } else { 1.0 },
+                ),
+            )
+        } else {
+            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0))
+        };
+        let angle = self.rotation as f32 * std::f32::consts::FRAC_PI_2;
+        egui::Image::new(egui::load::SizedTexture::new(overview_tex.id(), size))
+            .uv(uv)
+            .rotate(angle, Vec2::splat(0.5))
+            .paint_at(ui, img_rect);
+
+        if tiled && scale > overview_scale * 1.15 {
+            let view = SingleViewTiles {
+                path,
+                doc_request_id,
+                avail,
+                center,
+                scale,
+                rot_swap,
+                angle,
+                width: w,
+                height: h,
+                cached: &cached_tiles,
+                pending: &tile_pending,
+            };
+            self.draw_image_tiles(ui, ctx, &view);
         }
-        if self.show_info {
-            self.viewer_info(&ctx, path);
+    }
+
+    fn draw_image_tiles(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        view: &SingleViewTiles<'_>,
+    ) {
+        let (cols, rows) = tile_count(view.width, view.height);
+        let mut to_request: Vec<((u32, u32), f32)> = Vec::new();
+        let hit_rect = view.avail.expand(32.0);
+        for row in 0..rows {
+            for col in 0..cols {
+                let key = (col, row);
+                let (x0, y0, x1, y1) = tile_bounds(col, row, view.width, view.height);
+                let tw = (x1 - x0) as f32 * view.scale;
+                let th = (y1 - y0) as f32 * view.scale;
+                let ox = ((x0 + x1) as f32 * 0.5 - view.width as f32 * 0.5) * view.scale;
+                let oy = ((y0 + y1) as f32 * 0.5 - view.height as f32 * 0.5) * view.scale;
+                let (rx, ry) = tile_offset(ox, oy, self.flip_h, self.flip_v, self.rotation);
+                let tile_center = view.center + Vec2::new(rx, ry);
+                // Culling uses the rotated on-screen extents; painting uses the
+                // unrotated tile rect because egui rotates the texture in-place.
+                let (half_w, half_h) = if view.rot_swap {
+                    (th * 0.5, tw * 0.5)
+                } else {
+                    (tw * 0.5, th * 0.5)
+                };
+                let cull_rect = egui::Rect::from_min_max(
+                    tile_center - Vec2::new(half_w, half_h),
+                    tile_center + Vec2::new(half_w, half_h),
+                );
+                if !cull_rect.intersects(hit_rect) {
+                    continue;
+                }
+                let tile_rect = egui::Rect::from_center_size(tile_center, Vec2::new(tw, th));
+                if let Some((_, tile_tex)) = view.cached.iter().find(|(k, _)| *k == key) {
+                    // The tile texture already contains only this crop; apply
+                    // flips in tile-local UV space (full 0..1, reversed if flipped).
+                    let tile_uv = egui::Rect::from_min_max(
+                        egui::pos2(
+                            if self.flip_h { 1.0 } else { 0.0 },
+                            if self.flip_v { 1.0 } else { 0.0 },
+                        ),
+                        egui::pos2(
+                            if self.flip_h { 0.0 } else { 1.0 },
+                            if self.flip_v { 0.0 } else { 1.0 },
+                        ),
+                    );
+                    egui::Image::new(egui::load::SizedTexture::new(
+                        tile_tex.id(),
+                        Vec2::new(tw, th),
+                    ))
+                    .uv(tile_uv)
+                    .rotate(view.angle, Vec2::splat(0.5))
+                    .paint_at(ui, tile_rect);
+                } else if !view.pending.contains(&key) {
+                    let dist = (tile_center - view.avail.center()).length_sq();
+                    to_request.push((key, dist));
+                }
+            }
+        }
+        const MAX_TILE_PENDING: usize = 6;
+        to_request.sort_by(|a, b| a.1.total_cmp(&b.1));
+        let free_slots = MAX_TILE_PENDING.saturating_sub(view.pending.len());
+        let request: Vec<(u32, u32)> = to_request
+            .into_iter()
+            .take(free_slots)
+            .map(|(k, _)| k)
+            .collect();
+        if !request.is_empty() {
+            if let Some(doc) = self.full.as_mut() {
+                for (col, row) in request {
+                    doc.tile_pending.insert((col, row));
+                    self.tile_tx
+                        .request_tile(view.path, view.doc_request_id, col, row);
+                }
+            }
+            ctx.request_repaint();
+        }
+    }
+
+    fn draw_failed_image(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        painter: &egui::Painter,
+        avail: egui::Rect,
+        path: &Path,
+    ) {
+        painter.text(
+            avail.center() - Vec2::new(0.0, 18.0),
+            Align2::CENTER_CENTER,
+            crate::i18n::t("\u{65e0}\u{6cd5}\u{89e3}\u{7801}\u{8fd9}\u{5f20}\u{56fe}\u{7247}"),
+            FontId::proportional(15.0),
+            dark::TEXT_2,
+        );
+        let btn_rect = egui::Rect::from_center_size(
+            avail.center() + Vec2::new(0.0, 14.0),
+            Vec2::new(76.0, 28.0),
+        );
+        let btn = ui.put(
+            btn_rect,
+            egui::Button::new(
+                egui::RichText::new(crate::i18n::t("\u{91cd}\u{8bd5}"))
+                    .color(dark::TEXT)
+                    .size(12.0),
+            )
+            .fill(dark::PANEL_2)
+            .stroke(egui::Stroke::new(1.0, dark::BORDER))
+            .corner_radius(8),
+        );
+        if btn.clicked() {
+            self.full_failed.remove(path);
+            self.full = None;
+            let id = self.next_id();
+            self.full_pending.insert(path.to_path_buf(), id);
+            self.tile_tx.open(path, id);
+            ctx.request_repaint();
         }
     }
 
