@@ -180,7 +180,6 @@ struct ImageBrowser {
     show_settings: bool,
     show_help: bool,
     show_about: bool,
-    recursive_search: bool,
     search_tx: XSender<SearchRequest>,
     search_rx: XReceiver<SearchResult>,
     last_search_key: (PathBuf, String),
@@ -258,9 +257,9 @@ impl ImageBrowser {
         let pics = platform::pictures_dir();
         let fallback = if pics.is_dir() { pics } else { home };
         let start = settings
-            .last_dir
-            .clone()
-            .filter(|p| p.is_dir())
+            .remember_last_dir
+            .then(|| settings.last_dir.clone().filter(|p| p.is_dir()))
+            .flatten()
             .unwrap_or(fallback);
         dbg_info!(
             "init: db={} cache_path={:?} start_dir={:?}",
@@ -344,7 +343,6 @@ impl ImageBrowser {
             show_settings: false,
             show_help: false,
             show_about: false,
-            recursive_search: false,
             search_tx,
             search_rx: search_res_rx,
             last_search_key: (PathBuf::new(), String::new()),
@@ -1062,7 +1060,7 @@ impl ImageBrowser {
 
     fn update_search_and_watcher(&mut self, ctx: &egui::Context) {
         // Recursive search: 250 ms debounce, results replace the grid.
-        if self.recursive_search {
+        if self.settings.recursive_search {
             let q = self.filter.trim().to_string();
             let key = (self.current_dir.clone(), q.to_lowercase());
             if q.is_empty() {
@@ -1235,7 +1233,11 @@ impl ImageBrowser {
                 .filter(|p| !is_archive_entry(p))
                 .collect();
             if !paths.is_empty() {
-                self.confirm_delete = Some(paths);
+                if self.settings.confirm_delete {
+                    self.confirm_delete = Some(paths);
+                } else {
+                    self.apply_delete(&paths);
+                }
             }
         }
         if pressed(Key::F2)
@@ -1465,10 +1467,64 @@ impl eframe::App for ImageBrowser {
         self.handle_dropped_files(&ctx);
 
         let single = self.view_image.is_some();
-        if single {
+        if self.show_settings {
+            let dialog_open = self.show_help
+                || self.show_about
+                || self.confirm_delete.is_some()
+                || self.rename_target.is_some();
+            if !dialog_open && ctx.input(|i| i.key_pressed(Key::Escape)) {
+                self.show_settings = false;
+            }
+        } else if single {
             self.handle_viewer_keys(&ctx);
         } else {
             self.handle_browser_keys(&ctx);
+        }
+
+        if self.show_settings {
+            let mut back = false;
+            egui::Panel::top("settings_bar")
+                .frame(
+                    egui::Frame::default()
+                        .fill(pal().surface)
+                        .inner_margin(egui::Margin::symmetric(12, 8)),
+                )
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        if self.icon_button(ui, "ic_arrow_circle_left", "返回图库 (Esc)") {
+                            back = true;
+                        }
+                        ui.label(
+                            egui::RichText::new("设置")
+                                .size(15.0)
+                                .strong()
+                                .color(pal().text),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if self.icon_button(ui, "ic_about", "关于 rImageViewer") {
+                                self.show_about = true;
+                            }
+                            if self.icon_button(ui, "ic_help", "帮助 / 快捷键 (?)") {
+                                self.show_help = true;
+                            }
+                        });
+                    });
+                });
+            if back {
+                self.show_settings = false;
+            }
+            let central = egui::CentralPanel::default().frame(
+                egui::Frame::default()
+                    .fill(pal().bg)
+                    .inner_margin(egui::Margin::same(0)),
+            );
+            central.show(ui, |ui| {
+                self.draw_settings_page(ui);
+            });
+            self.show_toast(&ctx);
+            self.show_dialogs(&ctx);
+            self.maybe_smoke(&ctx);
+            return;
         }
 
         if !single {
@@ -1476,7 +1532,9 @@ impl eframe::App for ImageBrowser {
         }
 
         if single {
-            self.detail_strip(ui);
+            if self.settings.filmstrip {
+                self.detail_strip(ui);
+            }
             egui::Panel::bottom("viewer_bar")
                 .exact_size(50.0)
                 .frame(
@@ -1577,6 +1635,9 @@ fn main() -> eframe::Result {
     let mut smoke_single = false;
     let mut smoke_archive = false;
     let mut smoke_select_first = false;
+    let mut smoke_settings = false;
+    let mut smoke_help = false;
+    let mut smoke_about = false;
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
@@ -1610,6 +1671,9 @@ fn main() -> eframe::Result {
             "--smoke-single" => smoke_single = true,
             "--smoke-archive" => smoke_archive = true,
             "--smoke-select-first" => smoke_select_first = true,
+            "--smoke-settings" => smoke_settings = true,
+            "--smoke-help" => smoke_help = true,
+            "--smoke-about" => smoke_about = true,
             a if !a.starts_with('-') => start_path = Some(PathBuf::from(a)),
             _ => {}
         }
@@ -1672,6 +1736,9 @@ fn main() -> eframe::Result {
                 app.rotation = smoke_rotate % 4;
                 app.flip_h = smoke_flip_h;
                 app.flip_v = smoke_flip_v;
+                app.show_settings = smoke_settings;
+                app.show_help = smoke_help;
+                app.show_about = smoke_about;
                 app.smoke = Some(Smoke {
                     path,
                     scale: smoke_scale,

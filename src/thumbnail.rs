@@ -168,6 +168,12 @@ impl ThumbDb {
         }
     }
 
+    pub(crate) fn clear(&self) {
+        if let Ok(conn) = self.conn.lock() {
+            let _ = conn.execute("DELETE FROM thumb_cache", []);
+        }
+    }
+
     /// Remove rows whose backing file no longer exists and return the number removed.
     pub(crate) fn prune_orphans(&self) -> usize {
         let rows: Vec<(String, String)> = match self.conn.lock() {

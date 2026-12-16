@@ -403,6 +403,8 @@ impl ImageBrowser {
                     path: path.to_path_buf(),
                     seq,
                 });
+                let volume = self.settings.video_volume.clamp(0.0, 1.0);
+                let muted = self.settings.video_muted;
                 self.video = Some(VideoUiState {
                     path: path.to_path_buf(),
                     width: 0,
@@ -411,11 +413,13 @@ impl ImageBrowser {
                     fps: 30.0,
                     playing: false,
                     pos_ms: 0.0,
-                    volume: 1.0,
-                    muted: false,
+                    volume,
+                    muted,
                     tex: None,
                     failed: None,
                 });
+                let _ = self.video_cmd_tx.send(VideoCmd::SetVolume(volume));
+                let _ = self.video_cmd_tx.send(VideoCmd::SetMuted(muted));
                 self.video_open_pending = Some(path.to_path_buf());
                 self.video_scrub = None;
                 ui.ctx().request_repaint();
@@ -509,6 +513,8 @@ impl ImageBrowser {
                         let resp = ui
                             .scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
                                 ui.spacing_mut().slider_width = slider_w;
+                                ui.visuals_mut().widgets.inactive.bg_fill =
+                                    crate::ui::tokens::pal().border_strong;
                                 ui.add(
                                     egui::Slider::new(&mut slider_val, 0.0..=dur)
                                         .show_value(false)
@@ -540,12 +546,16 @@ impl ImageBrowser {
                                 v.muted
                             };
                             let _ = self.video_cmd_tx.send(VideoCmd::SetMuted(new_muted));
+                            self.settings.video_muted = new_muted;
+                            self.settings_dirty = true;
                         }
                         let (vol_rect, _) =
                             ui.allocate_exact_size(Vec2::new(vol_w, 24.0), Sense::hover());
                         let vol_resp = ui
                             .scope_builder(egui::UiBuilder::new().max_rect(vol_rect), |ui| {
                                 ui.spacing_mut().slider_width = vol_w;
+                                ui.visuals_mut().widgets.inactive.bg_fill =
+                                    crate::ui::tokens::pal().border_strong;
                                 ui.add(egui::Slider::new(&mut volume, 0.0..=1.0).show_value(false))
                             })
                             .inner;
@@ -554,6 +564,8 @@ impl ImageBrowser {
                                 v.volume = volume;
                             }
                             let _ = self.video_cmd_tx.send(VideoCmd::SetVolume(volume));
+                            self.settings.video_volume = volume;
+                            self.settings_dirty = true;
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             ui.set_width(time_w);

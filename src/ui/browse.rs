@@ -6,7 +6,7 @@ use std::time::Instant;
 use crate::ImageBrowser;
 use crate::format_epoch;
 use crate::media::{is_media_ext, is_video_ext};
-use crate::model::{GridSize, SortType, ThemePref};
+use crate::model::{GridSize, SortType};
 use crate::paths::{is_archive_entry, is_archive_ext};
 use crate::platform;
 use crate::thumbnail;
@@ -121,7 +121,11 @@ impl ImageBrowser {
                 } else {
                     vec![f.to_path_buf()]
                 };
-                self.confirm_delete = Some(paths);
+                if self.settings.confirm_delete {
+                    self.confirm_delete = Some(paths);
+                } else {
+                    self.apply_delete(&paths);
+                }
                 ui.close();
             }
             if ui.button("设为桌面背景").clicked() {
@@ -279,66 +283,18 @@ impl ImageBrowser {
                 self.confirm_delete = None;
             }
         }
-        if self.show_settings {
-            let mut open = true;
-            let mut unsupported_changed = false;
-            egui::Window::new("设置")
-                .collapsible(false)
-                .resizable(false)
-                .open(&mut open)
-                .show(ctx, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label("主题");
-                        for (label, t) in [
-                            ("浅色", ThemePref::Light),
-                            ("深色", ThemePref::Dark),
-                            ("跟随系统", ThemePref::System),
-                        ] {
-                            if ui
-                                .selectable_label(self.settings.theme == t, label)
-                                .clicked()
-                            {
-                                self.settings.theme = t;
-                                self.settings_dirty = true;
-                                ui.ctx().request_repaint();
-                            }
-                        }
-                    });
-                    ui.checkbox(&mut self.recursive_search, "搜索包含子文件夹");
-                    if ui
-                        .checkbox(&mut self.settings.show_unsupported, "显示不支持的文件")
-                        .changed()
-                    {
-                        unsupported_changed = true;
-                        self.settings_dirty = true;
-                    }
-                    if ui
-                        .add(
-                            egui::Slider::new(&mut self.settings.slide_interval_ms, 500..=15000)
-                                .text("幻灯片间隔 (ms)"),
-                        )
-                        .changed()
-                    {
-                        self.settings_dirty = true;
-                    }
-                    if ui.button("清空缩略图缓存").clicked() {
-                        self.thumbs.clear();
-                        self.thumb_order.clear();
-                        self.thumb_failed.clear();
-                        self.refresh_dir();
-                        self.toast = Some(("已清空内存缩略图缓存".into(), Instant::now()));
-                    }
-                });
-            self.show_settings = open;
-            if unsupported_changed {
-                self.refresh_dir();
-            }
+        if self.show_help && ctx.input(|i| i.key_pressed(Key::Escape)) {
+            self.show_help = false;
+        }
+        if self.show_about && ctx.input(|i| i.key_pressed(Key::Escape)) {
+            self.show_about = false;
         }
         if self.show_help {
             let mut open = true;
             egui::Window::new("快捷键")
                 .collapsible(false)
                 .resizable(false)
+                .anchor(Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
                 .open(&mut open)
                 .show(ctx, |ui| {
                     for line in [
@@ -526,7 +482,13 @@ impl ImageBrowser {
                                 self.sort_files();
                             }
                         });
-                        ui.checkbox(&mut self.recursive_search, "子目录");
+                        if ui
+                            .checkbox(&mut self.settings.recursive_search, "子目录")
+                            .changed()
+                        {
+                            self.settings_dirty = true;
+                            ui.ctx().request_repaint();
+                        }
                         if ui
                             .checkbox(&mut self.settings.preview_bar, "预览")
                             .changed()

@@ -22,14 +22,30 @@ pub(crate) struct Settings {
     pub(crate) theme: ThemePref,
     #[serde(default = "default_true")]
     pub(crate) preview_bar: bool,
+    #[serde(default = "default_true")]
+    pub(crate) filmstrip: bool,
     #[serde(default)]
     pub(crate) show_unsupported: bool,
+    #[serde(default)]
+    pub(crate) recursive_search: bool,
+    #[serde(default = "default_true")]
+    pub(crate) confirm_delete: bool,
+    #[serde(default = "default_true")]
+    pub(crate) remember_last_dir: bool,
+    #[serde(default = "default_volume")]
+    pub(crate) video_volume: f32,
+    #[serde(default)]
+    pub(crate) video_muted: bool,
     #[serde(default)]
     pub(crate) window: Option<[f32; 2]>,
     #[serde(default)]
     pub(crate) window_pos: Option<[f32; 2]>,
     #[serde(default = "default_interval")]
     pub(crate) slide_interval_ms: u64,
+}
+
+fn default_volume() -> f32 {
+    1.0
 }
 
 fn default_true() -> bool {
@@ -49,7 +65,13 @@ impl Default for Settings {
             sort_desc: false,
             theme: ThemePref::Light,
             preview_bar: true,
+            filmstrip: true,
             show_unsupported: false,
+            recursive_search: false,
+            confirm_delete: true,
+            remember_last_dir: true,
+            video_volume: default_volume(),
+            video_muted: false,
             window: None,
             window_pos: None,
             slide_interval_ms: default_interval(),
@@ -117,7 +139,13 @@ mod tests {
         assert!(!back.sort_desc);
         assert_eq!(back.theme, ThemePref::Light);
         assert!(back.preview_bar);
+        assert!(back.filmstrip);
         assert!(!back.show_unsupported);
+        assert!(!back.recursive_search);
+        assert!(back.confirm_delete);
+        assert!(back.remember_last_dir);
+        assert_eq!(back.video_volume, 1.0);
+        assert!(!back.video_muted);
         assert_eq!(back.slide_interval_ms, 3000);
     }
 

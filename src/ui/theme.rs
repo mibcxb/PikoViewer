@@ -200,6 +200,8 @@ pub(crate) fn install_theme(ctx: &egui::Context) {
     };
     w(&mut v.widgets.noninteractive);
     w(&mut v.widgets.inactive);
+    v.handle_shape = egui::style::HandleShape::Circle;
+    v.slider_trailing_fill = true;
     v.widgets.hovered.weak_bg_fill = p.hover;
     v.widgets.hovered.bg_fill = p.hover;
     v.widgets.hovered.fg_stroke = egui::Stroke::new(1.0_f32, fg);
