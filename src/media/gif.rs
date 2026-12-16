@@ -6,7 +6,16 @@ use std::time::Duration;
 
 use egui::ColorImage;
 
-pub(crate) fn decode_gif(path: &Path) -> Option<Vec<(Duration, ColorImage)>> {
+use crate::archive::ArchiveService;
+
+pub(crate) fn decode_gif(
+    path: &Path,
+    archive: &ArchiveService,
+) -> Option<Vec<(Duration, ColorImage)>> {
+    if crate::paths::is_archive_entry(path) {
+        let bytes = archive.read_entry_bytes_of_path(path)?;
+        return decode_gif_reader(Cursor::new(bytes.as_slice()));
+    }
     if crate::smb::is_smb_path(path) {
         let bytes = crate::paths::file_bytes(path)?;
         return decode_gif_reader(Cursor::new(bytes.as_slice()));
@@ -59,5 +68,33 @@ fn decode_gif_reader<R: Read + Seek>(reader: R) -> Option<Vec<(Duration, ColorIm
         None
     } else {
         Some(frames)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::archive::ArchiveService;
+    use crate::paths::archive_entry_path;
+    use std::io::Write;
+
+    const TINY_GIF: &[u8] = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff!\xf9\x04\x01\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;";
+
+    #[test]
+    fn decodes_gif_inside_archive() {
+        let dir = tempfile::tempdir().unwrap();
+        let zip_path = dir.path().join("anim.zip");
+        {
+            let file = std::fs::File::create(&zip_path).unwrap();
+            let mut zw = zip::ZipWriter::new(file);
+            let opts = zip::write::SimpleFileOptions::default();
+            zw.start_file("a.gif", opts).unwrap();
+            zw.write_all(TINY_GIF).unwrap();
+            zw.finish().unwrap();
+        }
+        let svc = ArchiveService::new();
+        let entry = archive_entry_path(&zip_path, "", "a.gif");
+        let frames = decode_gif(&entry, &svc).expect("archive gif should decode");
+        assert!(!frames.is_empty());
     }
 }

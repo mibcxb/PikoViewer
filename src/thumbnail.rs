@@ -397,8 +397,8 @@ pub(crate) fn spawn_workers(
                             }
                         }
                         Work::Gif { path, request_id } => {
-                            let frames =
-                                crate::media::gif::decode_gif(&path).ok_or(DecodeError::Decode);
+                            let frames = crate::media::gif::decode_gif(&path, &archive)
+                                .ok_or(DecodeError::Decode);
                             WorkResult::Gif {
                                 path,
                                 request_id,
