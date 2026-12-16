@@ -12,8 +12,18 @@
   </defs>
   <rect width="512" height="512" rx="116" fill="url(#bg)"/>
   <rect width="512" height="512" rx="116" fill="url(#glow)"/>
-  <rect x="164" y="120" width="68" height="292" rx="34" fill="#FFFFFF"/>
-  <circle cx="290" cy="228" r="112" fill="#FFFFFF"/>
-  <circle cx="290" cy="228" r="56" fill="url(#bg)"/>
-  <circle cx="290" cy="228" r="23" fill="#FBBF24"/>
+  <rect x="160" y="126" width="68" height="286" rx="34" fill="#FFFFFF"/>
+  <g fill="#FFFFFF">
+    <rect x="202" y="86" width="66" height="82" rx="33" transform="rotate(-20 235 127)"/>
+    <rect x="310" y="86" width="66" height="82" rx="33" transform="rotate(20 343 127)"/>
+  </g>
+  <g fill="#93C5FD" opacity="0.9">
+    <rect x="220" y="100" width="30" height="50" rx="15" transform="rotate(-20 235 125)"/>
+    <rect x="328" y="100" width="30" height="50" rx="15" transform="rotate(20 343 125)"/>
+  </g>
+  <circle cx="290" cy="232" r="108" fill="#FFFFFF"/>
+  <circle cx="290" cy="232" r="56" fill="url(#bg)"/>
+  <circle cx="270" cy="214" r="9" fill="#FFFFFF"/>
+  <circle cx="310" cy="214" r="9" fill="#FFFFFF"/>
+  <circle cx="290" cy="244" r="18" fill="#FBBF24"/>
 </svg>

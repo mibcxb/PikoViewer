@@ -4,4 +4,5 @@
 .vscode/
 *.png
 !docs/**/*.png
+!assets/branding/*.png
 .metrics/
