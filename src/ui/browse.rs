@@ -9,6 +9,7 @@ use crate::media::{is_media_ext, is_video_ext};
 use crate::model::{GridSize, SortType, ThemePref};
 use crate::paths::{is_archive_entry, is_archive_ext};
 use crate::platform;
+use crate::thumbnail;
 use crate::ui;
 use crate::ui::tokens::pal;
 use eframe::egui;
@@ -183,10 +184,16 @@ impl ImageBrowser {
     }
 
     pub(crate) fn apply_delete(&mut self, paths: &[PathBuf]) {
+        // Compute canonical cache keys before the files disappear so stale rows
+        // are removed reliably even if canonicalize would fail after deletion.
+        let keys: Vec<(PathBuf, String)> = paths
+            .iter()
+            .map(|p| (p.clone(), thumbnail::path_key(p)))
+            .collect();
         match platform::delete_to_trash(paths) {
             Ok(()) => {
-                for path in paths {
-                    self.forget_thumb(path);
+                for (path, key) in &keys {
+                    self.forget_thumb_key(path, key);
                 }
                 if let Some(cur) = &self.view_image
                     && paths.contains(cur)
@@ -844,7 +851,7 @@ impl ImageBrowser {
                         pal().text_muted,
                     );
                 } else {
-                    let stamp = Self::thumb_stamp(sel);
+                    let stamp = self.thumb_stamp_cached(sel, Instant::now());
                     let failed = match self.preview_failed.get(sel).copied() {
                         Some(old) if old == stamp => true,
                         Some(_) => {

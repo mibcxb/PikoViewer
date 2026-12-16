@@ -134,6 +134,7 @@ struct ImageBrowser {
     _db: Option<Arc<ThumbDb>>,
     thumb_pending: HashMap<PathBuf, (u64, u32)>,
     thumb_failed: HashMap<PathBuf, (Instant, u64, u64)>,
+    thumb_stamp_cache: HashMap<PathBuf, (Instant, (u64, u64))>,
     thumb_order: VecDeque<PathBuf>,
     full_pending: HashMap<PathBuf, u64>,
     full_failed: HashMap<PathBuf, Instant>,
@@ -296,6 +297,7 @@ impl ImageBrowser {
             _db: db,
             thumb_pending: HashMap::new(),
             thumb_failed: HashMap::new(),
+            thumb_stamp_cache: HashMap::new(),
             thumb_order: VecDeque::new(),
             full_pending: HashMap::new(),
             full_failed: HashMap::new(),
@@ -421,6 +423,7 @@ impl ImageBrowser {
         self.thumb_order.clear();
         self.thumb_pending.clear();
         self.thumb_failed.clear();
+        self.thumb_stamp_cache.clear();
         self.full = None;
         self.full_pending.clear();
         self.full_failed.clear();
@@ -549,6 +552,18 @@ impl ImageBrowser {
         (mtime, meta.len())
     }
 
+    fn thumb_stamp_cached(&mut self, path: &Path, now: Instant) -> (u64, u64) {
+        if let Some((when, stamp)) = self.thumb_stamp_cache.get(path)
+            && now.duration_since(*when) < Duration::from_secs(1)
+        {
+            return *stamp;
+        }
+        let stamp = Self::thumb_stamp(path);
+        self.thumb_stamp_cache
+            .insert(path.to_path_buf(), (now, stamp));
+        stamp
+    }
+
     fn file_meta(&mut self, path: &Path) -> FileMetaInfo {
         let stamp = Self::thumb_stamp(path);
         if let Some((p, st, meta)) = &self.meta_cache
@@ -563,17 +578,23 @@ impl ImageBrowser {
     }
 
     fn forget_thumb(&mut self, path: &Path) {
+        let key = thumbnail::path_key(path);
+        self.forget_thumb_key(path, &key);
+    }
+
+    fn forget_thumb_key(&mut self, path: &Path, db_key: &str) {
         self.thumbs.remove(path);
         self.thumb_order.retain(|p| p != path);
         self.thumb_failed.remove(path);
         self.thumb_pending.remove(path);
+        self.thumb_stamp_cache.remove(path);
         self.previews.remove(path);
         self.preview_failed.remove(path);
         if self.meta_cache.as_ref().is_some_and(|(p, _, _)| p == path) {
             self.meta_cache = None;
         }
         if let Some(db) = &self._db {
-            db.delete_path(&thumbnail::path_key(path));
+            db.delete_path(db_key);
         }
     }
 
@@ -587,7 +608,7 @@ impl ImageBrowser {
             if self.thumb_pending.len() >= MAX_OUT {
                 break;
             }
-            let stamp = Self::thumb_stamp(f);
+            let stamp = self.thumb_stamp_cached(f, now);
             if let Some((_, cached, cached_px)) = self.thumbs.get(f) {
                 if *cached == stamp && *cached_px == target {
                     continue;
