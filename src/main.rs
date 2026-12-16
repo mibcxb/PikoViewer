@@ -861,6 +861,25 @@ impl ImageBrowser {
     }
 
     fn poll_worker(&mut self, ctx: &egui::Context) {
+        self.poll_smb_meta(ctx);
+        self.poll_smb_connect(ctx);
+        self.poll_copy_results(ctx);
+        self.poll_tree_results(ctx);
+        self.poll_search_results(ctx);
+        self.poll_scan_results(ctx);
+        self.poll_decode_results(ctx);
+        if self.scanning
+            || !self.subdirs_loading.is_empty()
+            || !self.thumb_pending.is_empty()
+            || !self.full_pending.is_empty()
+            || !self.preview_pending.is_empty()
+            || !self.gif_pending.is_empty()
+        {
+            ctx.request_repaint();
+        }
+    }
+
+    fn poll_smb_meta(&mut self, ctx: &egui::Context) {
         while let Ok((path, stamp, meta)) = self.smb_meta_rx.try_recv() {
             self.smb_meta_pending.remove(&path);
             if self.selected.as_ref() == Some(&path) || self.view_image.as_ref() == Some(&path) {
@@ -868,74 +887,15 @@ impl ImageBrowser {
             }
             ctx.request_repaint();
         }
+    }
+
+    fn poll_smb_connect(&mut self, ctx: &egui::Context) {
         while let Ok(res) = self.smb_connect_rx.try_recv() {
             self.smb_form.busy = false;
             match res.result {
                 Ok(()) => {
-                    let mut conn = res.conn.normalized();
-                    if conn.guest {
-                        conn.username.clear();
-                        conn.password.clear();
-                        conn.domain.clear();
-                    }
-                    let mut save_error = None;
-                    if res.save {
-                        match conn.with_persisted_credentials() {
-                            Ok(stored) => {
-                                conn = stored;
-                                let key = conn.key();
-                                if let Some(slot) = self
-                                    .settings
-                                    .smb_connections
-                                    .iter_mut()
-                                    .find(|c| c.key() == key)
-                                {
-                                    *slot = conn.clone();
-                                } else {
-                                    self.settings.smb_connections.push(conn.clone());
-                                }
-                                if let Err(e) = config::save(&self.settings) {
-                                    save_error = Some(crate::i18n::tf("保存设置失败：{}", &[&e]));
-                                }
-                            }
-                            Err(e) => {
-                                save_error =
-                                    Some(crate::i18n::tf("无法将密码保存到系统凭据库：{}", &[&e]));
-                            }
-                        }
-                    }
+                    self.handle_smb_connected(res.conn, res.save);
                     self.settings_dirty = true;
-                    self.smb_form.error = save_error.clone();
-                    self.smb_form.busy = false;
-                    if let Some(err) = save_error {
-                        self.toast = Some((err, Instant::now()));
-                    }
-                    let form_key = crate::smb::SmbConnection {
-                        host: self.smb_form.host.clone(),
-                        share: self.smb_form.share.clone(),
-                        path: self.smb_form.path.clone(),
-                        ..Default::default()
-                    }
-                    .key();
-                    if form_key == conn.key() {
-                        self.smb_form.host.clear();
-                        self.smb_form.share.clear();
-                        self.smb_form.path.clear();
-                        self.smb_form.domain.clear();
-                        self.smb_form.username.clear();
-                        self.smb_form.password.clear();
-                    }
-                    self.rebuild_drives();
-                    self.subdirs_clear();
-                    if let Some(target) = self.smb_pending_navigate.take()
-                        && target == conn.root_path()
-                    {
-                        self.navigate(&target);
-                    }
-                    self.toast = Some((
-                        crate::i18n::tf("已连接 SMB {}", &[&conn.display_path()]),
-                        Instant::now(),
-                    ));
                 }
                 Err(e) => {
                     self.smb_pending_navigate = None;
@@ -945,6 +905,75 @@ impl ImageBrowser {
             }
             ctx.request_repaint();
         }
+    }
+
+    fn handle_smb_connected(&mut self, conn: crate::smb::SmbConnection, save: bool) {
+        let mut conn = conn.normalized();
+        if conn.guest {
+            conn.username.clear();
+            conn.password.clear();
+            conn.domain.clear();
+        }
+        let mut save_error = None;
+        if save {
+            match conn.with_persisted_credentials() {
+                Ok(stored) => {
+                    conn = stored;
+                    let key = conn.key();
+                    if let Some(slot) = self
+                        .settings
+                        .smb_connections
+                        .iter_mut()
+                        .find(|c| c.key() == key)
+                    {
+                        *slot = conn.clone();
+                    } else {
+                        self.settings.smb_connections.push(conn.clone());
+                    }
+                    if let Err(e) = config::save(&self.settings) {
+                        save_error = Some(crate::i18n::tf("保存设置失败：{}", &[&e]));
+                    }
+                }
+                Err(e) => {
+                    save_error = Some(crate::i18n::tf("无法将密码保存到系统凭据库：{}", &[&e]));
+                }
+            }
+        }
+        self.settings_dirty = true;
+        self.smb_form.error = save_error.clone();
+        self.smb_form.busy = false;
+        let form_key = crate::smb::SmbConnection {
+            host: self.smb_form.host.clone(),
+            share: self.smb_form.share.clone(),
+            path: self.smb_form.path.clone(),
+            ..Default::default()
+        }
+        .key();
+        if form_key == conn.key() {
+            self.smb_form.host.clear();
+            self.smb_form.share.clear();
+            self.smb_form.path.clear();
+            self.smb_form.domain.clear();
+            self.smb_form.username.clear();
+            self.smb_form.password.clear();
+        }
+        self.rebuild_drives();
+        self.subdirs_clear();
+        if let Some(target) = self.smb_pending_navigate.take()
+            && target == conn.root_path()
+        {
+            self.navigate(&target);
+        }
+        self.toast = Some(match save_error {
+            Some(err) => (err, Instant::now()),
+            None => (
+                crate::i18n::tf("已连接 SMB {}", &[&conn.display_path()]),
+                Instant::now(),
+            ),
+        });
+    }
+
+    fn poll_copy_results(&mut self, ctx: &egui::Context) {
         while let Ok(res) = self.copy_rx.try_recv() {
             self.toast = Some(match res {
                 Ok(()) => (crate::i18n::t("已复制图片"), Instant::now()),
@@ -952,6 +981,9 @@ impl ImageBrowser {
             });
             ctx.request_repaint();
         }
+    }
+
+    fn poll_tree_results(&mut self, ctx: &egui::Context) {
         while let Ok((generation, path, subs)) = self.tree_rx.try_recv() {
             if generation == self.tree_gen {
                 self.subdirs_loading.remove(&path);
@@ -959,6 +991,9 @@ impl ImageBrowser {
                 ctx.request_repaint();
             }
         }
+    }
+
+    fn poll_search_results(&mut self, ctx: &egui::Context) {
         while let Ok(sr) = self.search_rx.try_recv() {
             if sr.generation == self.search_generation.load(Ordering::Relaxed) {
                 self.view_files = sr.files;
@@ -972,6 +1007,9 @@ impl ImageBrowser {
                 ctx.request_repaint();
             }
         }
+    }
+
+    fn poll_scan_results(&mut self, ctx: &egui::Context) {
         while let Ok(sr) = self.scan_rx.try_recv() {
             if sr.generation == self.dir_gen && sr.dir == self.current_dir {
                 self.scanning = false;
@@ -998,44 +1036,52 @@ impl ImageBrowser {
                     self.view_files.len(),
                     self.view_dirs.len()
                 );
-                if let Some((false, open_archive, open_single, select_first)) = self
-                    .smoke
-                    .as_ref()
-                    .map(|s| (s.opened, s.open_archive, s.open_single, s.select_first))
-                {
-                    if let Some(smoke) = &mut self.smoke {
-                        smoke.opened = true;
-                    }
-                    if open_archive {
-                        if let Some(archive) = self
-                            .view_files
-                            .iter()
-                            .find(|p| is_archive_ext(p) && !is_archive_entry(p))
-                            .cloned()
-                        {
-                            self.enter_archive(&archive);
-                        }
-                    } else if open_single
-                        && let Some(p) = self
-                            .view_files
-                            .iter()
-                            .find(|p| !self.view_dirs.contains(*p) && is_media_ext(p))
-                            .cloned()
-                    {
-                        self.view_image = Some(p);
-                    } else if select_first
-                        && let Some(p) = self
-                            .view_files
-                            .iter()
-                            .find(|p| !self.view_dirs.contains(*p) && is_media_ext(p))
-                            .cloned()
-                    {
-                        self.select_only(&p);
-                    }
-                }
+                self.maybe_advance_smoke_after_scan();
                 ctx.request_repaint();
             }
         }
+    }
+
+    fn maybe_advance_smoke_after_scan(&mut self) {
+        let Some((false, open_archive, open_single, select_first)) = self
+            .smoke
+            .as_ref()
+            .map(|s| (s.opened, s.open_archive, s.open_single, s.select_first))
+        else {
+            return;
+        };
+        if let Some(smoke) = &mut self.smoke {
+            smoke.opened = true;
+        }
+        if open_archive {
+            if let Some(archive) = self
+                .view_files
+                .iter()
+                .find(|p| is_archive_ext(p) && !is_archive_entry(p))
+                .cloned()
+            {
+                self.enter_archive(&archive);
+            }
+        } else if open_single
+            && let Some(p) = self
+                .view_files
+                .iter()
+                .find(|p| !self.view_dirs.contains(*p) && is_media_ext(p))
+                .cloned()
+        {
+            self.view_image = Some(p);
+        } else if select_first
+            && let Some(p) = self
+                .view_files
+                .iter()
+                .find(|p| !self.view_dirs.contains(*p) && is_media_ext(p))
+                .cloned()
+        {
+            self.select_only(&p);
+        }
+    }
+
+    fn poll_decode_results(&mut self, ctx: &egui::Context) {
         let mut n = 0;
         while n < 16 {
             match self.work_rx.try_recv() {
@@ -1055,15 +1101,6 @@ impl ImageBrowser {
                 }
                 Err(_) => break,
             }
-        }
-        if self.scanning
-            || !self.subdirs_loading.is_empty()
-            || !self.thumb_pending.is_empty()
-            || !self.full_pending.is_empty()
-            || !self.preview_pending.is_empty()
-            || !self.gif_pending.is_empty()
-        {
-            ctx.request_repaint();
         }
     }
 
