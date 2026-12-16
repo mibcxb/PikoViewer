@@ -15,6 +15,35 @@ use crate::ui::tokens::pal;
 use eframe::egui;
 use egui::{Align2, Color32, FontId, Key, Sense, Vec2};
 
+#[derive(Default)]
+struct TopToolbarActions {
+    nav: Option<PathBuf>,
+    go_up: bool,
+    refresh: bool,
+    copy_path: bool,
+}
+
+fn breadcrumb_label(p: &Path) -> String {
+    if crate::smb::is_smb_path(p) {
+        crate::smb::crumb_label(p)
+    } else {
+        let s = crate::paths::display_path(p);
+        if s.ends_with("!/") {
+            let name = s.trim_end_matches("!/");
+            std::path::Path::new(name)
+                .file_name()
+                .map(|f| f.to_string_lossy().to_string())
+                .unwrap_or(name.to_string())
+        } else {
+            std::path::Path::new(&s)
+                .file_name()
+                .and_then(|f| f.to_str())
+                .map(|f| f.to_string())
+                .unwrap_or(s)
+        }
+    }
+}
+
 impl ImageBrowser {
     pub(crate) fn icon_button(
         &self,
@@ -406,10 +435,7 @@ impl ImageBrowser {
     }
 
     pub(crate) fn top_global(&mut self, ui: &mut egui::Ui) {
-        let mut nav: Option<PathBuf> = None;
-        let mut go_up = false;
-        let mut refresh = false;
-        let mut copy_path = false;
+        let mut actions = TopToolbarActions::default();
         egui::Panel::top("toolbar")
             .frame(
                 egui::Frame::default()
@@ -418,179 +444,161 @@ impl ImageBrowser {
             )
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    if self.icon_button(
-                        ui,
-                        "ic_folder_upward",
-                        crate::i18n::t("上一级 (Backspace)"),
-                    ) {
-                        go_up = true;
-                    }
-                    if self.icon_button(ui, "ic_refresh", crate::i18n::t("刷新 (F5)")) {
-                        refresh = true;
-                    }
-                    ui.separator();
-                    let parts = self.path_components();
-                    for (i, p) in parts.iter().enumerate() {
-                        if i > 0 {
-                            ui.label(egui::RichText::new("/").color(pal().text_muted).size(13.0));
-                        }
-                        let is_sel = self.current_dir == *p;
-                        let label = if crate::smb::is_smb_path(p) {
-                            crate::smb::crumb_label(p)
-                        } else {
-                            let s = crate::paths::display_path(p);
-                            if s.ends_with("!/") {
-                                let name = s.trim_end_matches("!/");
-                                std::path::Path::new(name)
-                                    .file_name()
-                                    .map(|f| f.to_string_lossy().to_string())
-                                    .unwrap_or(name.to_string())
-                            } else {
-                                std::path::Path::new(&s)
-                                    .file_name()
-                                    .and_then(|f| f.to_str())
-                                    .map(|f| f.to_string())
-                                    .unwrap_or(s)
-                            }
-                        };
-                        if ui
-                            .add(
-                                egui::Button::new(egui::RichText::new(label).size(13.0).color(
-                                    if is_sel {
-                                        pal().accent_text
-                                    } else {
-                                        pal().text_2
-                                    },
-                                ))
-                                .frame(false),
-                            )
-                            .on_hover_text(crate::paths::display_path(p))
-                            .clicked()
-                        {
-                            nav = Some(p.clone());
-                        }
-                    }
-                    if self.icon_button(ui, "ic_copy", crate::i18n::t("复制路径")) {
-                        copy_path = true;
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if self.icon_button(ui, "ic_settings", crate::i18n::t("设置")) {
-                            self.show_settings = true;
-                        }
-                        if self.icon_button(ui, "ic_help", crate::i18n::t("帮助 / 快捷键 (?)"))
-                        {
-                            self.show_help = true;
-                        }
-                        if self.icon_button(ui, "ic_about", crate::i18n::t("关于微图 PikoViewer"))
-                        {
-                            self.show_about = true;
-                        }
-                        ui.separator();
-                        let mut size_atoms = egui::Atoms::new(crate::i18n::t("尺寸"));
-                        if let Some(t) = self.icons.texture("ic_grid") {
-                            size_atoms.push_left(
-                                egui::Image::new(egui::load::SizedTexture::new(
-                                    t.tex.id(),
-                                    Vec2::splat(15.0),
-                                ))
-                                .tint(pal().text_2),
-                            );
-                        }
-                        ui.menu_button(size_atoms, |ui| {
-                            for (label, gs) in [
-                                (crate::i18n::t("小"), GridSize::Small),
-                                (crate::i18n::t("中"), GridSize::Middle),
-                                (crate::i18n::t("大"), GridSize::Large),
-                            ] {
-                                if ui.selectable_label(self.grid_size == gs, label).clicked() {
-                                    self.grid_size = gs;
-                                    self.settings.grid_size = gs;
-                                    self.settings_dirty = true;
-                                    ui.close();
-                                }
-                            }
-                        });
-                        let mut sort_atoms = egui::Atoms::new(crate::i18n::t("排序"));
-                        if let Some(t) = self.icons.texture("ic_sort") {
-                            sort_atoms.push_left(
-                                egui::Image::new(egui::load::SizedTexture::new(
-                                    t.tex.id(),
-                                    Vec2::splat(15.0),
-                                ))
-                                .tint(pal().text_2),
-                            );
-                        }
-                        ui.menu_button(sort_atoms, |ui| {
-                            for (label, t) in [
-                                (crate::i18n::t("名称"), SortType::FileName),
-                                (crate::i18n::t("大小"), SortType::FileLength),
-                                (crate::i18n::t("类型"), SortType::FileType),
-                                (crate::i18n::t("创建时间"), SortType::CreateTime),
-                                (crate::i18n::t("修改时间"), SortType::LastModified),
-                            ] {
-                                if ui.selectable_label(self.sort_type == t, label).clicked() {
-                                    self.sort_type = t;
-                                    self.settings.sort_type = t;
-                                    self.settings_dirty = true;
-                                    self.sort_files();
-                                    ui.close();
-                                }
-                            }
-                            ui.separator();
-                            if ui
-                                .checkbox(&mut self.settings.sort_desc, crate::i18n::t("降序"))
-                                .changed()
-                            {
-                                self.settings_dirty = true;
-                                self.sort_files();
-                            }
-                        });
-                        if ui
-                            .checkbox(
-                                &mut self.settings.recursive_search,
-                                crate::i18n::t("子目录"),
-                            )
-                            .changed()
-                        {
-                            self.settings_dirty = true;
-                            ui.ctx().request_repaint();
-                        }
-                        if ui
-                            .checkbox(&mut self.settings.preview_bar, crate::i18n::t("预览"))
-                            .changed()
-                        {
-                            self.settings_dirty = true;
-                        }
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.filter)
-                                .hint_text(crate::i18n::t("搜索文件名"))
-                                .desired_width(170.0),
-                        );
-                        if let Some(t) = self.icons.texture("ic_search") {
-                            ui.add(
-                                egui::Image::new(egui::load::SizedTexture::new(
-                                    t.tex.id(),
-                                    Vec2::splat(15.0),
-                                ))
-                                .tint(pal().text_muted),
-                            );
-                        }
-                    });
+                    self.toolbar_navigation(ui, &mut actions);
+                    self.toolbar_controls(ui);
                 });
             });
-        if let Some(p) = nav {
+        if let Some(p) = actions.nav {
             self.navigate(&p);
         }
-        if go_up {
+        if actions.go_up {
             self.go_up();
         }
-        if refresh {
+        if actions.refresh {
             self.refresh_all();
         }
-        if copy_path {
+        if actions.copy_path {
             let path = self.current_dir.clone();
             self.copy_path_feedback(&path);
         }
+    }
+
+    fn toolbar_navigation(&mut self, ui: &mut egui::Ui, actions: &mut TopToolbarActions) {
+        if self.icon_button(ui, "ic_folder_upward", crate::i18n::t("上一级 (Backspace)")) {
+            actions.go_up = true;
+        }
+        if self.icon_button(ui, "ic_refresh", crate::i18n::t("刷新 (F5)")) {
+            actions.refresh = true;
+        }
+        ui.separator();
+        let parts = self.path_components();
+        for (i, p) in parts.iter().enumerate() {
+            if i > 0 {
+                ui.label(egui::RichText::new("/").color(pal().text_muted).size(13.0));
+            }
+            let is_sel = self.current_dir == *p;
+            let label = breadcrumb_label(p);
+            if ui
+                .add(
+                    egui::Button::new(egui::RichText::new(label).size(13.0).color(if is_sel {
+                        pal().accent_text
+                    } else {
+                        pal().text_2
+                    }))
+                    .frame(false),
+                )
+                .on_hover_text(crate::paths::display_path(p))
+                .clicked()
+            {
+                actions.nav = Some(p.clone());
+            }
+        }
+        if self.icon_button(ui, "ic_copy", crate::i18n::t("复制路径")) {
+            actions.copy_path = true;
+        }
+    }
+
+    fn toolbar_controls(&mut self, ui: &mut egui::Ui) {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if self.icon_button(ui, "ic_settings", crate::i18n::t("设置")) {
+                self.show_settings = true;
+            }
+            if self.icon_button(ui, "ic_help", crate::i18n::t("帮助 / 快捷键 (?)")) {
+                self.show_help = true;
+            }
+            if self.icon_button(ui, "ic_about", crate::i18n::t("关于微图 PikoViewer")) {
+                self.show_about = true;
+            }
+            ui.separator();
+            self.grid_size_menu(ui);
+            self.sort_menu(ui);
+            if ui
+                .checkbox(
+                    &mut self.settings.recursive_search,
+                    crate::i18n::t("子目录"),
+                )
+                .changed()
+            {
+                self.settings_dirty = true;
+                ui.ctx().request_repaint();
+            }
+            if ui
+                .checkbox(&mut self.settings.preview_bar, crate::i18n::t("预览"))
+                .changed()
+            {
+                self.settings_dirty = true;
+            }
+            ui.add(
+                egui::TextEdit::singleline(&mut self.filter)
+                    .hint_text(crate::i18n::t("搜索文件名"))
+                    .desired_width(170.0),
+            );
+            if let Some(t) = self.icons.texture("ic_search") {
+                ui.add(
+                    egui::Image::new(egui::load::SizedTexture::new(t.tex.id(), Vec2::splat(15.0)))
+                        .tint(pal().text_muted),
+                );
+            }
+        });
+    }
+
+    fn grid_size_menu(&mut self, ui: &mut egui::Ui) {
+        let mut size_atoms = egui::Atoms::new(crate::i18n::t("尺寸"));
+        if let Some(t) = self.icons.texture("ic_grid") {
+            size_atoms.push_left(
+                egui::Image::new(egui::load::SizedTexture::new(t.tex.id(), Vec2::splat(15.0)))
+                    .tint(pal().text_2),
+            );
+        }
+        ui.menu_button(size_atoms, |ui| {
+            for (label, gs) in [
+                (crate::i18n::t("小"), GridSize::Small),
+                (crate::i18n::t("中"), GridSize::Middle),
+                (crate::i18n::t("大"), GridSize::Large),
+            ] {
+                if ui.selectable_label(self.grid_size == gs, label).clicked() {
+                    self.grid_size = gs;
+                    self.settings.grid_size = gs;
+                    self.settings_dirty = true;
+                    ui.close();
+                }
+            }
+        });
+    }
+
+    fn sort_menu(&mut self, ui: &mut egui::Ui) {
+        let mut sort_atoms = egui::Atoms::new(crate::i18n::t("排序"));
+        if let Some(t) = self.icons.texture("ic_sort") {
+            sort_atoms.push_left(
+                egui::Image::new(egui::load::SizedTexture::new(t.tex.id(), Vec2::splat(15.0)))
+                    .tint(pal().text_2),
+            );
+        }
+        ui.menu_button(sort_atoms, |ui| {
+            for (label, t) in [
+                (crate::i18n::t("名称"), SortType::FileName),
+                (crate::i18n::t("大小"), SortType::FileLength),
+                (crate::i18n::t("类型"), SortType::FileType),
+                (crate::i18n::t("创建时间"), SortType::CreateTime),
+                (crate::i18n::t("修改时间"), SortType::LastModified),
+            ] {
+                if ui.selectable_label(self.sort_type == t, label).clicked() {
+                    self.sort_type = t;
+                    self.settings.sort_type = t;
+                    self.settings_dirty = true;
+                    self.sort_files();
+                    ui.close();
+                }
+            }
+            ui.separator();
+            if ui
+                .checkbox(&mut self.settings.sort_desc, crate::i18n::t("降序"))
+                .changed()
+            {
+                self.settings_dirty = true;
+                self.sort_files();
+            }
+        });
     }
 
     pub(crate) fn path_components(&self) -> Vec<PathBuf> {
@@ -1051,5 +1059,20 @@ impl ImageBrowser {
                     );
                 }
             });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn breadcrumb_labels_handle_archive_paths() {
+        let archive = Path::new("/pics/a.zip");
+        let root = crate::paths::archive_root_dir(archive);
+        assert_eq!(breadcrumb_label(&root), "a.zip");
+        let entry = crate::paths::archive_entry_path(archive, "sub", "b.png");
+        assert_eq!(breadcrumb_label(&entry), "b.png");
+        assert_eq!(breadcrumb_label(Path::new("/pics/a.jpg")), "a.jpg");
     }
 }
