@@ -129,7 +129,28 @@ struct Cached7zEntry {
 }
 
 const MAX_NESTED_BYTES: u64 = 128 * 1024 * 1024;
+const MAX_ENTRY_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_7Z_ENTRY_CACHE: usize = 64 * 1024 * 1024;
+
+/// Read at most `max` bytes; return `None` if the source is larger or unreadable.
+fn read_capped<R: Read + ?Sized>(reader: &mut R, max: u64) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut limited = (&mut *reader).take(max.saturating_add(1));
+    limited.read_to_end(&mut out).ok()?;
+    if out.len() as u64 > max {
+        None
+    } else {
+        Some(out)
+    }
+}
+
+fn read_file_capped(path: &Path, max: u64) -> Option<Vec<u8>> {
+    let mut file = File::open(io_path(path)).ok()?;
+    if file.metadata().ok()?.len() > max {
+        return None;
+    }
+    read_capped(&mut file, max)
+}
 
 impl Store {
     fn file_stamp(path: &Path) -> Option<(u64, u64)> {
@@ -237,16 +258,17 @@ impl Store {
     fn read_archive_bytes(&mut self, archive: &Path) -> Option<Vec<u8>> {
         if let Some((outer, inner)) = split_archive(archive) {
             if inner.is_empty() {
-                fs::read(io_path(&outer)).ok()
+                read_file_capped(&outer, MAX_NESTED_BYTES)
             } else {
                 let meta = fs::metadata(io_path(&outer)).ok()?;
                 if meta.len() > MAX_NESTED_BYTES {
                     return None;
                 }
-                self.read_entry_bytes(&outer, &inner)
+                let bytes = self.read_entry_bytes(&outer, &inner)?;
+                (bytes.len() as u64 <= MAX_NESTED_BYTES).then_some(bytes)
             }
         } else {
-            fs::read(io_path(archive)).ok()
+            read_file_capped(archive, MAX_NESTED_BYTES)
         }
     }
 
@@ -511,35 +533,39 @@ fn find_zip_index<R: Read + Seek>(z: &mut zip::ZipArchive<R>, entry: &str) -> Op
 fn read_zip_entry(z: &mut zip::ZipArchive<File>, entry: &str) -> Option<Vec<u8>> {
     let idx = find_zip_index(z, entry)?;
     let mut f = z.by_index(idx).ok()?;
-    let mut out = Vec::new();
-    f.read_to_end(&mut out).ok()?;
-    Some(out)
+    if f.size() > MAX_ENTRY_BYTES {
+        return None;
+    }
+    read_capped(&mut f, MAX_ENTRY_BYTES)
 }
 
 fn read_zip_entry_from_bytes(bytes: Vec<u8>, entry: &str) -> Option<Vec<u8>> {
     let mut z = zip::ZipArchive::new(Cursor::new(bytes)).ok()?;
     let idx = find_zip_index(&mut z, entry)?;
     let mut f = z.by_index(idx).ok()?;
-    let mut out = Vec::new();
-    f.read_to_end(&mut out).ok()?;
-    Some(out)
+    if f.size() > MAX_ENTRY_BYTES {
+        return None;
+    }
+    read_capped(&mut f, MAX_ENTRY_BYTES)
 }
 
 fn read_7z_entry(reader: &mut sevenz_rust::SevenZReader<File>, entry: &str) -> Option<Vec<u8>> {
     let mut out: Option<Vec<u8>> = None;
+    let mut rejected = false;
     reader
         .for_each_entries(|e, rd| {
             if e.name == entry && !e.is_directory {
-                let mut v = Vec::new();
-                let _ = rd.read_to_end(&mut v);
-                out = Some(v);
+                match read_capped(rd, MAX_ENTRY_BYTES) {
+                    Some(v) => out = Some(v),
+                    None => rejected = true,
+                }
                 Ok(false)
             } else {
                 Ok(true)
             }
         })
         .ok()?;
-    out
+    if rejected { None } else { out }
 }
 
 fn read_7z_file(bytes: &[u8], entry: &str) -> Option<Vec<u8>> {
@@ -547,18 +573,20 @@ fn read_7z_file(bytes: &[u8], entry: &str) -> Option<Vec<u8>> {
     let mut r =
         SevenZReader::new(Cursor::new(bytes), bytes.len() as u64, Password::empty()).ok()?;
     let mut out: Option<Vec<u8>> = None;
+    let mut rejected = false;
     r.for_each_entries(|e, rd| {
         if e.name == entry && !e.is_directory {
-            let mut v = Vec::new();
-            let _ = rd.read_to_end(&mut v);
-            out = Some(v);
+            match read_capped(rd, MAX_ENTRY_BYTES) {
+                Some(v) => out = Some(v),
+                None => rejected = true,
+            }
             Ok(false)
         } else {
             Ok(true)
         }
     })
     .ok()?;
-    out
+    if rejected { None } else { out }
 }
 
 #[cfg(test)]
@@ -749,6 +777,21 @@ mod tests {
         assert_eq!(dup.2, 10);
         let sub = list.iter().find(|(n, _, _)| n == "sub").unwrap();
         assert!(sub.1);
+    }
+
+    #[test]
+    fn capped_reads_reject_oversized_entries() {
+        let mut over = Cursor::new(vec![7u8; 11]);
+        assert!(read_capped(&mut over, 10).is_none());
+        let mut exact = Cursor::new(vec![7u8; 10]);
+        assert_eq!(read_capped(&mut exact, 10).unwrap().len(), 10);
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("entry.bin");
+        fs::write(&path, vec![1u8; 11]).unwrap();
+        assert!(read_file_capped(&path, 10).is_none());
+        fs::write(&path, vec![1u8; 10]).unwrap();
+        assert_eq!(read_file_capped(&path, 10).unwrap().len(), 10);
     }
 
     #[test]
