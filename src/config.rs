@@ -251,8 +251,10 @@ mod tests {
     fn save_to_path_writes_atomically_and_reports_errors() {
         let dir = tempfile::tempdir().unwrap();
         let ok_path = dir.path().join("config").join("settings.json");
-        let mut s = Settings::default();
-        s.locale = "en".into();
+        let s = Settings {
+            locale: "en".into(),
+            ..Default::default()
+        };
         save_to_path(&s, &ok_path).unwrap();
         let text = fs::read_to_string(&ok_path).unwrap();
         let back: Settings = serde_json::from_str(&text).unwrap();

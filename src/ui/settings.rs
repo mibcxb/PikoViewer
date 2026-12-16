@@ -98,17 +98,22 @@ fn hint(ui: &mut egui::Ui, text: impl Into<String>) {
     ui.label(RichText::new(text).size(11.5).color(pal().text_muted));
 }
 
+#[derive(Default)]
+struct SettingsActions {
+    unsupported_changed: bool,
+    clear_cache: bool,
+    open_config_dir: bool,
+    open_lang_dir: bool,
+    help_clicked: bool,
+    about_clicked: bool,
+    connect_request: Option<(SmbConnection, bool)>,
+    disconnect_request: Option<SmbConnection>,
+    delete_saved: Option<SmbConnection>,
+}
+
 impl ImageBrowser {
     pub(crate) fn draw_settings_page(&mut self, ui: &mut egui::Ui) {
-        let mut unsupported_changed = false;
-        let mut clear_cache = false;
-        let mut open_config_dir = false;
-        let mut open_lang_dir = false;
-        let mut help_clicked = false;
-        let mut about_clicked = false;
-        let mut connect_request: Option<(SmbConnection, bool)> = None;
-        let mut disconnect_request: Option<SmbConnection> = None;
-        let mut delete_saved: Option<SmbConnection> = None;
+        let mut actions = SettingsActions::default();
         let ctx = ui.ctx().clone();
 
         let mut scroll = egui::ScrollArea::vertical()
@@ -140,524 +145,20 @@ impl ImageBrowser {
                             .color(pal().text_2),
                     );
                     ui.add_space(14.0);
+                    ui.add_space(14.0);
 
-                    section(
-                        ui,
-                        "settings_appearance",
-                        crate::i18n::t("外观与浏览"),
-                        |ui| {
-                            label(ui, crate::i18n::t("界面语言"));
-                            ui.vertical(|ui| {
-                                ui.horizontal_wrapped(|ui| {
-                                    if ui
-                                        .selectable_label(
-                                            self.settings.locale.is_empty(),
-                                            crate::i18n::t("跟随系统语言"),
-                                        )
-                                        .clicked()
-                                    {
-                                        self.settings.locale.clear();
-                                        self.settings_dirty = true;
-                                        crate::i18n::set_locale("");
-                                        self.meta_cache = None;
-                                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Title(
-                                            crate::i18n::t("微图 PikoViewer"),
-                                        ));
-                                        ui.ctx().request_repaint();
-                                    }
-                                    for (code, name) in crate::i18n::available_locales() {
-                                        let selected = self.settings.locale == code;
-                                        if ui.selectable_label(selected, name).clicked() {
-                                            self.settings.locale = code.clone();
-                                            self.settings_dirty = true;
-                                            crate::i18n::set_locale(&code);
-                                            self.meta_cache = None;
-                                            ui.ctx().send_viewport_cmd(
-                                                egui::ViewportCommand::Title(crate::i18n::t(
-                                                    "微图 PikoViewer",
-                                                )),
-                                            );
-                                            ui.ctx().request_repaint();
-                                        }
-                                    }
-                                });
-                                ui.horizontal(|ui| {
-                                    hint(
-                                        ui,
-                                        crate::i18n::t(
-                                            "可将自定义语言包 JSON 放入该目录，重启后生效",
-                                        ),
-                                    );
-                                    if ui.button(crate::i18n::t("打开语言目录")).clicked() {
-                                        open_lang_dir = true;
-                                    }
-                                });
-                            });
-                            ui.end_row();
-
-                            label(ui, crate::i18n::t("主题"));
-                            ui.horizontal(|ui| {
-                                for (text, t) in [
-                                    (crate::i18n::t("浅色"), ThemePref::Light),
-                                    (crate::i18n::t("深色"), ThemePref::Dark),
-                                    (crate::i18n::t("跟随系统"), ThemePref::System),
-                                ] {
-                                    if ui
-                                        .selectable_label(self.settings.theme == t, text)
-                                        .clicked()
-                                    {
-                                        self.settings.theme = t;
-                                        self.settings_dirty = true;
-                                        ui.ctx().request_repaint();
-                                    }
-                                }
-                            });
-                            ui.end_row();
-
-                            label(ui, crate::i18n::t("缩略图网格尺寸"));
-                            ui.horizontal(|ui| {
-                                for (text, gs) in [
-                                    (crate::i18n::t("小"), GridSize::Small),
-                                    (crate::i18n::t("中"), GridSize::Middle),
-                                    (crate::i18n::t("大"), GridSize::Large),
-                                ] {
-                                    if ui.selectable_label(self.grid_size == gs, text).clicked() {
-                                        self.grid_size = gs;
-                                        self.settings.grid_size = gs;
-                                        self.settings_dirty = true;
-                                    }
-                                }
-                            });
-                            ui.end_row();
-
-                            label(ui, crate::i18n::t("预览面板"));
-                            if ui
-                                .checkbox(
-                                    &mut self.settings.preview_bar,
-                                    crate::i18n::t("在目录树下方显示预览与信息"),
-                                )
-                                .changed()
-                            {
-                                self.settings_dirty = true;
-                            }
-                            ui.end_row();
-
-                            label(ui, crate::i18n::t("不支持的文件"));
-                            let resp = ui.checkbox(
-                                &mut self.settings.show_unsupported,
-                                crate::i18n::t("在网格中显示不支持的文件"),
-                            );
-                            if resp.changed() {
-                                self.settings_dirty = true;
-                                unsupported_changed = true;
-                            }
-                            ui.end_row();
-                        },
-                    );
-
-                    section(
-                        ui,
-                        "settings_browsing",
-                        crate::i18n::t("排序与搜索"),
-                        |ui| {
-                            label(ui, crate::i18n::t("默认排序"));
-                            ui.horizontal(|ui| {
-                                for (text, t) in [
-                                    (crate::i18n::t("名称"), SortType::FileName),
-                                    (crate::i18n::t("大小"), SortType::FileLength),
-                                    (crate::i18n::t("类型"), SortType::FileType),
-                                    (crate::i18n::t("创建时间"), SortType::CreateTime),
-                                    (crate::i18n::t("修改时间"), SortType::LastModified),
-                                ] {
-                                    if ui.selectable_label(self.sort_type == t, text).clicked() {
-                                        self.sort_type = t;
-                                        self.settings.sort_type = t;
-                                        self.settings_dirty = true;
-                                        self.sort_files();
-                                    }
-                                }
-                            });
-                            ui.end_row();
-
-                            label(ui, crate::i18n::t("排序方向"));
-                            if ui
-                                .checkbox(&mut self.settings.sort_desc, crate::i18n::t("降序排列"))
-                                .changed()
-                            {
-                                self.settings_dirty = true;
-                                self.sort_files();
-                            }
-                            ui.end_row();
-
-                            label(ui, crate::i18n::t("递归搜索"));
-                            if ui
-                                .checkbox(
-                                    &mut self.settings.recursive_search,
-                                    crate::i18n::t("搜索文件名时包含子文件夹"),
-                                )
-                                .changed()
-                            {
-                                self.settings_dirty = true;
-                                ui.ctx().request_repaint();
-                            }
-                            ui.end_row();
-
-                            label(ui, crate::i18n::t("启动行为"));
-                            ui.vertical(|ui| {
-                                if ui
-                                    .checkbox(
-                                        &mut self.settings.remember_last_dir,
-                                        crate::i18n::t("启动时恢复上次打开的文件夹"),
-                                    )
-                                    .changed()
-                                {
-                                    self.settings_dirty = true;
-                                }
-                                hint(ui, crate::i18n::t("取消勾选后每次启动回到默认图片目录"));
-                            });
-                            ui.end_row();
-
-                            label(ui, crate::i18n::t("文件操作"));
-                            if ui
-                                .checkbox(
-                                    &mut self.settings.confirm_delete,
-                                    crate::i18n::t("删除前弹出确认"),
-                                )
-                                .changed()
-                            {
-                                self.settings_dirty = true;
-                            }
-                            ui.end_row();
-                        },
-                    );
-
-                    section(
-                        ui,
-                        "settings_viewer",
-                        crate::i18n::t("查看器与视频"),
-                        |ui| {
-                            label(ui, crate::i18n::t("胶片条"));
-                            if ui
-                                .checkbox(
-                                    &mut self.settings.filmstrip,
-                                    crate::i18n::t("在查看器顶部显示缩略图胶片条"),
-                                )
-                                .changed()
-                            {
-                                self.settings_dirty = true;
-                            }
-                            ui.end_row();
-
-                            label(ui, crate::i18n::t("幻灯片间隔"));
-                            let mut interval_changed = false;
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().slider_width = 240.0;
-                                ui.visuals_mut().widgets.inactive.bg_fill = pal().border_strong;
-                                interval_changed = ui
-                                    .add(
-                                        egui::Slider::new(
-                                            &mut self.settings.slide_interval_ms,
-                                            500..=15000,
-                                        )
-                                        .suffix(" ms"),
-                                    )
-                                    .changed();
-                            });
-                            if interval_changed {
-                                self.settings_dirty = true;
-                            }
-                            ui.end_row();
-
-                            label(ui, crate::i18n::t("视频音量"));
-                            let mut volume_changed = false;
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().slider_width = 240.0;
-                                ui.visuals_mut().widgets.inactive.bg_fill = pal().border_strong;
-                                volume_changed = ui
-                                    .add(
-                                        egui::Slider::new(
-                                            &mut self.settings.video_volume,
-                                            0.0..=1.0,
-                                        )
-                                        .custom_formatter(|x, _| format!("{:.0}%", x * 100.0)),
-                                    )
-                                    .changed();
-                            });
-                            if volume_changed {
-                                self.settings_dirty = true;
-                                if let Some(v) = &mut self.video {
-                                    v.volume = self.settings.video_volume;
-                                }
-                                let _ = self.video_cmd_tx.send(
-                                    crate::media::video::VideoCmd::SetVolume(
-                                        self.settings.video_volume,
-                                    ),
-                                );
-                            }
-                            ui.end_row();
-
-                            label(ui, crate::i18n::t("视频静音"));
-                            if ui
-                                .checkbox(
-                                    &mut self.settings.video_muted,
-                                    crate::i18n::t("默认静音播放"),
-                                )
-                                .changed()
-                            {
-                                self.settings_dirty = true;
-                                if let Some(v) = &mut self.video {
-                                    v.muted = self.settings.video_muted;
-                                }
-                                let _ = self.video_cmd_tx.send(
-                                    crate::media::video::VideoCmd::SetMuted(
-                                        self.settings.video_muted,
-                                    ),
-                                );
-                            }
-                            ui.end_row();
-                        },
-                    );
-
-                    section_plain(ui, crate::i18n::t("SMB / Samba 共享"), |ui| {
-                        let connected = smb::connected_paths();
-                        ui.horizontal(|ui| {
-                            field_label(ui, crate::i18n::t("已连接"));
-                            if connected.is_empty() {
-                                hint(ui, crate::i18n::t("尚未连接 SMB 路径"));
-                            } else {
-                                ui.vertical(|ui| {
-                                    for conn in &connected {
-                                        ui.horizontal(|ui| {
-                                            ui.label(conn.display_path());
-                                            ui.label(
-                                                RichText::new(crate::i18n::t("已连接"))
-                                                    .size(11.5)
-                                                    .color(pal().accent_text),
-                                            );
-                                            if ui.button(crate::i18n::t("断开")).clicked() {
-                                                disconnect_request = Some(conn.clone());
-                                            }
-                                        });
-                                    }
-                                });
-                            }
-                        });
-
-                        let saved = self.settings.smb_connections.clone();
-                        if !saved.is_empty() {
-                            ui.add_space(4.0);
-                            ui.horizontal(|ui| {
-                                field_label(ui, crate::i18n::t("已保存路径"));
-                                ui.vertical(|ui| {
-                                    for c in &saved {
-                                        let is_connected = smb::is_connected_path(c);
-                                        ui.horizontal(|ui| {
-                                            let who = if c.guest {
-                                                crate::i18n::t("访客").to_string()
-                                            } else if c.domain.is_empty() {
-                                                c.username.clone()
-                                            } else {
-                                                format!("{}\\{}", c.domain, c.username)
-                                            };
-                                            ui.label(format!("{}  ·  {}", c.display_path(), who));
-                                            if is_connected {
-                                                if ui.button(crate::i18n::t("断开")).clicked() {
-                                                    disconnect_request = Some(c.clone());
-                                                }
-                                            } else if ui
-                                                .add_enabled(
-                                                    !self.smb_form.busy,
-                                                    egui::Button::new(crate::i18n::t("连接")),
-                                                )
-                                                .clicked()
-                                            {
-                                                connect_request = Some((c.clone(), false));
-                                            }
-                                            if ui.button(crate::i18n::t("删除")).clicked() {
-                                                delete_saved = Some(c.clone());
-                                            }
-                                        });
-                                    }
-                                });
-                            });
-                        }
-
-                        ui.add_space(8.0);
-                        ui.horizontal(|ui| {
-                            field_label(ui, crate::i18n::t("添加连接"));
-                            ui.label(
-                                RichText::new(crate::i18n::t(
-                                    "填写主机、共享与可选子目录后添加路径",
-                                ))
-                                .size(11.5)
-                                .color(pal().text_muted),
-                            );
-                        });
-                        ui.add_space(2.0);
-
-                        ui.horizontal(|ui| {
-                            field_label(ui, crate::i18n::t("主机"));
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.smb_form.host)
-                                    .hint_text(crate::i18n::t("192.168.1.10 或 nas.local"))
-                                    .desired_width(300.0),
-                            );
-                        });
-                        ui.horizontal(|ui| {
-                            field_label(ui, crate::i18n::t("共享"));
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.smb_form.share)
-                                    .hint_text("photos")
-                                    .desired_width(300.0),
-                            );
-                        });
-                        ui.horizontal(|ui| {
-                            field_label(ui, crate::i18n::t("路径（可选）"));
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.smb_form.path)
-                                    .hint_text(crate::i18n::t(
-                                        "共享内子目录，例如 2024/旅行（留空为共享根）",
-                                    ))
-                                    .desired_width(300.0),
-                            );
-                        });
-                        ui.horizontal(|ui| {
-                            field_label(ui, crate::i18n::t("认证"));
-                            ui.checkbox(
-                                &mut self.smb_form.guest,
-                                crate::i18n::t("访客 / 匿名访问"),
-                            );
-                        });
-                        if !self.smb_form.guest {
-                            ui.horizontal(|ui| {
-                                field_label(ui, crate::i18n::t("域（可选）"));
-                                ui.add(
-                                    egui::TextEdit::singleline(&mut self.smb_form.domain)
-                                        .hint_text("WORKGROUP")
-                                        .desired_width(300.0),
-                                );
-                            });
-                            ui.horizontal(|ui| {
-                                field_label(ui, crate::i18n::t("用户名"));
-                                ui.add(
-                                    egui::TextEdit::singleline(&mut self.smb_form.username)
-                                        .desired_width(300.0),
-                                );
-                            });
-                            ui.horizontal(|ui| {
-                                field_label(ui, crate::i18n::t("密码"));
-                                ui.vertical(|ui| {
-                                    ui.add(
-                                        egui::TextEdit::singleline(&mut self.smb_form.password)
-                                            .password(!self.smb_form.show_password)
-                                            .desired_width(300.0),
-                                    );
-                                    ui.checkbox(
-                                        &mut self.smb_form.show_password,
-                                        crate::i18n::t("显示密码"),
-                                    );
-                                });
-                            });
-                        }
-                        ui.horizontal(|ui| {
-                            field_label(ui, crate::i18n::t("选项"));
-                            ui.checkbox(
-                                &mut self.smb_form.save,
-                                crate::i18n::t("保存连接（密码保存到系统凭据库）"),
-                            );
-                        });
-
-                        if let Some(err) = &self.smb_form.error {
-                            ui.label(RichText::new(err).size(12.0).color(pal().danger));
-                        }
-                        ui.add_space(4.0);
-                        ui.horizontal(|ui| {
-                            field_label(ui, "");
-                            let text = if self.smb_form.busy {
-                                crate::i18n::t("连接中…")
-                            } else {
-                                crate::i18n::t("连接")
-                            };
-                            if ui
-                                .add_enabled(!self.smb_form.busy, egui::Button::new(text))
-                                .clicked()
-                            {
-                                let conn = SmbConnection {
-                                    host: self.smb_form.host.clone(),
-                                    share: self.smb_form.share.clone(),
-                                    path: self.smb_form.path.clone(),
-                                    domain: self.smb_form.domain.clone(),
-                                    username: self.smb_form.username.clone(),
-                                    password: self.smb_form.password.clone(),
-                                    password_saved: false,
-                                    guest: self.smb_form.guest,
-                                }
-                                .normalized();
-                                match conn.validate() {
-                                    Ok(()) => {
-                                        self.smb_form.busy = true;
-                                        self.smb_form.error = None;
-                                        connect_request = Some((conn, self.smb_form.save));
-                                    }
-                                    Err(e) => self.smb_form.error = Some(e),
-                                }
-                            }
-                            hint(ui, crate::i18n::t("保存后作为独立根节点显示在左侧目录树"));
-                        });
-                    });
-
-                    section(
-                        ui,
-                        "settings_storage",
-                        crate::i18n::t("缓存与数据"),
-                        |ui| {
-                            label(ui, crate::i18n::t("运行模式"));
-                            let mode = if crate::paths::is_portable() {
-                                crate::i18n::t("便携模式（数据保存在程序目录 data/）")
-                            } else {
-                                crate::i18n::t("标准模式")
-                            };
-                            ui.label(RichText::new(mode).size(12.0).color(pal().text_2));
-                            ui.end_row();
-
-                            label(ui, crate::i18n::t("缩略图缓存"));
-                            ui.horizontal(|ui| {
-                                if ui.button(crate::i18n::t("清空缩略图缓存")).clicked() {
-                                    clear_cache = true;
-                                }
-                                hint(ui, crate::i18n::t("同时清理内存与磁盘缓存"));
-                            });
-                            ui.end_row();
-
-                            label(ui, crate::i18n::t("配置文件"));
-                            ui.horizontal(|ui| {
-                                if ui.button(crate::i18n::t("打开配置目录")).clicked() {
-                                    open_config_dir = true;
-                                }
-                                ui.label(
-                                    RichText::new(config::settings_path().display().to_string())
-                                        .size(11.5)
-                                        .color(pal().text_muted),
-                                );
-                            });
-                            ui.end_row();
-
-                            label(ui, crate::i18n::t("缓存位置"));
-                            ui.label(
-                                RichText::new(thumbnail::db_path().display().to_string())
-                                    .size(11.5)
-                                    .color(pal().text_muted),
-                            );
-                            ui.end_row();
-                        },
-                    );
+                    self.settings_appearance_section(ui, &mut actions);
+                    self.settings_browsing_section(ui, &mut actions);
+                    self.settings_viewer_section(ui, &mut actions);
+                    self.settings_smb_section(ui, &mut actions);
+                    self.settings_storage_section(ui, &mut actions);
 
                     ui.horizontal(|ui| {
                         if ui.button(crate::i18n::t("帮助与快捷键")).clicked() {
-                            help_clicked = true;
+                            actions.help_clicked = true;
                         }
                         if ui.button(crate::i18n::t("关于微图 PikoViewer")).clicked() {
-                            about_clicked = true;
+                            actions.about_clicked = true;
                         }
                     });
                     ui.add_space(20.0);
@@ -665,10 +166,523 @@ impl ImageBrowser {
             });
         });
 
-        if unsupported_changed {
+        self.apply_settings_actions(actions, &ctx);
+    }
+
+    fn settings_appearance_section(&mut self, ui: &mut egui::Ui, actions: &mut SettingsActions) {
+        section(
+            ui,
+            "settings_appearance",
+            crate::i18n::t("外观与浏览"),
+            |ui| {
+                label(ui, crate::i18n::t("界面语言"));
+                ui.vertical(|ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        if ui
+                            .selectable_label(
+                                self.settings.locale.is_empty(),
+                                crate::i18n::t("跟随系统语言"),
+                            )
+                            .clicked()
+                        {
+                            self.settings.locale.clear();
+                            self.settings_dirty = true;
+                            crate::i18n::set_locale("");
+                            self.meta_cache = None;
+                            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Title(
+                                crate::i18n::t("微图 PikoViewer"),
+                            ));
+                            ui.ctx().request_repaint();
+                        }
+                        for (code, name) in crate::i18n::available_locales() {
+                            let selected = self.settings.locale == code;
+                            if ui.selectable_label(selected, name).clicked() {
+                                self.settings.locale = code.clone();
+                                self.settings_dirty = true;
+                                crate::i18n::set_locale(&code);
+                                self.meta_cache = None;
+                                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Title(
+                                    crate::i18n::t("微图 PikoViewer"),
+                                ));
+                                ui.ctx().request_repaint();
+                            }
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        hint(
+                            ui,
+                            crate::i18n::t("可将自定义语言包 JSON 放入该目录，重启后生效"),
+                        );
+                        if ui.button(crate::i18n::t("打开语言目录")).clicked() {
+                            actions.open_lang_dir = true;
+                        }
+                    });
+                });
+                ui.end_row();
+
+                label(ui, crate::i18n::t("主题"));
+                ui.horizontal(|ui| {
+                    for (text, t) in [
+                        (crate::i18n::t("浅色"), ThemePref::Light),
+                        (crate::i18n::t("深色"), ThemePref::Dark),
+                        (crate::i18n::t("跟随系统"), ThemePref::System),
+                    ] {
+                        if ui
+                            .selectable_label(self.settings.theme == t, text)
+                            .clicked()
+                        {
+                            self.settings.theme = t;
+                            self.settings_dirty = true;
+                            ui.ctx().request_repaint();
+                        }
+                    }
+                });
+                ui.end_row();
+
+                label(ui, crate::i18n::t("缩略图网格尺寸"));
+                ui.horizontal(|ui| {
+                    for (text, gs) in [
+                        (crate::i18n::t("小"), GridSize::Small),
+                        (crate::i18n::t("中"), GridSize::Middle),
+                        (crate::i18n::t("大"), GridSize::Large),
+                    ] {
+                        if ui.selectable_label(self.grid_size == gs, text).clicked() {
+                            self.grid_size = gs;
+                            self.settings.grid_size = gs;
+                            self.settings_dirty = true;
+                        }
+                    }
+                });
+                ui.end_row();
+
+                label(ui, crate::i18n::t("预览面板"));
+                if ui
+                    .checkbox(
+                        &mut self.settings.preview_bar,
+                        crate::i18n::t("在目录树下方显示预览与信息"),
+                    )
+                    .changed()
+                {
+                    self.settings_dirty = true;
+                }
+                ui.end_row();
+
+                label(ui, crate::i18n::t("不支持的文件"));
+                let resp = ui.checkbox(
+                    &mut self.settings.show_unsupported,
+                    crate::i18n::t("在网格中显示不支持的文件"),
+                );
+                if resp.changed() {
+                    self.settings_dirty = true;
+                    actions.unsupported_changed = true;
+                }
+                ui.end_row();
+            },
+        );
+    }
+
+    fn settings_browsing_section(&mut self, ui: &mut egui::Ui, _actions: &mut SettingsActions) {
+        section(
+            ui,
+            "settings_browsing",
+            crate::i18n::t("排序与搜索"),
+            |ui| {
+                label(ui, crate::i18n::t("默认排序"));
+                ui.horizontal(|ui| {
+                    for (text, t) in [
+                        (crate::i18n::t("名称"), SortType::FileName),
+                        (crate::i18n::t("大小"), SortType::FileLength),
+                        (crate::i18n::t("类型"), SortType::FileType),
+                        (crate::i18n::t("创建时间"), SortType::CreateTime),
+                        (crate::i18n::t("修改时间"), SortType::LastModified),
+                    ] {
+                        if ui.selectable_label(self.sort_type == t, text).clicked() {
+                            self.sort_type = t;
+                            self.settings.sort_type = t;
+                            self.settings_dirty = true;
+                            self.sort_files();
+                        }
+                    }
+                });
+                ui.end_row();
+
+                label(ui, crate::i18n::t("排序方向"));
+                if ui
+                    .checkbox(&mut self.settings.sort_desc, crate::i18n::t("降序排列"))
+                    .changed()
+                {
+                    self.settings_dirty = true;
+                    self.sort_files();
+                }
+                ui.end_row();
+
+                label(ui, crate::i18n::t("递归搜索"));
+                if ui
+                    .checkbox(
+                        &mut self.settings.recursive_search,
+                        crate::i18n::t("搜索文件名时包含子文件夹"),
+                    )
+                    .changed()
+                {
+                    self.settings_dirty = true;
+                    ui.ctx().request_repaint();
+                }
+                ui.end_row();
+
+                label(ui, crate::i18n::t("启动行为"));
+                ui.vertical(|ui| {
+                    if ui
+                        .checkbox(
+                            &mut self.settings.remember_last_dir,
+                            crate::i18n::t("启动时恢复上次打开的文件夹"),
+                        )
+                        .changed()
+                    {
+                        self.settings_dirty = true;
+                    }
+                    hint(ui, crate::i18n::t("取消勾选后每次启动回到默认图片目录"));
+                });
+                ui.end_row();
+
+                label(ui, crate::i18n::t("文件操作"));
+                if ui
+                    .checkbox(
+                        &mut self.settings.confirm_delete,
+                        crate::i18n::t("删除前弹出确认"),
+                    )
+                    .changed()
+                {
+                    self.settings_dirty = true;
+                }
+                ui.end_row();
+            },
+        );
+    }
+
+    fn settings_viewer_section(&mut self, ui: &mut egui::Ui, _actions: &mut SettingsActions) {
+        section(
+            ui,
+            "settings_viewer",
+            crate::i18n::t("查看器与视频"),
+            |ui| {
+                label(ui, crate::i18n::t("胶片条"));
+                if ui
+                    .checkbox(
+                        &mut self.settings.filmstrip,
+                        crate::i18n::t("在查看器顶部显示缩略图胶片条"),
+                    )
+                    .changed()
+                {
+                    self.settings_dirty = true;
+                }
+                ui.end_row();
+
+                label(ui, crate::i18n::t("幻灯片间隔"));
+                let mut interval_changed = false;
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().slider_width = 240.0;
+                    ui.visuals_mut().widgets.inactive.bg_fill = pal().border_strong;
+                    interval_changed = ui
+                        .add(
+                            egui::Slider::new(&mut self.settings.slide_interval_ms, 500..=15000)
+                                .suffix(" ms"),
+                        )
+                        .changed();
+                });
+                if interval_changed {
+                    self.settings_dirty = true;
+                }
+                ui.end_row();
+
+                label(ui, crate::i18n::t("视频音量"));
+                let mut volume_changed = false;
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().slider_width = 240.0;
+                    ui.visuals_mut().widgets.inactive.bg_fill = pal().border_strong;
+                    volume_changed = ui
+                        .add(
+                            egui::Slider::new(&mut self.settings.video_volume, 0.0..=1.0)
+                                .custom_formatter(|x, _| format!("{:.0}%", x * 100.0)),
+                        )
+                        .changed();
+                });
+                if volume_changed {
+                    self.settings_dirty = true;
+                    if let Some(v) = &mut self.video {
+                        v.volume = self.settings.video_volume;
+                    }
+                    let _ = self
+                        .video_cmd_tx
+                        .send(crate::media::video::VideoCmd::SetVolume(
+                            self.settings.video_volume,
+                        ));
+                }
+                ui.end_row();
+
+                label(ui, crate::i18n::t("视频静音"));
+                if ui
+                    .checkbox(
+                        &mut self.settings.video_muted,
+                        crate::i18n::t("默认静音播放"),
+                    )
+                    .changed()
+                {
+                    self.settings_dirty = true;
+                    if let Some(v) = &mut self.video {
+                        v.muted = self.settings.video_muted;
+                    }
+                    let _ = self
+                        .video_cmd_tx
+                        .send(crate::media::video::VideoCmd::SetMuted(
+                            self.settings.video_muted,
+                        ));
+                }
+                ui.end_row();
+            },
+        );
+    }
+
+    fn settings_smb_section(&mut self, ui: &mut egui::Ui, actions: &mut SettingsActions) {
+        section_plain(ui, crate::i18n::t("SMB / Samba 共享"), |ui| {
+            self.settings_smb_connections(ui, actions);
+            self.settings_smb_form(ui, actions);
+        });
+    }
+
+    fn settings_smb_connections(&mut self, ui: &mut egui::Ui, actions: &mut SettingsActions) {
+        let connected = smb::connected_paths();
+        ui.horizontal(|ui| {
+            field_label(ui, crate::i18n::t("已连接"));
+            if connected.is_empty() {
+                hint(ui, crate::i18n::t("尚未连接 SMB 路径"));
+            } else {
+                ui.vertical(|ui| {
+                    for conn in &connected {
+                        ui.horizontal(|ui| {
+                            ui.label(conn.display_path());
+                            ui.label(
+                                RichText::new(crate::i18n::t("已连接"))
+                                    .size(11.5)
+                                    .color(pal().accent_text),
+                            );
+                            if ui.button(crate::i18n::t("断开")).clicked() {
+                                actions.disconnect_request = Some(conn.clone());
+                            }
+                        });
+                    }
+                });
+            }
+        });
+
+        let saved = self.settings.smb_connections.clone();
+        if !saved.is_empty() {
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                field_label(ui, crate::i18n::t("已保存路径"));
+                ui.vertical(|ui| {
+                    for c in &saved {
+                        let is_connected = smb::is_connected_path(c);
+                        ui.horizontal(|ui| {
+                            let who = if c.guest {
+                                crate::i18n::t("访客").to_string()
+                            } else if c.domain.is_empty() {
+                                c.username.clone()
+                            } else {
+                                format!("{}\\{}", c.domain, c.username)
+                            };
+                            ui.label(format!("{}  ·  {}", c.display_path(), who));
+                            if is_connected {
+                                if ui.button(crate::i18n::t("断开")).clicked() {
+                                    actions.disconnect_request = Some(c.clone());
+                                }
+                            } else if ui
+                                .add_enabled(
+                                    !self.smb_form.busy,
+                                    egui::Button::new(crate::i18n::t("连接")),
+                                )
+                                .clicked()
+                            {
+                                actions.connect_request = Some((c.clone(), false));
+                            }
+                            if ui.button(crate::i18n::t("删除")).clicked() {
+                                actions.delete_saved = Some(c.clone());
+                            }
+                        });
+                    }
+                });
+            });
+        }
+    }
+
+    fn settings_smb_form(&mut self, ui: &mut egui::Ui, actions: &mut SettingsActions) {
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            field_label(ui, crate::i18n::t("添加连接"));
+            ui.label(
+                RichText::new(crate::i18n::t("填写主机、共享与可选子目录后添加路径"))
+                    .size(11.5)
+                    .color(pal().text_muted),
+            );
+        });
+        ui.add_space(2.0);
+
+        ui.horizontal(|ui| {
+            field_label(ui, crate::i18n::t("主机"));
+            ui.add(
+                egui::TextEdit::singleline(&mut self.smb_form.host)
+                    .hint_text(crate::i18n::t("192.168.1.10 或 nas.local"))
+                    .desired_width(300.0),
+            );
+        });
+        ui.horizontal(|ui| {
+            field_label(ui, crate::i18n::t("共享"));
+            ui.add(
+                egui::TextEdit::singleline(&mut self.smb_form.share)
+                    .hint_text("photos")
+                    .desired_width(300.0),
+            );
+        });
+        ui.horizontal(|ui| {
+            field_label(ui, crate::i18n::t("路径（可选）"));
+            ui.add(
+                egui::TextEdit::singleline(&mut self.smb_form.path)
+                    .hint_text(crate::i18n::t(
+                        "共享内子目录，例如 2024/旅行（留空为共享根）",
+                    ))
+                    .desired_width(300.0),
+            );
+        });
+        ui.horizontal(|ui| {
+            field_label(ui, crate::i18n::t("认证"));
+            ui.checkbox(&mut self.smb_form.guest, crate::i18n::t("访客 / 匿名访问"));
+        });
+        if !self.smb_form.guest {
+            ui.horizontal(|ui| {
+                field_label(ui, crate::i18n::t("域（可选）"));
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.smb_form.domain)
+                        .hint_text("WORKGROUP")
+                        .desired_width(300.0),
+                );
+            });
+            ui.horizontal(|ui| {
+                field_label(ui, crate::i18n::t("用户名"));
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.smb_form.username).desired_width(300.0),
+                );
+            });
+            ui.horizontal(|ui| {
+                field_label(ui, crate::i18n::t("密码"));
+                ui.vertical(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.smb_form.password)
+                            .password(!self.smb_form.show_password)
+                            .desired_width(300.0),
+                    );
+                    ui.checkbox(&mut self.smb_form.show_password, crate::i18n::t("显示密码"));
+                });
+            });
+        }
+        ui.horizontal(|ui| {
+            field_label(ui, crate::i18n::t("选项"));
+            ui.checkbox(
+                &mut self.smb_form.save,
+                crate::i18n::t("保存连接（密码保存到系统凭据库）"),
+            );
+        });
+
+        if let Some(err) = &self.smb_form.error {
+            ui.label(RichText::new(err).size(12.0).color(pal().danger));
+        }
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            field_label(ui, "");
+            let text = if self.smb_form.busy {
+                crate::i18n::t("连接中…")
+            } else {
+                crate::i18n::t("连接")
+            };
+            if ui
+                .add_enabled(!self.smb_form.busy, egui::Button::new(text))
+                .clicked()
+            {
+                let conn = SmbConnection {
+                    host: self.smb_form.host.clone(),
+                    share: self.smb_form.share.clone(),
+                    path: self.smb_form.path.clone(),
+                    domain: self.smb_form.domain.clone(),
+                    username: self.smb_form.username.clone(),
+                    password: self.smb_form.password.clone(),
+                    password_saved: false,
+                    guest: self.smb_form.guest,
+                }
+                .normalized();
+                match conn.validate() {
+                    Ok(()) => {
+                        self.smb_form.busy = true;
+                        self.smb_form.error = None;
+                        actions.connect_request = Some((conn, self.smb_form.save));
+                    }
+                    Err(e) => self.smb_form.error = Some(e),
+                }
+            }
+            hint(ui, crate::i18n::t("保存后作为独立根节点显示在左侧目录树"));
+        });
+    }
+
+    fn settings_storage_section(&mut self, ui: &mut egui::Ui, actions: &mut SettingsActions) {
+        section(
+            ui,
+            "settings_storage",
+            crate::i18n::t("缓存与数据"),
+            |ui| {
+                label(ui, crate::i18n::t("运行模式"));
+                let mode = if crate::paths::is_portable() {
+                    crate::i18n::t("便携模式（数据保存在程序目录 data/）")
+                } else {
+                    crate::i18n::t("标准模式")
+                };
+                ui.label(RichText::new(mode).size(12.0).color(pal().text_2));
+                ui.end_row();
+
+                label(ui, crate::i18n::t("缩略图缓存"));
+                ui.horizontal(|ui| {
+                    if ui.button(crate::i18n::t("清空缩略图缓存")).clicked() {
+                        actions.clear_cache = true;
+                    }
+                    hint(ui, crate::i18n::t("同时清理内存与磁盘缓存"));
+                });
+                ui.end_row();
+
+                label(ui, crate::i18n::t("配置文件"));
+                ui.horizontal(|ui| {
+                    if ui.button(crate::i18n::t("打开配置目录")).clicked() {
+                        actions.open_config_dir = true;
+                    }
+                    ui.label(
+                        RichText::new(config::settings_path().display().to_string())
+                            .size(11.5)
+                            .color(pal().text_muted),
+                    );
+                });
+                ui.end_row();
+
+                label(ui, crate::i18n::t("缓存位置"));
+                ui.label(
+                    RichText::new(thumbnail::db_path().display().to_string())
+                        .size(11.5)
+                        .color(pal().text_muted),
+                );
+                ui.end_row();
+            },
+        );
+    }
+
+    fn apply_settings_actions(&mut self, actions: SettingsActions, ctx: &egui::Context) {
+        if actions.unsupported_changed {
             self.refresh_dir();
         }
-        if clear_cache {
+        if actions.clear_cache {
             self.thumbs.clear();
             self.thumb_order.clear();
             self.thumb_failed.clear();
@@ -685,7 +699,7 @@ impl ImageBrowser {
             self.refresh_dir();
             self.toast = Some((crate::i18n::t("已清空缩略图缓存"), Instant::now()));
         }
-        if open_config_dir {
+        if actions.open_config_dir {
             let _ = self.save_settings_with_feedback();
             if let Some(parent) = config::settings_path().parent()
                 && let Err(e) = platform::open_with_default(parent)
@@ -693,7 +707,7 @@ impl ImageBrowser {
                 self.toast = Some((crate::i18n::tf("打开失败：{}", &[&e]), Instant::now()));
             }
         }
-        if open_lang_dir {
+        if actions.open_lang_dir {
             let _ = self.save_settings_with_feedback();
             let dir = crate::paths::app_data_dir(crate::paths::AppDirKind::Config).join("lang");
             let result = std::fs::create_dir_all(&dir)
@@ -703,10 +717,10 @@ impl ImageBrowser {
                 self.toast = Some((crate::i18n::tf("打开失败：{}", &[&e]), Instant::now()));
             }
         }
-        if let Some((conn, save)) = connect_request {
-            self.spawn_smb_connect(conn, save, &ctx);
+        if let Some((conn, save)) = actions.connect_request {
+            self.spawn_smb_connect(conn, save, ctx);
         }
-        if let Some(conn) = delete_saved {
+        if let Some(conn) = actions.delete_saved {
             if smb::is_connected_path(&conn) {
                 smb::disconnect(&conn);
             }
@@ -722,7 +736,7 @@ impl ImageBrowser {
             }
             ctx.request_repaint();
         }
-        if let Some(conn) = disconnect_request {
+        if let Some(conn) = actions.disconnect_request {
             smb::disconnect(&conn);
             self.subdirs_clear();
             if smb::conn_contains_path(&conn, &self.current_dir) {
@@ -734,10 +748,10 @@ impl ImageBrowser {
             ));
             ctx.request_repaint();
         }
-        if help_clicked {
+        if actions.help_clicked {
             self.show_help = true;
         }
-        if about_clicked {
+        if actions.about_clicked {
             self.show_about = true;
         }
     }
