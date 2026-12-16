@@ -21,17 +21,14 @@ fn sanitize_inner(s: &str) -> String {
 pub(crate) enum ArcFormat {
     Zip,
     SevenZ,
+    Tar,
+    TarGz,
+    TarBz2,
+    TarXz,
 }
 
 pub(crate) fn is_archive_ext(path: &Path) -> bool {
-    matches!(
-        path.extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("")
-            .to_lowercase()
-            .as_str(),
-        "zip" | "7z"
-    )
+    arc_format(path).is_some()
 }
 
 pub(crate) fn is_archive_entry(p: &Path) -> bool {
@@ -93,16 +90,21 @@ pub(crate) fn archive_entry_path(archive: &Path, inner: &str, name: &str) -> Pat
 }
 
 pub(crate) fn arc_format(path: &Path) -> Option<ArcFormat> {
-    match path
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_lowercase()
-        .as_str()
-    {
-        "zip" => Some(ArcFormat::Zip),
-        "7z" => Some(ArcFormat::SevenZ),
-        _ => None,
+    let name = path.file_name()?.to_str()?.to_lowercase();
+    if name.ends_with(".tar.gz") || name.ends_with(".tgz") {
+        Some(ArcFormat::TarGz)
+    } else if name.ends_with(".tar.bz2") || name.ends_with(".tbz2") {
+        Some(ArcFormat::TarBz2)
+    } else if name.ends_with(".tar.xz") || name.ends_with(".txz") {
+        Some(ArcFormat::TarXz)
+    } else if name.ends_with(".tar") {
+        Some(ArcFormat::Tar)
+    } else if name.ends_with(".zip") {
+        Some(ArcFormat::Zip)
+    } else if name.ends_with(".7z") {
+        Some(ArcFormat::SevenZ)
+    } else {
+        None
     }
 }
 
@@ -373,6 +375,31 @@ pub(crate) fn path_components(current_dir: &Path) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn archive_format_detects_zip_7z_and_tar_family() {
+        let cases = [
+            ("a.zip", Some(ArcFormat::Zip)),
+            ("a.ZIP", Some(ArcFormat::Zip)),
+            ("a.7z", Some(ArcFormat::SevenZ)),
+            ("a.tar", Some(ArcFormat::Tar)),
+            ("a.tar.gz", Some(ArcFormat::TarGz)),
+            ("a.TGZ", Some(ArcFormat::TarGz)),
+            ("a.tar.bz2", Some(ArcFormat::TarBz2)),
+            ("a.tbz2", Some(ArcFormat::TarBz2)),
+            ("a.tar.xz", Some(ArcFormat::TarXz)),
+            ("a.txz", Some(ArcFormat::TarXz)),
+            ("a.gz", None),
+            ("a.bz2", None),
+            ("a.xz", None),
+            ("a.txt", None),
+        ];
+        for (name, want) in cases {
+            let p = std::path::Path::new(name);
+            assert_eq!(arc_format(p), want, "{name}");
+            assert_eq!(is_archive_ext(p), want.is_some(), "{name}");
+        }
+    }
 
     #[test]
     fn split_archive_parses_inner_path() {

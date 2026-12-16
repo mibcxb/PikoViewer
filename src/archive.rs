@@ -5,7 +5,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, File};
-use std::io::{Cursor, Read, Seek};
+use std::io::{BufReader, Cursor, Read, Seek};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
@@ -13,7 +13,10 @@ use std::sync::mpsc::{Sender as StdSender, channel};
 use std::thread;
 use std::time::{Duration, SystemTime};
 
+use bzip2::read::MultiBzDecoder;
 use crossbeam_channel::{Sender, unbounded};
+use flate2::read::MultiGzDecoder;
+use lzma_rust2::XzReader;
 
 use crate::media::is_media_ext;
 use crate::paths::{
@@ -143,6 +146,8 @@ struct Cached7zEntry {
 const MAX_NESTED_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_ENTRY_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_7Z_ENTRY_CACHE: usize = 64 * 1024 * 1024;
+const MAX_TAR_SCAN_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+const XZ_MEM_LIMIT_KB: u32 = 512 * 1024;
 
 /// Read at most `max` bytes; return `None` if the source is larger or unreadable.
 fn read_capped<R: Read + ?Sized>(reader: &mut R, max: u64) -> Option<Vec<u8>> {
@@ -197,6 +202,12 @@ impl Store {
                     Some(ArcFormat::SevenZ) => {
                         list_7z_entries_from_bytes(&bytes, &prefix).map(|l| (l, false))
                     }
+                    Some(
+                        format @ (ArcFormat::Tar
+                        | ArcFormat::TarGz
+                        | ArcFormat::TarBz2
+                        | ArcFormat::TarXz),
+                    ) => list_tar_bytes(format, bytes, &prefix),
                     None => None,
                 }
             } else {
@@ -209,6 +220,12 @@ impl Store {
                             Some((list_7z_entries(&r.archive().files, &prefix), false))
                         })
                         .flatten(),
+                    Some(
+                        format @ (ArcFormat::Tar
+                        | ArcFormat::TarGz
+                        | ArcFormat::TarBz2
+                        | ArcFormat::TarXz),
+                    ) => list_tar_file(format, archive, &prefix),
                     None => None,
                 }
             };
@@ -247,6 +264,10 @@ impl Store {
             return match arc_format(format_path)? {
                 ArcFormat::Zip => read_zip_entry_from_bytes(bytes, entry),
                 ArcFormat::SevenZ => read_7z_file(&bytes, entry),
+                format @ (ArcFormat::Tar
+                | ArcFormat::TarGz
+                | ArcFormat::TarBz2
+                | ArcFormat::TarXz) => read_tar_bytes(format, bytes, entry),
             };
         }
         match arc_format(archive)? {
@@ -254,6 +275,9 @@ impl Store {
                 .with_zip(archive, |z| read_zip_entry(z, entry))
                 .flatten(),
             ArcFormat::SevenZ => self.read_7z_entry_cached(archive, entry),
+            format @ (ArcFormat::Tar | ArcFormat::TarGz | ArcFormat::TarBz2 | ArcFormat::TarXz) => {
+                read_tar_file(format, archive, entry)
+            }
         }
     }
 
@@ -348,6 +372,159 @@ impl Store {
         let mut reader = SevenZReader::new(file, len, Password::empty()).ok()?;
         Some(f(&mut reader))
     }
+}
+
+struct CappedReader<R> {
+    inner: R,
+    read: u64,
+    max: u64,
+}
+
+impl<R: Read> Read for CappedReader<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        if self.read >= self.max {
+            let mut probe = [0u8; 1];
+            return match self.inner.read(&mut probe) {
+                Ok(0) => Ok(0),
+                Ok(_) => Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "archive scan limit exceeded",
+                )),
+                Err(e) => Err(e),
+            };
+        }
+        let remaining = (self.max - self.read).min(buf.len() as u64) as usize;
+        let n = self.inner.read(&mut buf[..remaining])?;
+        self.read += n as u64;
+        Ok(n)
+    }
+}
+
+fn cap_tar_reader(reader: Box<dyn Read>) -> Box<dyn Read> {
+    Box::new(CappedReader {
+        inner: reader,
+        read: 0,
+        max: MAX_TAR_SCAN_BYTES,
+    })
+}
+
+fn tar_reader_file(format: ArcFormat, file: File) -> Option<Box<dyn Read>> {
+    let base = BufReader::new(file);
+    let reader: Box<dyn Read> = match format {
+        ArcFormat::Tar => Box::new(base),
+        ArcFormat::TarGz => Box::new(MultiGzDecoder::new(base)),
+        ArcFormat::TarBz2 => Box::new(MultiBzDecoder::new(base)),
+        ArcFormat::TarXz => Box::new(XzReader::new_mem_limit(base, true, XZ_MEM_LIMIT_KB)),
+        _ => return None,
+    };
+    Some(cap_tar_reader(reader))
+}
+
+fn tar_reader_bytes(format: ArcFormat, bytes: Vec<u8>) -> Option<Box<dyn Read>> {
+    let base = Cursor::new(bytes);
+    let reader: Box<dyn Read> = match format {
+        ArcFormat::Tar => Box::new(base),
+        ArcFormat::TarGz => Box::new(MultiGzDecoder::new(base)),
+        ArcFormat::TarBz2 => Box::new(MultiBzDecoder::new(base)),
+        ArcFormat::TarXz => Box::new(XzReader::new_mem_limit(base, true, XZ_MEM_LIMIT_KB)),
+        _ => return None,
+    };
+    Some(cap_tar_reader(reader))
+}
+
+fn normalize_tar_name(raw: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(raw)
+        .replace('\\', "/")
+        .replace('\0', "");
+    let mut parts: Vec<&str> = Vec::new();
+    for comp in text.split('/') {
+        if comp.is_empty() || comp == "." {
+            continue;
+        }
+        if comp == ".." {
+            return None;
+        }
+        parts.push(comp);
+    }
+    (!parts.is_empty()).then(|| parts.join("/"))
+}
+
+fn collect_tar_entries<R: Read>(reader: R, prefix: &str) -> Option<ZipEntries> {
+    let mut archive = tar::Archive::new(reader);
+    let mut map: HashMap<String, (bool, u64)> = HashMap::new();
+    for entry in archive.entries().ok()? {
+        let entry = entry.ok()?;
+        let kind = entry.header().entry_type();
+        let is_dir = kind.is_dir();
+        let is_file = kind.is_file();
+        if !is_dir && !is_file {
+            continue;
+        }
+        let Some(name) = normalize_tar_name(&entry.path_bytes()) else {
+            continue;
+        };
+        if !name.starts_with(prefix) {
+            continue;
+        }
+        let rest = &name[prefix.len()..];
+        if rest.is_empty() {
+            continue;
+        }
+        let comp = rest.split('/').next().unwrap_or("");
+        if comp.is_empty() {
+            continue;
+        }
+        let comp_is_dir = rest.contains('/') || is_dir;
+        map.entry(comp.to_string())
+            .or_insert((comp_is_dir, entry.size()));
+    }
+    Some((
+        map.into_iter().map(|(n, (d, s))| (n, d, s)).collect(),
+        false,
+    ))
+}
+
+fn read_tar_entry_from_reader<R: Read>(reader: R, entry: &str) -> Option<Vec<u8>> {
+    let want = normalize_tar_name(entry.as_bytes())?;
+    let mut archive = tar::Archive::new(reader);
+    for entry in archive.entries().ok()? {
+        let mut entry = entry.ok()?;
+        if !entry.header().entry_type().is_file() {
+            continue;
+        }
+        let Some(name) = normalize_tar_name(&entry.path_bytes()) else {
+            continue;
+        };
+        if name == want {
+            return read_capped(&mut entry, MAX_ENTRY_BYTES);
+        }
+    }
+    None
+}
+
+fn list_tar_file(format: ArcFormat, path: &Path, prefix: &str) -> Option<ZipEntries> {
+    let file = File::open(io_path(path)).ok()?;
+    let reader = tar_reader_file(format, file)?;
+    collect_tar_entries(reader, prefix)
+}
+
+fn list_tar_bytes(format: ArcFormat, bytes: Vec<u8>, prefix: &str) -> Option<ZipEntries> {
+    let reader = tar_reader_bytes(format, bytes)?;
+    collect_tar_entries(reader, prefix)
+}
+
+fn read_tar_file(format: ArcFormat, path: &Path, entry: &str) -> Option<Vec<u8>> {
+    let file = File::open(io_path(path)).ok()?;
+    let reader = tar_reader_file(format, file)?;
+    read_tar_entry_from_reader(reader, entry)
+}
+
+fn read_tar_bytes(format: ArcFormat, bytes: Vec<u8>, entry: &str) -> Option<Vec<u8>> {
+    let reader = tar_reader_bytes(format, bytes)?;
+    read_tar_entry_from_reader(reader, entry)
 }
 
 fn has_cjk(s: &str) -> bool {
@@ -647,6 +824,173 @@ mod tests {
                 .unwrap(),
             b"hello"
         );
+    }
+
+    fn append_tar_file(builder: &mut tar::Builder<Vec<u8>>, name: &str, data: &[u8]) {
+        let mut header = tar::Header::new_gnu();
+        header.set_entry_type(tar::EntryType::Regular);
+        header.set_size(data.len() as u64);
+        header.set_mode(0o644);
+        header.set_mtime(0);
+        header.set_cksum();
+        builder
+            .append_data(&mut header, name, data)
+            .expect("append tar file");
+    }
+
+    fn sample_tar_bytes() -> Vec<u8> {
+        let mut builder = tar::Builder::new(Vec::new());
+        append_tar_file(&mut builder, "sub/img.png", b"hello");
+        append_tar_file(&mut builder, "root.jpg", b"root");
+        append_tar_file(&mut builder, "dir!/photo.jpg", b"bang");
+        let mut header = tar::Header::new_gnu();
+        header.set_entry_type(tar::EntryType::Symlink);
+        header.set_size(0);
+        header.set_mode(0o777);
+        header.set_link_name("root.jpg").unwrap();
+        header.set_cksum();
+        builder
+            .append_data(&mut header, "link.jpg", std::io::empty())
+            .unwrap();
+        builder.into_inner().unwrap()
+    }
+
+    fn gzip_bytes(data: &[u8]) -> Vec<u8> {
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        encoder.write_all(data).unwrap();
+        encoder.finish().unwrap()
+    }
+
+    fn bzip2_bytes(data: &[u8]) -> Vec<u8> {
+        let mut encoder = bzip2::write::BzEncoder::new(Vec::new(), bzip2::Compression::default());
+        encoder.write_all(data).unwrap();
+        encoder.finish().unwrap()
+    }
+
+    fn xz_bytes(data: &[u8]) -> Vec<u8> {
+        let mut encoder =
+            lzma_rust2::XzWriter::new(Vec::new(), lzma_rust2::XzOptions::default()).unwrap();
+        encoder.write_all(data).unwrap();
+        encoder.finish().unwrap()
+    }
+
+    #[test]
+    fn tar_family_lists_and_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        let plain = sample_tar_bytes();
+        let cases = [
+            ("a.tar", ArcFormat::Tar, plain.clone()),
+            ("a.tar.gz", ArcFormat::TarGz, gzip_bytes(&plain)),
+            ("a.tbz2", ArcFormat::TarBz2, bzip2_bytes(&plain)),
+            ("a.txz", ArcFormat::TarXz, xz_bytes(&plain)),
+        ];
+        let svc = ArchiveService::new();
+        for (name, want_format, bytes) in cases {
+            let path = dir.path().join(name);
+            fs::write(&path, bytes).unwrap();
+            assert_eq!(arc_format(&path), Some(want_format), "{name}");
+            let (files, dirs, err) = svc.list_archive_dir(&path, "");
+            assert!(err.is_none(), "{name}: {err:?}");
+            let dir_names: Vec<String> = dirs
+                .iter()
+                .map(|p| p.file_name().unwrap().to_string_lossy().to_string())
+                .collect();
+            assert!(
+                dir_names.contains(&"sub".to_string()),
+                "{name}: {dir_names:?}"
+            );
+            assert!(
+                dir_names.contains(&"dir!".to_string()),
+                "{name}: {dir_names:?}"
+            );
+            let file_names: Vec<String> = files
+                .iter()
+                .map(|p| p.file_name().unwrap().to_string_lossy().to_string())
+                .collect();
+            assert_eq!(file_names, vec!["root.jpg"], "{name}");
+            let (sub_files, _, err) = svc.list_archive_dir(&path, "sub");
+            assert!(err.is_none(), "{name}: {err:?}");
+            assert!(
+                sub_files
+                    .iter()
+                    .any(|p| p.file_name().unwrap().to_string_lossy() == "img.png"),
+                "{name}"
+            );
+            assert_eq!(
+                svc.read_entry_bytes_of_path(&archive_entry_path(&path, "sub", "img.png"))
+                    .unwrap(),
+                b"hello",
+                "{name}"
+            );
+            assert_eq!(
+                svc.read_entry_bytes_of_path(&archive_entry_path(&path, "dir!", "photo.jpg"))
+                    .unwrap(),
+                b"bang",
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn corrupt_tar_family_reports_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let svc = ArchiveService::new();
+        for (name, bytes) in [
+            ("bad.tar", &b"not a tar archive"[..]),
+            ("bad.tar.gz", &b"not a gzip stream"[..]),
+            ("bad.tar.bz2", &b"not a bzip2 stream"[..]),
+            ("bad.tar.xz", &b"not an xz stream"[..]),
+        ] {
+            let bad = dir.path().join(name);
+            fs::write(&bad, bytes).unwrap();
+            let (files, dirs, err) = svc.list_archive_dir(&bad, "");
+            assert!(files.is_empty() && dirs.is_empty(), "{name}");
+            assert!(err.is_some(), "{name}");
+            assert!(
+                svc.read_entry_bytes_of_path(&archive_entry_path(&bad, "", "a.png"))
+                    .is_none(),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn nested_zip_inside_tar_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        let inner_bytes = {
+            let mut buf = Cursor::new(Vec::new());
+            {
+                let mut zw = zip::ZipWriter::new(&mut buf);
+                let opts = zip::write::SimpleFileOptions::default();
+                zw.start_file("pics/x.png", opts).unwrap();
+                zw.write_all(b"nested").unwrap();
+                zw.finish().unwrap();
+            }
+            buf.into_inner()
+        };
+        let mut builder = tar::Builder::new(Vec::new());
+        append_tar_file(&mut builder, "inner.zip", &inner_bytes);
+        let tar_path = dir.path().join("outer.tar");
+        fs::write(&tar_path, builder.into_inner().unwrap()).unwrap();
+        let nested = archive_entry_path(&tar_path, "", "inner.zip");
+        let svc = ArchiveService::new();
+        let (files, dirs, err) = svc.list_archive_dir(&nested, "");
+        assert!(err.is_none(), "{err:?}");
+        assert!(files.is_empty());
+        assert!(dirs.iter().any(|p| p.ends_with("pics")));
+        let entry = archive_entry_path(&nested, "pics", "x.png");
+        assert_eq!(svc.read_entry_bytes_of_path(&entry).unwrap(), b"nested");
+    }
+
+    #[test]
+    fn normalize_tar_name_sanitizes_paths() {
+        assert_eq!(
+            normalize_tar_name(b"./sub\\img.png\0"),
+            Some("sub/img.png".to_string())
+        );
+        assert_eq!(normalize_tar_name(b"a/./b"), Some("a/b".to_string()));
+        assert_eq!(normalize_tar_name(b"a/../b"), None);
+        assert_eq!(normalize_tar_name(b""), None);
     }
 
     #[test]
