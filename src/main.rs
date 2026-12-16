@@ -433,6 +433,7 @@ impl ImageBrowser {
         dbg_info!("navigate -> {:?}", path);
         self.current_dir = path.to_path_buf();
         self.settings.last_dir = Some(path.to_path_buf());
+        self.settings_dirty = true;
         for comp in crate::paths::fs_path_components(path) {
             self.tree_state.insert(comp, true);
         }
@@ -1416,6 +1417,7 @@ impl eframe::App for ImageBrowser {
                     });
                 if enable_unsupported {
                     self.settings.show_unsupported = true;
+                    self.settings_dirty = true;
                     self.refresh_dir();
                 }
                 self.thumbnail_grid(ui);

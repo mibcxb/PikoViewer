@@ -270,6 +270,7 @@ impl ImageBrowser {
                                 .clicked()
                             {
                                 self.settings.theme = t;
+                                self.settings_dirty = true;
                                 ui.ctx().request_repaint();
                             }
                         }
@@ -280,11 +281,17 @@ impl ImageBrowser {
                         .changed()
                     {
                         unsupported_changed = true;
+                        self.settings_dirty = true;
                     }
-                    ui.add(
-                        egui::Slider::new(&mut self.settings.slide_interval_ms, 500..=15000)
-                            .text("幻灯片间隔 (ms)"),
-                    );
+                    if ui
+                        .add(
+                            egui::Slider::new(&mut self.settings.slide_interval_ms, 500..=15000)
+                                .text("幻灯片间隔 (ms)"),
+                        )
+                        .changed()
+                    {
+                        self.settings_dirty = true;
+                    }
                     if ui.button("清空缩略图缓存").clicked() {
                         self.thumbs.clear();
                         self.thumb_order.clear();
@@ -421,6 +428,7 @@ impl ImageBrowser {
                                 if ui.selectable_label(self.grid_size == gs, label).clicked() {
                                     self.grid_size = gs;
                                     self.settings.grid_size = gs;
+                                    self.settings_dirty = true;
                                     ui.close();
                                 }
                             }
@@ -436,17 +444,24 @@ impl ImageBrowser {
                                 if ui.selectable_label(self.sort_type == t, label).clicked() {
                                     self.sort_type = t;
                                     self.settings.sort_type = t;
+                                    self.settings_dirty = true;
                                     self.sort_files();
                                     ui.close();
                                 }
                             }
                             ui.separator();
                             if ui.checkbox(&mut self.settings.sort_desc, "降序").changed() {
+                                self.settings_dirty = true;
                                 self.sort_files();
                             }
                         });
                         ui.checkbox(&mut self.recursive_search, "子目录");
-                        ui.checkbox(&mut self.settings.preview_bar, "预览");
+                        if ui
+                            .checkbox(&mut self.settings.preview_bar, "预览")
+                            .changed()
+                        {
+                            self.settings_dirty = true;
+                        }
                         ui.add(
                             egui::TextEdit::singleline(&mut self.filter)
                                 .hint_text("搜索文件名")
