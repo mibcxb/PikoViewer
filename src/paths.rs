@@ -285,7 +285,7 @@ pub(crate) fn display_path(p: &Path) -> String {
 /// Breadcrumb components for a filesystem directory, SMB path or archive entry.
 pub(crate) fn path_components(current_dir: &Path) -> Vec<PathBuf> {
     if smb::is_smb_path(current_dir) {
-        return smb::path_components(current_dir);
+        return smb::session_path_components(current_dir);
     }
     if let Some((archive, inner)) = split_archive(current_dir) {
         let mut parts = path_components(&archive);

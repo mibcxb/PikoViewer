@@ -28,6 +28,9 @@ const META_CACHE_TTL: Duration = Duration::from_secs(10);
 pub(crate) struct SmbConnection {
     pub host: String,
     pub share: String,
+    /// Optional subdirectory within the share; acts as the root of a tree entry.
+    #[serde(default)]
+    pub path: String,
     #[serde(default)]
     pub domain: String,
     #[serde(default)]
@@ -48,9 +51,16 @@ impl SmbConnection {
             .trim_end_matches('/')
             .to_string();
         let share = self.share.trim().trim_matches('/').to_string();
+        let path = self
+            .path
+            .trim()
+            .replace('\\', "/")
+            .trim_matches('/')
+            .to_string();
         Self {
             host,
             share,
+            path,
             domain: self.domain.trim().to_string(),
             username: self.username.trim().to_string(),
             password: self.password.clone(),
@@ -60,12 +70,30 @@ impl SmbConnection {
 
     pub(crate) fn key(&self) -> String {
         let c = self.normalized();
-        format!("{}:{}", c.host.to_lowercase(), c.share.to_lowercase())
+        format!(
+            "{}:{}:{}",
+            c.host.to_lowercase(),
+            c.share.to_lowercase(),
+            c.path.to_lowercase()
+        )
+    }
+
+    pub(crate) fn root_path(&self) -> PathBuf {
+        let c = self.normalized();
+        if c.path.is_empty() {
+            smb_root(&c.host, &c.share)
+        } else {
+            PathBuf::from(format!("{PREFIX}{}/{}/{}", c.host, c.share, c.path))
+        }
     }
 
     pub(crate) fn display_path(&self) -> String {
         let c = self.normalized();
-        format!("//{}/{}", c.host, c.share)
+        if c.path.is_empty() {
+            format!("//{}/{}", c.host, c.share)
+        } else {
+            format!("//{}/{}/{}", c.host, c.share, c.path)
+        }
     }
 
     pub(crate) fn validate(&self) -> Result<(), String> {
@@ -81,6 +109,9 @@ impl SmbConnection {
         }
         if c.host.contains(char::is_whitespace) || c.share.contains('/') {
             return Err("主机或共享名称格式不正确".into());
+        }
+        if c.path.split('/').any(|p| p == ".." || p == ".") {
+            return Err("路径格式不正确".into());
         }
         Ok(())
     }
@@ -133,10 +164,6 @@ pub(crate) struct SmbPath {
 }
 
 impl SmbPath {
-    fn key(&self) -> String {
-        format!("{}:{}", self.host.to_lowercase(), self.share.to_lowercase())
-    }
-
     fn root(&self) -> PathBuf {
         smb_root(&self.host, &self.share)
     }
@@ -223,7 +250,52 @@ pub(crate) fn display_path(p: &Path) -> String {
     }
 }
 
+pub(crate) fn is_session_root(path: &Path) -> bool {
+    let Some(sp) = parse_path(path) else {
+        return false;
+    };
+    session_for(&sp).is_some_and(|s| s.conn.normalized().path == sp.path)
+}
+
+pub(crate) fn has_session_for(path: &Path) -> bool {
+    parse_path(path).is_some_and(|sp| session_for(&sp).is_some())
+}
+
+/// Breadcrumb components starting from the connected path root; falls back to
+/// the share root when no session is active.
+pub(crate) fn session_path_components(p: &Path) -> Vec<PathBuf> {
+    let Some(sp) = parse_path(p) else {
+        return Vec::new();
+    };
+    let Some(session) = session_for(&sp) else {
+        return path_components(p);
+    };
+    let c = session.conn.normalized();
+    let root = c.root_path();
+    let mut parts = vec![root];
+    let rest = sp
+        .path
+        .strip_prefix(c.path.trim_end_matches('/'))
+        .unwrap_or("")
+        .trim_matches('/');
+    let mut acc = c.path.clone();
+    for comp in rest.split('/').filter(|c| !c.is_empty()) {
+        if !acc.is_empty() {
+            acc.push('/');
+        }
+        acc.push_str(comp);
+        parts.push(PathBuf::from(format!(
+            "{PREFIX}{}/{}/{}",
+            c.host, c.share, acc
+        )));
+    }
+    parts
+}
+
 pub(crate) fn crumb_label(p: &Path) -> String {
+    if is_session_root(p) {
+        return display_path(p);
+    }
     match parse_path(p) {
         Some(sp) if sp.path.is_empty() => format!("//{}/{}", sp.host, sp.share),
         Some(sp) => sp
@@ -254,8 +326,7 @@ struct SessionInner {
 }
 
 struct Session {
-    host: String,
-    share: String,
+    conn: SmbConnection,
     inner: AsyncMutex<SessionInner>,
 }
 
@@ -318,7 +389,21 @@ fn store_meta(path: &Path, meta: SmbMeta) {
 
 fn session_for(sp: &SmbPath) -> Option<Arc<Session>> {
     let mgr = manager();
-    mgr.sessions.lock().ok()?.get(&sp.key()).cloned()
+    let sessions = mgr.sessions.lock().ok()?;
+    let mut best: Option<(usize, Arc<Session>)> = None;
+    for session in sessions.values() {
+        let c = &session.conn;
+        if !c.host.eq_ignore_ascii_case(&sp.host) || !c.share.eq_ignore_ascii_case(&sp.share) {
+            continue;
+        }
+        let root = c.path.as_str();
+        let matches =
+            root.is_empty() || sp.path == root || sp.path.starts_with(&format!("{root}/"));
+        if matches && best.as_ref().is_none_or(|(len, _)| root.len() > *len) {
+            best = Some((root.len(), session.clone()));
+        }
+    }
+    best.map(|(_, session)| session)
 }
 
 fn session_for_path(path: &Path) -> Option<(SmbPath, Arc<Session>)> {
@@ -343,7 +428,7 @@ fn friendly_error(e: impl std::fmt::Display) -> String {
     }
 }
 
-/// Connect to a saved share and keep the session alive for browsing.
+/// Connect one SMB path root and keep the session alive for browsing.
 pub(crate) fn connect(conn: &SmbConnection) -> Result<(), String> {
     conn.validate()?;
     let c = conn.normalized();
@@ -360,17 +445,25 @@ pub(crate) fn connect(conn: &SmbConnection) -> Result<(), String> {
         }
     }
     let cfg = c.client_config();
-    let (client, tree) = manager()
-        .rt
-        .block_on(async {
-            let mut client = SmbClient::connect(cfg).await?;
-            let tree = client.connect_share(&c.share).await?;
-            Ok::<_, smb2::Error>((client, tree))
-        })
-        .map_err(friendly_error)?;
+    let (client, tree) = manager().rt.block_on(async {
+        let mut client = SmbClient::connect(cfg).await.map_err(friendly_error)?;
+        let mut tree = client
+            .connect_share(&c.share)
+            .await
+            .map_err(friendly_error)?;
+        if !c.path.is_empty() {
+            let info = client
+                .stat(&mut tree, &c.path)
+                .await
+                .map_err(|_| "找不到共享或路径".to_string())?;
+            if !info.is_directory {
+                return Err("SMB 路径不是文件夹".to_string());
+            }
+        }
+        Ok::<_, String>((client, tree))
+    })?;
     let session = Arc::new(Session {
-        host: c.host.clone(),
-        share: c.share.clone(),
+        conn: c,
         inner: AsyncMutex::new(SessionInner { client, tree }),
     });
     if let Ok(mut sessions) = manager().sessions.lock() {
@@ -391,33 +484,17 @@ pub(crate) fn clear_caches() {
     }
 }
 
-pub(crate) fn disconnect(host: &str, share: &str) {
-    let key = SmbConnection {
-        host: host.to_string(),
-        share: share.to_string(),
-        ..Default::default()
-    }
-    .key();
+pub(crate) fn disconnect(conn: &SmbConnection) {
+    let key = conn.key();
     if let Ok(mut sessions) = manager().sessions.lock() {
         sessions.remove(&key);
     }
     // Drop cached metadata/bytes because saved credentials or share content may change.
-    if let Ok(mut b) = manager().bytes.lock() {
-        b.0.clear();
-        b.1.clear();
-    }
-    if let Ok(mut m) = manager().meta.lock() {
-        m.clear();
-    }
+    clear_caches();
 }
 
-pub(crate) fn is_connected(host: &str, share: &str) -> bool {
-    let key = SmbConnection {
-        host: host.to_string(),
-        share: share.to_string(),
-        ..Default::default()
-    }
-    .key();
+pub(crate) fn is_connected_path(conn: &SmbConnection) -> bool {
+    let key = conn.key();
     manager()
         .sessions
         .lock()
@@ -425,27 +502,28 @@ pub(crate) fn is_connected(host: &str, share: &str) -> bool {
         .is_some_and(|m| m.contains_key(&key))
 }
 
-/// Connected shares as `(host, share)`, in connection order.
-pub(crate) fn connected_shares() -> Vec<(String, String)> {
-    let mut v: Vec<(String, String)> = manager()
+/// Connected path roots in a stable order.
+pub(crate) fn connected_paths() -> Vec<SmbConnection> {
+    let mut v: Vec<SmbConnection> = manager()
         .sessions
         .lock()
         .ok()
-        .map(|m| {
-            m.values()
-                .map(|s| (s.host.clone(), s.share.clone()))
-                .collect()
-        })
+        .map(|m| m.values().map(|s| s.conn.clone()).collect())
         .unwrap_or_default();
-    v.sort();
+    v.sort_by_key(|a| a.display_path());
     v
 }
 
-pub(crate) fn connected_roots() -> Vec<PathBuf> {
-    connected_shares()
-        .into_iter()
-        .map(|(h, s)| smb_root(&h, &s))
-        .collect()
+/// Check whether `path` is inside the root represented by `conn`.
+pub(crate) fn conn_contains_path(conn: &SmbConnection, path: &Path) -> bool {
+    let Some(sp) = parse_path(path) else {
+        return false;
+    };
+    let c = conn.normalized();
+    if !sp.host.eq_ignore_ascii_case(&c.host) || !sp.share.eq_ignore_ascii_case(&c.share) {
+        return false;
+    }
+    c.path.is_empty() || sp.path == c.path || sp.path.starts_with(&format!("{}/", c.path))
 }
 
 /// Read metadata, using the short-lived cache populated by directory listings.
@@ -696,6 +774,7 @@ mod tests {
         let c = SmbConnection {
             host: " smb://NAS/ ".into(),
             share: "/photos/".into(),
+            path: r"\2024\旅行".into(),
             domain: "WORKGROUP".into(),
             username: "alice".into(),
             password: "secret".into(),
@@ -704,12 +783,30 @@ mod tests {
         let n = c.normalized();
         assert_eq!(n.host, "NAS");
         assert_eq!(n.share, "photos");
-        assert_eq!(n.key(), "nas:photos");
-        assert_eq!(n.display_path(), "//NAS/photos");
+        assert_eq!(n.path, "2024/旅行");
+        assert_eq!(n.key(), "nas:photos:2024/旅行");
+        assert_eq!(n.display_path(), "//NAS/photos/2024/旅行");
+        assert_eq!(n.root_path(), PathBuf::from("smb://NAS/photos/2024/旅行"));
+        let root = SmbConnection {
+            path: String::new(),
+            ..c.clone()
+        }
+        .normalized();
+        assert_eq!(root.key(), "nas:photos:");
+        assert_eq!(root.display_path(), "//NAS/photos");
         assert_eq!(
             smb_root(&n.host, &n.share),
             PathBuf::from("smb://NAS/photos")
         );
+        assert!(conn_contains_path(&root, &n.root_path()));
+        assert!(conn_contains_path(
+            &n,
+            Path::new("smb://NAS/photos/2024/旅行/a.jpg")
+        ));
+        assert!(!conn_contains_path(
+            &n,
+            Path::new("smb://NAS/photos/2025/a.jpg")
+        ));
         let cfg = n.client_config();
         assert_eq!(cfg.addr, "NAS:445");
         assert_eq!(cfg.username, "alice");
@@ -742,7 +839,7 @@ mod tests {
         };
         let err = connect(&c).unwrap_err();
         assert!(!err.is_empty());
-        assert!(!is_connected("127.0.0.1:1", "x"));
+        assert!(!is_connected_path(&c));
     }
 
     #[test]

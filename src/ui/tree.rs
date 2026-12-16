@@ -1,6 +1,7 @@
 //! Navigation tree sidebar.
 
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use crate::fs_scan::home_dir;
 use crate::platform;
@@ -169,7 +170,7 @@ impl ImageBrowser {
         let mut toggle: Option<(PathBuf, bool)> = None;
         let mut quick_open = self.tree_quick_open;
         let mut computer_open = self.tree_computer_open;
-        let mut smb_open = self.tree_smb_open;
+        let mut smb_to_connect: Option<crate::smb::SmbConnection> = None;
         let id_base = ui.scope_id();
 
         if self.tree_group_row(ui, id_base.with("grp_quick"), "快速访问", quick_open) {
@@ -202,14 +203,28 @@ impl ImageBrowser {
                 }
             }
         }
-        if !self.smb_roots.is_empty() {
-            if self.tree_group_row(ui, id_base.with("grp_smb"), "SMB 共享", smb_open) {
-                smb_open = !smb_open;
-            }
-            if smb_open {
-                let roots = self.smb_roots.clone();
-                for root in roots {
-                    self.tree_node(ui, &root, 1, &mut go, &mut toggle);
+        // Each SMB path is an independent root, parallel to "此电脑".
+        let roots = self.smb_sidebar_roots();
+        for conn in roots {
+            let root = conn.root_path();
+            if crate::smb::is_connected_path(&conn) {
+                self.tree_node(ui, &root, 0, &mut go, &mut toggle);
+            } else {
+                let selected = self.current_dir == root;
+                let id = id_base.with(("smb_root", conn.key()));
+                let (clicked, _) = self.tree_row(
+                    ui,
+                    id,
+                    &conn.display_path(),
+                    0,
+                    false,
+                    false,
+                    selected,
+                    "ic_server",
+                    pal().text_muted,
+                );
+                if clicked {
+                    smb_to_connect = Some(conn);
                 }
             }
         }
@@ -224,13 +239,35 @@ impl ImageBrowser {
         }
         self.tree_quick_open = quick_open;
         self.tree_computer_open = computer_open;
-        self.tree_smb_open = smb_open;
         if let Some((path, state)) = toggle {
             self.tree_state.insert(path, state);
         }
         if let Some(p) = go {
             self.navigate(&p);
         }
+        if let Some(conn) = smb_to_connect {
+            if self.smb_form.busy {
+                self.toast = Some(("正在连接其他 SMB 路径，请稍候".into(), Instant::now()));
+            } else {
+                self.smb_pending_navigate = Some(conn.root_path());
+                self.toast = Some((
+                    format!("正在连接 SMB {}…", conn.display_path()),
+                    Instant::now(),
+                ));
+                let ctx = ui.ctx().clone();
+                self.spawn_smb_connect(conn, false, &ctx);
+            }
+        }
+    }
+
+    fn smb_sidebar_roots(&self) -> Vec<crate::smb::SmbConnection> {
+        let mut roots = self.settings.smb_connections.clone();
+        for c in crate::smb::connected_paths() {
+            if !roots.iter().any(|r| r.key() == c.key()) {
+                roots.push(c);
+            }
+        }
+        roots
     }
 
     pub(crate) fn tree_node(
@@ -275,7 +312,7 @@ impl ImageBrowser {
             .unwrap_or(default_expanded);
         let id = ui.scope_id().with(("tree_node", path));
         let icon = if is_smb {
-            if crate::smb::parent(path).is_none() {
+            if crate::smb::is_session_root(path) {
                 "ic_server"
             } else {
                 "ic_folder_tree"

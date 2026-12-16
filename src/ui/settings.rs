@@ -15,6 +15,7 @@ use egui::RichText;
 pub(crate) struct SmbForm {
     pub(crate) host: String,
     pub(crate) share: String,
+    pub(crate) path: String,
     pub(crate) domain: String,
     pub(crate) username: String,
     pub(crate) password: String,
@@ -30,6 +31,7 @@ impl Default for SmbForm {
         Self {
             host: String::new(),
             share: String::new(),
+            path: String::new(),
             domain: String::new(),
             username: String::new(),
             password: String::new(),
@@ -101,8 +103,8 @@ impl ImageBrowser {
         let mut help_clicked = false;
         let mut about_clicked = false;
         let mut connect_request: Option<(SmbConnection, bool)> = None;
-        let mut disconnect_request: Option<(String, String)> = None;
-        let mut delete_saved: Option<String> = None;
+        let mut disconnect_request: Option<SmbConnection> = None;
+        let mut delete_saved: Option<SmbConnection> = None;
         let ctx = ui.ctx().clone();
 
         let mut scroll = egui::ScrollArea::vertical()
@@ -329,24 +331,23 @@ impl ImageBrowser {
                     });
 
                     section_plain(ui, "SMB / Samba 共享", |ui| {
-                        let connected = smb::connected_shares();
+                        let connected = smb::connected_paths();
                         ui.horizontal(|ui| {
                             field_label(ui, "已连接");
                             if connected.is_empty() {
-                                hint(ui, "尚未连接 SMB 共享");
+                                hint(ui, "尚未连接 SMB 路径");
                             } else {
                                 ui.vertical(|ui| {
-                                    for (host, share) in &connected {
+                                    for conn in &connected {
                                         ui.horizontal(|ui| {
-                                            ui.label(format!("//{host}/{share}"));
+                                            ui.label(conn.display_path());
                                             ui.label(
                                                 RichText::new("已连接")
                                                     .size(11.5)
                                                     .color(pal().accent_text),
                                             );
                                             if ui.button("断开").clicked() {
-                                                disconnect_request =
-                                                    Some((host.clone(), share.clone()));
+                                                disconnect_request = Some(conn.clone());
                                             }
                                         });
                                     }
@@ -358,10 +359,10 @@ impl ImageBrowser {
                         if !saved.is_empty() {
                             ui.add_space(4.0);
                             ui.horizontal(|ui| {
-                                field_label(ui, "已保存连接");
+                                field_label(ui, "已保存路径");
                                 ui.vertical(|ui| {
                                     for c in &saved {
-                                        let is_connected = smb::is_connected(&c.host, &c.share);
+                                        let is_connected = smb::is_connected_path(c);
                                         ui.horizontal(|ui| {
                                             let who = if c.guest {
                                                 "访客".to_string()
@@ -373,8 +374,7 @@ impl ImageBrowser {
                                             ui.label(format!("{}  ·  {}", c.display_path(), who));
                                             if is_connected {
                                                 if ui.button("断开").clicked() {
-                                                    disconnect_request =
-                                                        Some((c.host.clone(), c.share.clone()));
+                                                    disconnect_request = Some(c.clone());
                                                 }
                                             } else if ui
                                                 .add_enabled(
@@ -386,7 +386,7 @@ impl ImageBrowser {
                                                 connect_request = Some((c.clone(), false));
                                             }
                                             if ui.button("删除").clicked() {
-                                                delete_saved = Some(c.key());
+                                                delete_saved = Some(c.clone());
                                             }
                                         });
                                     }
@@ -398,7 +398,7 @@ impl ImageBrowser {
                         ui.horizontal(|ui| {
                             field_label(ui, "添加连接");
                             ui.label(
-                                RichText::new("填写主机与共享名称后连接")
+                                RichText::new("填写主机、共享与可选子目录后添加路径")
                                     .size(11.5)
                                     .color(pal().text_muted),
                             );
@@ -418,6 +418,14 @@ impl ImageBrowser {
                             ui.add(
                                 egui::TextEdit::singleline(&mut self.smb_form.share)
                                     .hint_text("photos")
+                                    .desired_width(300.0),
+                            );
+                        });
+                        ui.horizontal(|ui| {
+                            field_label(ui, "路径（可选）");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.smb_form.path)
+                                    .hint_text("共享内子目录，例如 2024/旅行（留空为共享根）")
                                     .desired_width(300.0),
                             );
                         });
@@ -479,6 +487,7 @@ impl ImageBrowser {
                                 let conn = SmbConnection {
                                     host: self.smb_form.host.clone(),
                                     share: self.smb_form.share.clone(),
+                                    path: self.smb_form.path.clone(),
                                     domain: self.smb_form.domain.clone(),
                                     username: self.smb_form.username.clone(),
                                     password: self.smb_form.password.clone(),
@@ -494,7 +503,7 @@ impl ImageBrowser {
                                     Err(e) => self.smb_form.error = Some(e),
                                 }
                             }
-                            hint(ui, "连接后在左侧目录树的“SMB 共享”中浏览");
+                            hint(ui, "保存后作为独立根节点显示在左侧目录树");
                         });
                     });
 
@@ -572,28 +581,31 @@ impl ImageBrowser {
         if let Some((conn, save)) = connect_request {
             self.spawn_smb_connect(conn, save, &ctx);
         }
-        if let Some(key) = delete_saved {
-            self.settings.smb_connections.retain(|c| c.key() != key);
+        if let Some(conn) = delete_saved {
+            if smb::is_connected_path(&conn) {
+                smb::disconnect(&conn);
+            }
+            self.settings
+                .smb_connections
+                .retain(|c| c.key() != conn.key());
             self.settings_dirty = true;
             config::save(&self.settings);
-        }
-        if let Some((host, share)) = disconnect_request {
-            smb::disconnect(&host, &share);
-            self.rebuild_drives();
             self.subdirs_clear();
-            let current_gone = smb::parse_path(&self.current_dir).is_some_and(|p| {
-                p.host.eq_ignore_ascii_case(&host) && p.share.eq_ignore_ascii_case(&share)
-            });
-            if current_gone {
-                let pics = platform::pictures_dir();
-                let fallback = if pics.is_dir() {
-                    pics
-                } else {
-                    crate::fs_scan::home_dir()
-                };
-                self.navigate(&fallback);
+            if smb::conn_contains_path(&conn, &self.current_dir) {
+                self.navigate_to_fallback();
             }
-            self.toast = Some((format!("已断开 SMB //{host}/{share}"), Instant::now()));
+            ctx.request_repaint();
+        }
+        if let Some(conn) = disconnect_request {
+            smb::disconnect(&conn);
+            self.subdirs_clear();
+            if smb::conn_contains_path(&conn, &self.current_dir) {
+                self.navigate_to_fallback();
+            }
+            self.toast = Some((
+                format!("已断开 SMB {}", conn.display_path()),
+                Instant::now(),
+            ));
             ctx.request_repaint();
         }
         if help_clicked {
@@ -604,7 +616,22 @@ impl ImageBrowser {
         }
     }
 
-    fn spawn_smb_connect(&mut self, conn: SmbConnection, save: bool, ctx: &egui::Context) {
+    pub(crate) fn navigate_to_fallback(&mut self) {
+        let pics = platform::pictures_dir();
+        let fallback = if pics.is_dir() {
+            pics
+        } else {
+            crate::fs_scan::home_dir()
+        };
+        self.navigate(&fallback);
+    }
+
+    pub(crate) fn spawn_smb_connect(
+        &mut self,
+        conn: SmbConnection,
+        save: bool,
+        ctx: &egui::Context,
+    ) {
         let tx = self.smb_connect_tx.clone();
         let ctx = ctx.clone();
         self.smb_form.busy = true;

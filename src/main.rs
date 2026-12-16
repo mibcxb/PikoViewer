@@ -193,8 +193,7 @@ struct ImageBrowser {
     tree_state: HashMap<PathBuf, bool>,
     tree_quick_open: bool,
     tree_computer_open: bool,
-    tree_smb_open: bool,
-    smb_roots: Vec<PathBuf>,
+    smb_pending_navigate: Option<PathBuf>,
     smb_form: ui::settings::SmbForm,
     smb_connect_tx: XSender<smb::ConnectResult>,
     smb_connect_rx: XReceiver<smb::ConnectResult>,
@@ -371,8 +370,7 @@ impl ImageBrowser {
             tree_state: HashMap::new(),
             tree_quick_open: true,
             tree_computer_open: true,
-            tree_smb_open: true,
-            smb_roots: Vec::new(),
+            smb_pending_navigate: None,
             smb_form: ui::settings::SmbForm::default(),
             smb_connect_tx,
             smb_connect_rx,
@@ -395,7 +393,6 @@ impl ImageBrowser {
 
     fn rebuild_drives(&mut self) {
         self.drives = platform::filesystem_roots();
-        self.smb_roots = smb::connected_roots();
     }
 
     fn sort_files(&mut self) {
@@ -474,7 +471,7 @@ impl ImageBrowser {
         self.settings.last_dir = Some(path.to_path_buf());
         self.settings_dirty = true;
         let comps = if smb::is_smb_path(path) {
-            smb::path_components(path)
+            smb::session_path_components(path)
         } else {
             crate::paths::fs_path_components(path)
         };
@@ -494,7 +491,9 @@ impl ImageBrowser {
 
     fn go_up(&mut self) {
         if smb::is_smb_path(&self.current_dir) {
-            if let Some(parent) = smb::parent(&self.current_dir) {
+            if let Some(parent) = smb::parent(&self.current_dir)
+                && smb::has_session_for(&parent)
+            {
                 self.navigate(&parent);
             }
             return;
@@ -896,24 +895,33 @@ impl ImageBrowser {
                     let form_key = crate::smb::SmbConnection {
                         host: self.smb_form.host.clone(),
                         share: self.smb_form.share.clone(),
+                        path: self.smb_form.path.clone(),
                         ..Default::default()
                     }
                     .key();
                     if form_key == conn.key() {
                         self.smb_form.host.clear();
                         self.smb_form.share.clear();
+                        self.smb_form.path.clear();
                         self.smb_form.domain.clear();
                         self.smb_form.username.clear();
                         self.smb_form.password.clear();
                     }
                     self.rebuild_drives();
                     self.subdirs_clear();
+                    if let Some(target) = self.smb_pending_navigate.take()
+                        && target == conn.root_path()
+                    {
+                        self.navigate(&target);
+                    }
                     self.toast = Some((
                         format!("已连接 SMB {}", conn.display_path()),
                         Instant::now(),
                     ));
                 }
                 Err(e) => {
+                    self.smb_pending_navigate = None;
+                    self.toast = Some((format!("SMB 连接失败：{e}"), Instant::now()));
                     self.smb_form.error = Some(e);
                 }
             }

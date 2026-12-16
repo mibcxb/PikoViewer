@@ -160,6 +160,7 @@ mod tests {
         s.smb_connections.push(SmbConnection {
             host: "nas".into(),
             share: "photos".into(),
+            path: "2024".into(),
             domain: "WORKGROUP".into(),
             username: "alice".into(),
             password: "secret".into(),
