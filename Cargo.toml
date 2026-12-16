@@ -29,7 +29,8 @@ crossbeam-channel = "0.5"
 rusqlite = { version = "0.31", features = ["bundled"] }
 sha2 = "0.10"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "bmp", "webp", "tiff", "ico"] }
-zip = "2"
+# Only deflate is needed; avoid zip's default crypto/bzip2/lzma/xz/zstd transitive deps.
+zip = { version = "2", default-features = false, features = ["deflate-flate2", "flate2"] }
 sevenz-rust = "0.6.1"
 tar = { version = "0.4", default-features = false }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
@@ -40,7 +41,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "time"] }
 keyring = "4.2"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_UI_WindowsAndMessaging", "Win32_Globalization"] }
+windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging", "Win32_Globalization"] }
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"

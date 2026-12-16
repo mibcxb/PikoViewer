@@ -42,7 +42,7 @@ python scripts/smoke_screenshots.py --exe target/release/PikoViewer.exe
 
 ## 依赖卫生
 
-- `cargo tree --duplicates`：检查重复传递依赖版本；
+- `cargo tree --duplicates`：检查重复传递依赖版本；当前已关闭 `zip` 不需要的默认特性（仅保留 deflate）并将 `windows-sys` 直接依赖对齐到 0.61，重复 crate 名称从 19 个降到 11 个，剩余主要来自 `eframe`/`sevenz-rust`/`smb2` 的传递版本链。
 - `python scripts/generate_third_party_notices.py`：依赖变化后刷新 `THIRD_PARTY_NOTICES.md` 与 `THIRD_PARTY_LICENSES.txt`；
 - `cargo tree --target x86_64-unknown-linux-gnu -e normal --depth 1` 等目标解析检查跨平台依赖是否完整。
 

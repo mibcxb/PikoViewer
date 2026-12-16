@@ -174,7 +174,7 @@ PikoViewer 采用 **Apache License 2.0** 开源（见 [LICENSE](LICENSE) 与 [NO
 
 第三方 Rust crate 清单见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)，完整的许可与声明原文汇总在 [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt)。
 
-- `THIRD_PARTY_NOTICES.md` 覆盖 `Cargo.lock` 解析出的全部 **561** 个三方包（包括构建、开发及跨平台依赖），列出声明的许可与 PikoViewer 选择的许可。
+- `THIRD_PARTY_NOTICES.md` 覆盖 `Cargo.lock` 解析出的全部 **542** 个三方包（包括构建、开发及跨平台依赖），列出声明的许可与 PikoViewer 选择的许可。
 - 对于提供多个许可选项（`OR`）的 crate，PikoViewer 选择宽松许可（MIT / Apache-2.0 / BSD / BSL / ISC / Zlib / bzip2-1.0.6），不选择 GPL/LGPL 选项。
 - 内嵌的 `epaint_default_fonts` 字体保留 OFL-1.1 与 Ubuntu Font Licence 声明；其他额外 notice 文件（如 `cfg_aliases`、`crossbeam-channel`、`normpath`）均包含在许可文本汇总中。
 - **FFmpeg / ffprobe** 是可选外部程序，不随应用打包也不链接进二进制，由用户按自身许可单独安装。

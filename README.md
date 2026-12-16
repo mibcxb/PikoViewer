@@ -174,7 +174,7 @@ PikoViewer is licensed under the **Apache License 2.0** (see [LICENSE](LICENSE) 
 
 Third-party Rust crates are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), with the complete license and notice texts collected in [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt).
 
-- `THIRD_PARTY_NOTICES.md` covers all **561** third-party packages resolved in `Cargo.lock` (including build, dev and platform-specific dependencies), with declared and elected licenses.
+- `THIRD_PARTY_NOTICES.md` covers all **542** third-party packages resolved in `Cargo.lock` (including build, dev and platform-specific dependencies), with declared and elected licenses.
 - Where a crate offers multiple options (`OR`), PikoViewer elects permissive options (MIT / Apache-2.0 / BSD / BSL / ISC / Zlib / bzip2-1.0.6); GPL/LGPL alternatives are not elected.
 - Bundled `epaint_default_fonts` fonts retain their OFL-1.1 and Ubuntu Font Licence notices; additional notice files (for example `cfg_aliases`, `crossbeam-channel`, `normpath`) are included in the bundle.
 - **FFmpeg / ffprobe** are optional external executables, not bundled or linked; users install them separately under their own license.
