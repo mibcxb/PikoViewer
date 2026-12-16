@@ -19,7 +19,7 @@
 - **Mark**: a lowercase **p** that doubles as a lens/viewfinder, with a small round-eared **Pika** mascot ("小 P 鼠兔") and a tiny honey-colored spark/nose.
 - **Palette**: Sunset Berry gradient `#321533 → #8B2B5B → #D95F6A`, cream `#FFF7ED`, peach inner ears `#F4B8A4`, honey nose `#FFD166`.
 - **Assets**: `assets/branding/logo-mark.svg` (embedded into the app for window/taskbar icons and the About dialog), `logo-512.png`, `logo-256.png`, `logo-preview.png`, and `pikoviewer.ico` for the Windows executable.
-- **UI language**: application UI strings are currently Simplified Chinese; documentation is available in English and Chinese.
+- **UI language**: built-in Simplified Chinese (`zh-CN`) and English (`en`), follows the system locale by default and can be switched in Settings; custom language packs can be loaded from the data folder.
 
 ## Features
 
@@ -49,11 +49,32 @@
 - Remote video is downloaded to the local cache on demand and then played with FFmpeg.
 - Limitations: remote archives are not browsed directly; recursive search and mtime watching are disabled for SMB directories; saved credentials are stored as plain text in the local `settings.json` (a warning is shown in the UI).
 
+### Localization & Portable Mode
+
+- Built-in UI locales: **简体中文 (`zh-CN`)** and **English (`en`)**. On startup the app follows the OS locale (`GetUserDefaultLocaleName` on Windows, `LC_ALL` / `LANG` on Unix, `AppleLocale` fallback on macOS). Settings → Appearance lets you pick a language or "Follow system".
+- **Custom language packs**: put JSON files in `<data dir>/lang/` (open it from Settings → "Open language folder"). The schema matches winapp-updater:
+
+```json
+{
+  "schema_version": 1,
+  "code": "ja",
+  "name": "日本語",
+  "base": "en",
+  "translations": {
+    "设置": "設定",
+    "打开": "開く"
+  }
+}
+```
+
+Missing entries fall back to `base` (default `en`), then to the Chinese source string. Packs are loaded on startup; files are limited to 256 KB and 4,000 entries. Right-to-left layouts may not render correctly in egui.
+- **Portable / no-install**: PikoViewer is a single executable with no installer. Standard mode stores data in the platform app-data directories. For fully portable use, place an empty `portable.flag` file next to `PikoViewer.exe` (for example in an extracted release folder): settings are stored in `<exe dir>/data/settings.json`, cache files in `<exe dir>/data/cache/` (thumbnail DB, SMB download cache), and language packs in `<exe dir>/data/lang/`. Copy the folder (and optionally FFmpeg) to carry settings and caches on a USB drive; no registry or system-wide changes are made. Settings → Storage shows "Portable mode" and the actual data paths.
+
 ### Settings & Persistence
 
-- Dedicated settings page (not a modal): theme, grid size, preview panel, unsupported files, default sort, recursive search, restore last folder, delete confirmation, filmstrip visibility, slideshow interval, video volume/mute, SMB paths, cache clearing, config/cache path display.
+- Dedicated settings page (not a modal): interface language, theme, grid size, preview panel, unsupported files, default sort, recursive search, restore last folder, delete confirmation, filmstrip visibility, slideshow interval, video volume/mute, SMB paths, cache clearing, config/cache path display, run mode (standard / portable) and language folder access.
 - Settings are debounced-saved within 2 seconds of changes and on exit; window size/position are restored and clamped to the virtual desktop where supported.
-- Data directories: Windows `%APPDATA%\PikoViewer`; macOS `~/Library/Application Support/PikoViewer` and `~/Library/Caches/PikoViewer`; Linux `$XDG_CONFIG_HOME/PikoViewer` (default `~/.config`) and `$XDG_CACHE_HOME/PikoViewer` (default `~/.cache`). First launch migrates data from the old `rImageViewer` folder when present.
+- Data directories: Windows `%APPDATA%\PikoViewer`; macOS `~/Library/Application Support/PikoViewer` and `~/Library/Caches/PikoViewer`; Linux `$XDG_CONFIG_HOME/PikoViewer` (default `~/.config`) and `$XDG_CACHE_HOME/PikoViewer` (default `~/.cache`). First launch migrates data from the old `rImageViewer` folder when present. In portable mode these are replaced by `<exe dir>/data` and `<exe dir>/data/cache`.
 
 ## Build & Run
 
@@ -116,7 +137,8 @@ src/
   decode.rs      Thumbnail/preview/full decode, dimension limits, SVG rendering, EXIF
   thumbnail.rs   SQLite thumbnail cache + decode workers
   tile.rs        Large-image tile service (overview + 1024px LRU tiles)
-  config.rs      Settings persistence (window, theme, video, SMB saved paths)
+  config.rs      Settings persistence (window, theme, video, SMB saved paths, locale)
+  i18n.rs        Runtime localization, system locale detection, custom language packs
   platform.rs    Trash, clipboard, wallpaper, default apps, virtual screen bounds
   fs_scan.rs     Async scanning, search, sorting
   media/         Media extension detection, GIF, FFmpeg video, cpal audio
@@ -124,6 +146,7 @@ src/
 assets/
   icons/         Embedded SVG UI icons
   branding/      PikoViewer logo source, PNG exports, ICO, preview sheet
+locales/         Built-in UI locale data (en.json)
 docs/            Cross-platform notes and historical design notes
 scripts/         third-party notice generator
 ```
@@ -135,7 +158,7 @@ scripts/         third-party notice generator
 - HEIC / AVIF / RAW are not supported yet.
 - Virtual archive paths are still string-based (`archive!/inner`) and remain ambiguous if a Unix filename contains `!/`.
 - SMB saved credentials are plain text in the local config; SMB remote archives/recursive search/auto-watching are not implemented; remote video requires downloading to cache first.
-- The application UI is currently Simplified Chinese only; macOS/Linux runtime verification is still pending.
+- Built-in UI translations cover Simplified Chinese and English; other languages require custom language packs, and right-to-left text is not fully supported. macOS/Linux runtime verification is still pending.
 - Windows may show SmartScreen warnings for newly built unsigned executables.
 
 ## Debugging

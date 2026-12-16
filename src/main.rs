@@ -18,6 +18,8 @@ macro_rules! dbg_info {
     };
 }
 
+mod i18n;
+
 mod paths;
 use paths::{
     archive_entry_parent, archive_root_dir, io_path, is_archive_entry, is_archive_ext,
@@ -918,13 +920,13 @@ impl ImageBrowser {
                         self.navigate(&target);
                     }
                     self.toast = Some((
-                        format!("已连接 SMB {}", conn.display_path()),
+                        crate::i18n::tf("已连接 SMB {}", &[&conn.display_path()]),
                         Instant::now(),
                     ));
                 }
                 Err(e) => {
                     self.smb_pending_navigate = None;
-                    self.toast = Some((format!("SMB 连接失败：{e}"), Instant::now()));
+                    self.toast = Some((crate::i18n::tf("SMB 连接失败：{}", &[&e]), Instant::now()));
                     self.smb_form.error = Some(e);
                 }
             }
@@ -932,8 +934,8 @@ impl ImageBrowser {
         }
         while let Ok(res) = self.copy_rx.try_recv() {
             self.toast = Some(match res {
-                Ok(()) => ("已复制图片".into(), Instant::now()),
-                Err(e) => (format!("复制失败: {}", e), Instant::now()),
+                Ok(()) => (crate::i18n::t("已复制图片"), Instant::now()),
+                Err(e) => (crate::i18n::tf("复制失败: {}", &[&e]), Instant::now()),
             });
             ctx.request_repaint();
         }
@@ -1518,24 +1520,28 @@ impl ImageBrowser {
                     let total = self.view_files.len();
                     let selected = self.selection_multi.len();
                     let text = if selected > 1 {
-                        format!("{} 个项目 · 已选 {} 项", total, selected)
+                        crate::i18n::tf(
+                            "{} 个项目 · 已选 {} 项",
+                            &[&total.to_string(), &selected.to_string()],
+                        )
                     } else if let Some(sel) = &self.selected {
-                        format!(
+                        crate::i18n::tf(
                             "{} 个项目 · 已选 {}",
-                            total,
-                            sel.file_name().unwrap_or_default().to_string_lossy()
+                            &[
+                                &total.to_string(),
+                                &sel.file_name().unwrap_or_default().to_string_lossy(),
+                            ],
                         )
                     } else {
-                        format!("{} 个项目", total)
+                        crate::i18n::tf("{} 个项目", &[&total.to_string()])
                     };
                     ui.label(egui::RichText::new(text).size(12.0).color(pal().text_2));
                     if !self.filter.trim().is_empty() {
                         ui.separator();
                         ui.label(
-                            egui::RichText::new(format!(
+                            egui::RichText::new(crate::i18n::tf(
                                 "筛选: {} （{} 项）",
-                                self.filter.trim(),
-                                self.filtered_files().len()
+                                &[self.filter.trim(), &self.filtered_files().len().to_string()],
                             ))
                             .size(12.0)
                             .color(pal().text_2),
@@ -1545,9 +1551,9 @@ impl ImageBrowser {
                         ui.separator();
                         let resp = ui.add(
                             egui::Button::new(
-                                egui::RichText::new(format!(
+                                egui::RichText::new(crate::i18n::tf(
                                     "另有 {} 个文件未显示（点击显示）",
-                                    self.hidden_unsupported
+                                    &[&self.hidden_unsupported.to_string()],
                                 ))
                                 .size(12.0)
                                 .color(pal().text_2),
@@ -1635,20 +1641,29 @@ impl eframe::App for ImageBrowser {
                 )
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        if self.icon_button(ui, "ic_arrow_circle_left", "返回图库 (Esc)") {
+                        if self.icon_button(
+                            ui,
+                            "ic_arrow_circle_left",
+                            crate::i18n::t("返回图库 (Esc)"),
+                        ) {
                             back = true;
                         }
                         ui.label(
-                            egui::RichText::new("设置")
+                            egui::RichText::new(crate::i18n::t("设置"))
                                 .size(15.0)
                                 .strong()
                                 .color(pal().text),
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if self.icon_button(ui, "ic_about", "关于微图 PikoViewer") {
+                            if self.icon_button(
+                                ui,
+                                "ic_about",
+                                crate::i18n::t("关于微图 PikoViewer"),
+                            ) {
                                 self.show_about = true;
                             }
-                            if self.icon_button(ui, "ic_help", "帮助 / 快捷键 (?)") {
+                            if self.icon_button(ui, "ic_help", crate::i18n::t("帮助 / 快捷键 (?)"))
+                            {
                                 self.show_help = true;
                             }
                         });
@@ -1846,6 +1861,14 @@ fn main() -> eframe::Result {
     );
 
     let settings = config::load();
+    let lang_dir = crate::paths::app_data_dir(crate::paths::AppDirKind::Config).join("lang");
+    let locale = crate::i18n::init(&settings.locale, &lang_dir);
+    dbg_info!(
+        "i18n: locale={} portable={} lang_dir={:?}",
+        locale,
+        crate::paths::is_portable(),
+        lang_dir
+    );
     let default_size = settings
         .window
         .map(config::clamp_window_size)
@@ -1861,7 +1884,7 @@ fn main() -> eframe::Result {
         } else {
             default_size
         })
-        .with_title("微图 PikoViewer")
+        .with_title(crate::i18n::t("微图 PikoViewer"))
         .with_icon(Arc::new(ui::theme::app_icon(256)));
     if let Some(pos) = saved_pos {
         viewport = viewport.with_position([pos[0], pos[1]]);

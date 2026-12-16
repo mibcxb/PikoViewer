@@ -15,10 +15,11 @@ impl ImageBrowser {
         &self,
         ui: &mut egui::Ui,
         id: egui::Id,
-        label: &str,
+        label: impl Into<String>,
         expanded: bool,
     ) -> bool {
         let _ = id;
+        let label = label.into();
         let row_h = 26.0;
         let w = ui.available_width().max(120.0);
         let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, row_h), Sense::click());
@@ -50,11 +51,11 @@ impl ImageBrowser {
         painter.text(
             egui::pos2(rect.left() + 32.0, rect.center().y),
             Align2::LEFT_CENTER,
-            label,
+            &label,
             FontId::proportional(12.0),
             pal().text_2,
         );
-        resp.on_hover_text(label).clicked()
+        resp.on_hover_text(&label).clicked()
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -62,7 +63,7 @@ impl ImageBrowser {
         &mut self,
         ui: &mut egui::Ui,
         id: egui::Id,
-        label: &str,
+        label: impl Into<String>,
         depth: usize,
         has_children: bool,
         expanded: bool,
@@ -70,6 +71,7 @@ impl ImageBrowser {
         icon: &str,
         tint: Color32,
     ) -> (bool, bool) {
+        let label = label.into();
         let row_h = 28.0;
         let w = ui.available_width().max(120.0);
         let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, row_h), Sense::click());
@@ -134,7 +136,7 @@ impl ImageBrowser {
         }
         let text_x = icon_x + 22.0;
         let max_w = (rect.right() - 8.0 - text_x).max(24.0);
-        let shown = elide_text(label, max_w, 13.0);
+        let shown = elide_text(&label, max_w, 13.0);
         painter.text(
             egui::pos2(text_x, rect.center().y),
             Align2::LEFT_CENTER,
@@ -157,7 +159,7 @@ impl ImageBrowser {
             );
         }
         let row_clicked = resp.clicked();
-        let _ = resp.on_hover_text(label);
+        let _ = resp.on_hover_text(&label);
         if selected && self.tree_scroll_to > 0 {
             self.tree_scroll_y = Some(rect.center().y - ui.max_rect().top());
         }
@@ -173,19 +175,32 @@ impl ImageBrowser {
         let mut smb_to_connect: Option<crate::smb::SmbConnection> = None;
         let id_base = ui.scope_id();
 
-        if self.tree_group_row(ui, id_base.with("grp_quick"), "快速访问", quick_open) {
+        if self.tree_group_row(
+            ui,
+            id_base.with("grp_quick"),
+            crate::i18n::t("快速访问"),
+            quick_open,
+        ) {
             quick_open = !quick_open;
         }
         if quick_open {
             for (label, icon, path) in [
-                ("图片", "ic_image", platform::pictures_dir()),
-                ("桌面", "ic_desktop", platform::desktop_dir()),
-                ("下载", "ic_download", platform::downloads_dir()),
-                ("主目录", "ic_home", home.clone()),
+                (crate::i18n::t("图片"), "ic_image", platform::pictures_dir()),
+                (
+                    crate::i18n::t("桌面"),
+                    "ic_desktop",
+                    platform::desktop_dir(),
+                ),
+                (
+                    crate::i18n::t("下载"),
+                    "ic_download",
+                    platform::downloads_dir(),
+                ),
+                (crate::i18n::t("主目录"), "ic_home", home.clone()),
             ] {
                 if path.is_dir() {
                     let selected = self.current_dir == path;
-                    let id = id_base.with(("quick", label));
+                    let id = id_base.with(("quick", label.clone()));
                     let (clicked, _) = self.tree_row(
                         ui,
                         id,
@@ -215,7 +230,7 @@ impl ImageBrowser {
                 let (clicked, _) = self.tree_row(
                     ui,
                     id,
-                    &conn.display_path(),
+                    conn.display_path(),
                     0,
                     false,
                     false,
@@ -228,7 +243,12 @@ impl ImageBrowser {
                 }
             }
         }
-        if self.tree_group_row(ui, id_base.with("grp_pc"), "此电脑", computer_open) {
+        if self.tree_group_row(
+            ui,
+            id_base.with("grp_pc"),
+            crate::i18n::t("此电脑"),
+            computer_open,
+        ) {
             computer_open = !computer_open;
         }
         if computer_open {
@@ -247,11 +267,14 @@ impl ImageBrowser {
         }
         if let Some(conn) = smb_to_connect {
             if self.smb_form.busy {
-                self.toast = Some(("正在连接其他 SMB 路径，请稍候".into(), Instant::now()));
+                self.toast = Some((
+                    crate::i18n::t("正在连接其他 SMB 路径，请稍候"),
+                    Instant::now(),
+                ));
             } else {
                 self.smb_pending_navigate = Some(conn.root_path());
                 self.toast = Some((
-                    format!("正在连接 SMB {}…", conn.display_path()),
+                    crate::i18n::tf("正在连接 SMB {}…", &[&conn.display_path()]),
                     Instant::now(),
                 ));
                 let ctx = ui.ctx().clone();
@@ -358,7 +381,7 @@ impl ImageBrowser {
         ui.painter().text(
             egui::pos2(rect.left() + indent, rect.center().y),
             Align2::LEFT_CENTER,
-            "加载中…",
+            crate::i18n::t("加载中…"),
             FontId::proportional(12.0),
             pal().text_muted,
         );

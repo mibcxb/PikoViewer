@@ -251,7 +251,8 @@ pub(crate) fn list_fs_dir(
     let mut files: Vec<PathBuf> = Vec::new();
     let mut dirs: HashSet<PathBuf> = HashSet::new();
     let mut hidden_unsupported = 0usize;
-    let rd = fs::read_dir(io_path(dir)).map_err(|e| format!("无法读取文件夹：{}", e))?;
+    let rd = fs::read_dir(io_path(dir))
+        .map_err(|e| crate::i18n::tf("无法读取文件夹：{}", &[&e.to_string()]))?;
     for e in rd {
         let Ok(e) = e else { continue };
         let p = strip_verbatim(&e.path());

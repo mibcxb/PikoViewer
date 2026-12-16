@@ -15,16 +15,17 @@ PikoViewer（微图）是一个基于 **Rust + egui/eframe** 开发的极简跨�
 
 ### 1.1 当前工程状态（M0–M4 + P0/P1，2026-12-16）
 
-- 模块：`paths` / `model` / `fs_scan` / `archive` / `decode` / `thumbnail` / `media` / `tile` / `smb` / `ui` / `config` / `platform`；UI 按 `ui/viewer.rs`、`ui/browse.rs`、`ui/tree.rs`、`ui/settings.rs` 拆分，`main.rs` 负责生命周期与 worker 调度。
-- 测试：69 个单元测试覆盖虚拟路径、SMB 虚拟路径与连接配置、嵌套 zip、ZIP 文件名编码（UTF-8/GBK/CP437）、归档读写大小上限、缩略图 DPI 分档与 SQLite 淘汰、隐藏文件与排序、面包屑、EXIF/SVG/TIFF 元数据、tile 几何、ffprobe JSON、PCM 解码、设置往返（含 SMB 连接）与平台目录。
+- 模块：`paths` / `model` / `fs_scan` / `archive` / `decode` / `thumbnail` / `media` / `tile` / `smb` / `ui` / `config` / `platform` / `i18n`；UI 按 `ui/viewer.rs`、`ui/browse.rs`、`ui/tree.rs`、`ui/settings.rs` 拆分，`main.rs` 负责生命周期与 worker 调度。
+- 测试：75 个单元测试覆盖虚拟路径、SMB 虚拟路径与连接配置、嵌套 zip、ZIP 文件名编码（UTF-8/GBK/CP437）、归档读写大小上限、缩略图 DPI 分档与 SQLite 淘汰、隐藏文件与排序、面包屑、EXIF/SVG/TIFF 元数据、tile 几何、ffprobe JSON、PCM 解码、设置往返（含 SMB 连接与语言字段）、语言包解析/回退/加载、系统语言解析与便携数据目录。
 - 后台：异步目录扫描（有界线程池）、多 worker ArchiveService（各自句柄缓存，读取有大小上限）、4 缩略图 worker + 预览 worker + 视频/音频 worker + 大图 tile worker、SMB 连接/元数据后台线程；worker panic 仍返回失败结果，缩略图/预览有负缓存。
 - 查看器：EXIF 方向、光标锚点缩放、拖拽平移、双击 Fit/1:1、旋转/翻转（含 GIF/视频画布与分块大图）、全屏、深色画布、顶部固定胶片条、底部固定工具栏、幻灯片、信息/EXIF 面板；大图按需分块加载。
-- 浏览与文件操作：中文界面、单行工具栏、浅色/深色/跟随系统主题、快速访问 + 异步目录树 + 树下 4:3 预览、去卡片化网格、多选、右键菜单、删除到回收站、重命名、异步复制图片/路径、定位、设为桌面背景尝试、拖入文件/文件夹、递归搜索防抖与取消、目录 mtime 监听、设置持久化（Windows `%APPDATA%/PikoViewer`、macOS `Application Support`、Linux XDG，2 秒去抖保存）。
+- 界面与多语言：内置简体中文 / English，启动跟随系统语言，设置页可即时切换；支持 `<数据目录>/lang/*.json` 自定义语言包（schema 与 winapp-updater 一致，缺失条目回退 base/en/中文源串）；便携模式（可执行文件旁放置 `portable.flag`）将配置/缓存/语言包保存到 `data/` 下，无需安装。
+- 浏览与文件操作：界面语言可切换、单行工具栏、浅色/深色/跟随系统主题、快速访问 + 异步目录树 + 树下 4:3 预览、去卡片化网格、多选、右键菜单、删除到回收站、重命名、异步复制图片/路径、定位、设为桌面背景尝试、拖入文件/文件夹、递归搜索防抖与取消、目录 mtime 监听、设置持久化（Windows `%APPDATA%/PikoViewer`、macOS `Application Support`、Linux XDG，便携模式为 exe 旁 `data/`，2 秒去抖保存）。
 - 视频/音频：FFmpeg 视频帧 + cpal PCM 音频输出、暂停/Seek/静音/音量、音频时钟驱动视频节奏；大图 tiling（概览 + 1024px 瓦片 LRU）。
 - SMB/Samba：设置页独立“SMB / Samba 共享”区域，支持添加多个路径（主机、共享、可选子目录），后台连接不阻塞 UI，已连接/已保存路径管理（连接、断开、删除，保存凭据于本机 settings.json）；每条路径作为独立目录树根节点与“此电脑”并列显示，未连接根节点点击触发自动连接并导航，目录懒加载；远程图片支持缩略图、预览、全图/分块查看、GIF、信息/EXIF、复制图片/路径；远程视频按需下载到缓存目录后播放；元数据与文件字节有内存缓存和并发下载去重。
 - 格式：JPG/PNG/APNG(首帧)/GIF/BMP/WebP(含动图提示)/TIFF(多页提示)/ICO/SVG/zip/7z/嵌套压缩包/FFmpeg 视频。
 - 跨平台：代码与依赖（含纯 Rust smb2）已按 Windows/macOS/Linux 整理，Windows 实机验证；macOS/Linux 需真实机器或 CI 验证（见 `docs/CROSS_PLATFORM.md`）。
-- 已知限制：Windows 长路径已统一清理但虚拟路径仍为字符串约定（尚未重构为 Location 类型）；归档虚拟路径在 Unix 含 `!/` 文件名时存在歧义；SMB 暂不支持直接浏览远程压缩包，远程目录暂不支持递归搜索与 mtime 自动监听，远程视频需完整下载到缓存后播放；HEIC/AVIF/RAW、包内视频/GIF、音频不可用设备提示、T22 拖出/文件关联/安装包仍待做。
+- 已知限制：Windows 长路径已统一清理但虚拟路径仍为字符串约定（尚未重构为 Location 类型）；归档虚拟路径在 Unix 含 `!/` 文件名时存在歧义；SMB 暂不支持直接浏览远程压缩包，远程目录暂不支持递归搜索与 mtime 自动监听，远程视频需完整下载到缓存后播放；内置界面翻译仅简体中文/English，其他语言需自定义语言包，RTL 排版支持不完整；HEIC/AVIF/RAW、包内视频/GIF、音频不可用设备提示、T22 拖出/文件关联/安装包仍待做。
 
 ---
 
@@ -283,4 +284,4 @@ cargo run --release -- <目录>  # 发布运行指定目录
 | 0.1.0 | 2026-08-25 | 首个完整版本:浏览、查看、GIF、视频、压缩包、SQLite 缓存、现代 UI |
 | 0.2.0-dev | 2026-12-14 | M0 工程基线:模块拆分、单测、egui 0.29 → 0.38(glow)、resvg 图标、设计 token |
 | 0.3.0-dev | 2026-12-14 | M1–M4:异步扫描与归档服务、EXIF/大图保护、查看器交互与胶片条、文件操作、递归搜索、中文界面与布局重做 |
-| 0.9.0 | 2026-12-16 | 更名为微图 PikoViewer、SMB/Samba 多路径浏览与管理、独立设置页、新品牌 logo、中英文 README 与 Apache-2.0/三方许可合规 |
+| 0.9.0 | 2026-12-16 | 更名为微图 PikoViewer、SMB/Samba 多路径浏览与管理、独立设置页、多语言（zh-CN/en + 自定义语言包）、便携模式、新品牌 logo、中英文 README 与 Apache-2.0/三方许可合规 |

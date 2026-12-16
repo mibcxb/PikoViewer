@@ -99,19 +99,19 @@ impl SmbConnection {
     pub(crate) fn validate(&self) -> Result<(), String> {
         let c = self.normalized();
         if c.host.is_empty() {
-            return Err("请填写主机地址".into());
+            return Err(crate::i18n::t("请填写主机地址"));
         }
         if c.share.is_empty() {
-            return Err("请填写共享名称".into());
+            return Err(crate::i18n::t("请填写共享名称"));
         }
         if !c.guest && c.username.is_empty() {
-            return Err("请填写用户名，或勾选访客访问".into());
+            return Err(crate::i18n::t("请填写用户名，或勾选访客访问"));
         }
         if c.host.contains(char::is_whitespace) || c.share.contains('/') {
-            return Err("主机或共享名称格式不正确".into());
+            return Err(crate::i18n::t("主机或共享名称格式不正确"));
         }
         if c.path.split('/').any(|p| p == ".." || p == ".") {
-            return Err("路径格式不正确".into());
+            return Err(crate::i18n::t("路径格式不正确"));
         }
         Ok(())
     }
@@ -416,15 +416,15 @@ fn friendly_error(e: impl std::fmt::Display) -> String {
     let msg = e.to_string();
     let lower = msg.to_lowercase();
     if lower.contains("logon") || lower.contains("auth") || lower.contains("access denied") {
-        "认证失败，请检查用户名、密码或访客设置".to_string()
+        crate::i18n::t("认证失败，请检查用户名、密码或访客设置").to_string()
     } else if lower.contains("timeout") || lower.contains("timed out") {
-        "连接超时，请检查主机地址和网络".to_string()
+        crate::i18n::t("连接超时，请检查主机地址和网络").to_string()
     } else if lower.contains("network name") || lower.contains("not found") {
-        "找不到共享或路径".to_string()
+        crate::i18n::t("找不到共享或路径").to_string()
     } else if lower.contains("refused") || lower.contains("connect") {
-        format!("无法连接到 SMB 主机：{}", msg)
+        crate::i18n::tf("无法连接到 SMB 主机：{}", &[&msg])
     } else {
-        format!("SMB 错误：{}", msg)
+        crate::i18n::tf("SMB 错误：{}", &[&msg])
     }
 }
 
@@ -455,9 +455,9 @@ pub(crate) fn connect(conn: &SmbConnection) -> Result<(), String> {
             let info = client
                 .stat(&mut tree, &c.path)
                 .await
-                .map_err(|_| "找不到共享或路径".to_string())?;
+                .map_err(|_| crate::i18n::t("找不到共享或路径").to_string())?;
             if !info.is_directory {
-                return Err("SMB 路径不是文件夹".to_string());
+                return Err(crate::i18n::t("SMB 路径不是文件夹").to_string());
             }
         }
         Ok::<_, String>((client, tree))
@@ -581,7 +581,8 @@ pub(crate) fn list_dir(
     dir: &Path,
     show_unsupported: bool,
 ) -> Result<(Vec<PathBuf>, HashSet<PathBuf>, usize), String> {
-    let (sp, session) = session_for_path(dir).ok_or_else(|| "SMB 共享未连接".to_string())?;
+    let (sp, session) =
+        session_for_path(dir).ok_or_else(|| crate::i18n::t("SMB 共享未连接").to_string())?;
     let remote = sp.path.clone();
     let entries = manager()
         .rt

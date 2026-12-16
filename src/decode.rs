@@ -141,12 +141,12 @@ fn exif_summary_reader<R: BufRead + Seek>(reader: &mut R) -> Option<String> {
         parts.push(camera.trim().to_string());
     }
     for (label, tag) in [
-        ("拍摄时间", Tag::DateTimeOriginal),
-        ("镜头", Tag::LensModel),
-        ("光圈", Tag::FNumber),
-        ("快门", Tag::ExposureTime),
-        ("ISO", Tag::PhotographicSensitivity),
-        ("焦距", Tag::FocalLength),
+        (crate::i18n::t("拍摄时间"), Tag::DateTimeOriginal),
+        (crate::i18n::t("镜头"), Tag::LensModel),
+        (crate::i18n::t("光圈"), Tag::FNumber),
+        (crate::i18n::t("快门"), Tag::ExposureTime),
+        (crate::i18n::t("ISO"), Tag::PhotographicSensitivity),
+        (crate::i18n::t("焦距"), Tag::FocalLength),
     ] {
         if let Some(v) = text(tag) {
             parts.push(format!("{}: {}", label, v));
@@ -395,7 +395,10 @@ pub(crate) fn image_extra_hint(path: &Path) -> Option<String> {
     if let Some(n) = tiff_page_count(path)
         && n > 1
     {
-        return Some(format!("多页 TIFF：共 {} 页（当前仅显示第 1 页）", n));
+        return Some(crate::i18n::tf(
+            "多页 TIFF：共 {} 页（当前仅显示第 1 页）",
+            &[&n.to_string()],
+        ));
     }
     let ext = path
         .extension()
@@ -405,12 +408,12 @@ pub(crate) fn image_extra_hint(path: &Path) -> Option<String> {
     if ext == "webp" {
         let bytes = read_prefix(path, 64 * 1024)?;
         if is_animated_webp_bytes(&bytes) {
-            return Some("动态 WebP：当前仅显示首帧".into());
+            return Some(crate::i18n::t("动态 WebP：当前仅显示首帧"));
         }
     } else if ext == "png" || ext == "apng" {
         let bytes = read_prefix(path, 1024 * 1024)?;
         if is_apng_bytes(&bytes) {
-            return Some("APNG 动图：当前仅显示首帧".into());
+            return Some(crate::i18n::t("APNG 动图：当前仅显示首帧"));
         }
     }
     None

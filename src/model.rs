@@ -47,9 +47,9 @@ pub(crate) enum DecodeError {
 }
 
 impl DecodeError {
-    pub(crate) fn message(self) -> &'static str {
+    pub(crate) fn message(self) -> String {
         match self {
-            DecodeError::Decode => "无法解码该文件",
+            DecodeError::Decode => crate::i18n::t("无法解码该文件"),
         }
     }
 }

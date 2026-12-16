@@ -39,6 +39,10 @@ pub(crate) struct Settings {
     pub(crate) video_muted: bool,
     #[serde(default)]
     pub(crate) smb_connections: Vec<SmbConnection>,
+    /// UI language preference: empty = follow system locale, otherwise a
+    /// built-in or custom language pack code (e.g. `zh-CN`, `en`, `ja`).
+    #[serde(default)]
+    pub(crate) locale: String,
     #[serde(default)]
     pub(crate) window: Option<[f32; 2]>,
     #[serde(default)]
@@ -76,6 +80,7 @@ impl Default for Settings {
             video_volume: default_volume(),
             video_muted: false,
             smb_connections: Vec::new(),
+            locale: String::new(),
             window: None,
             window_pos: None,
             slide_interval_ms: default_interval(),
@@ -151,6 +156,7 @@ mod tests {
         assert_eq!(back.video_volume, 1.0);
         assert!(!back.video_muted);
         assert!(back.smb_connections.is_empty());
+        assert!(back.locale.is_empty());
         assert_eq!(back.slide_interval_ms, 3000);
     }
 

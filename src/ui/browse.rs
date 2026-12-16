@@ -16,8 +16,14 @@ use eframe::egui;
 use egui::{Align2, Color32, FontId, Key, Sense, Vec2};
 
 impl ImageBrowser {
-    pub(crate) fn icon_button(&self, ui: &mut egui::Ui, name: &str, tip: &str) -> bool {
-        ui::widgets::icon_button(ui, &self.icons, name, tip)
+    pub(crate) fn icon_button(
+        &self,
+        ui: &mut egui::Ui,
+        name: &str,
+        tip: impl Into<String>,
+    ) -> bool {
+        let tip = tip.into();
+        ui::widgets::icon_button(ui, &self.icons, name, &tip)
     }
 
     pub(crate) fn select_only(&mut self, p: &Path) {
@@ -73,7 +79,7 @@ impl ImageBrowser {
             self.navigate(p);
         } else if is_archive_ext(p) {
             if crate::smb::is_smb_path(p) {
-                self.toast = Some(("暂不支持直接浏览远程压缩包".into(), Instant::now()));
+                self.toast = Some((crate::i18n::t("暂不支持直接浏览远程压缩包"), Instant::now()));
                 return;
             }
             self.enter_archive(p);
@@ -84,33 +90,33 @@ impl ImageBrowser {
 
     pub(crate) fn context_menu_for(&mut self, ui: &mut egui::Ui, f: &Path) {
         let virtual_entry = is_archive_entry(f) || crate::smb::is_smb_path(f);
-        if ui.button("打开").clicked() {
+        if ui.button(crate::i18n::t("打开")).clicked() {
             self.open_path(f);
             ui.close();
         }
         if !virtual_entry {
-            if ui.button("用默认程序打开").clicked() {
+            if ui.button(crate::i18n::t("用默认程序打开")).clicked() {
                 let _ = platform::open_with_default(f);
                 ui.close();
             }
-            if ui.button("在资源管理器中显示").clicked() {
+            if ui.button(crate::i18n::t("在资源管理器中显示")).clicked() {
                 platform::reveal_in_explorer(f);
                 ui.close();
             }
         }
         ui.separator();
-        if ui.button("复制路径").clicked() {
+        if ui.button(crate::i18n::t("复制路径")).clicked() {
             let _ = platform::copy_text(&crate::paths::display_path(f));
-            self.toast = Some(("已复制路径".into(), Instant::now()));
+            self.toast = Some((crate::i18n::t("已复制路径"), Instant::now()));
             ui.close();
         }
-        if ui.button("复制图片").clicked() {
+        if ui.button(crate::i18n::t("复制图片")).clicked() {
             self.start_copy_image(f, ui.ctx());
             ui.close();
         }
         if !virtual_entry {
             ui.separator();
-            if ui.button("重命名").clicked() {
+            if ui.button(crate::i18n::t("重命名")).clicked() {
                 let name = f
                     .file_name()
                     .unwrap_or_default()
@@ -119,7 +125,7 @@ impl ImageBrowser {
                 self.rename_target = Some((f.to_path_buf(), name));
                 ui.close();
             }
-            if ui.button("删除到回收站").clicked() {
+            if ui.button(crate::i18n::t("删除到回收站")).clicked() {
                 let paths = if self.selection_multi.contains(f) {
                     self.selected_paths()
                 } else {
@@ -132,16 +138,16 @@ impl ImageBrowser {
                 }
                 ui.close();
             }
-            if ui.button("设为桌面背景").clicked() {
+            if ui.button(crate::i18n::t("设为桌面背景")).clicked() {
                 match platform::set_wallpaper(f) {
-                    Ok(()) => self.toast = Some(("已设置桌面背景".into(), Instant::now())),
+                    Ok(()) => self.toast = Some((crate::i18n::t("已设置桌面背景"), Instant::now())),
                     Err(e) => self.toast = Some((e, Instant::now())),
                 }
                 ui.close();
             }
         }
         ui.separator();
-        if ui.button("信息 / EXIF").clicked() {
+        if ui.button(crate::i18n::t("信息 / EXIF")).clicked() {
             self.select_only(f);
             self.show_info = true;
             ui.close();
@@ -154,19 +160,19 @@ impl ImageBrowser {
         let path = f.to_path_buf();
         let tx = self.copy_tx.clone();
         let ctx = ctx.clone();
-        self.toast = Some(("正在复制图片…".into(), Instant::now()));
+        self.toast = Some((crate::i18n::t("正在复制图片…"), Instant::now()));
         let _ = std::thread::Builder::new()
             .name("copy-image".into())
             .spawn(move || {
                 let res = if crate::smb::is_smb_path(&path) {
                     match crate::paths::file_bytes(&path) {
                         Some(bytes) => platform::copy_image_bytes(bytes.as_slice()),
-                        None => Err("无法读取远程图片".into()),
+                        None => Err(crate::i18n::t("无法读取远程图片")),
                     }
                 } else if virtual_entry {
                     match archive.read_entry_bytes_of_path(&path) {
                         Some(bytes) => platform::copy_image_bytes(&bytes),
-                        None => Err("无法读取压缩包内文件".into()),
+                        None => Err(crate::i18n::t("无法读取压缩包内文件")),
                     }
                 } else {
                     platform::copy_image(&path)
@@ -183,7 +189,7 @@ impl ImageBrowser {
                 if self.view_image.as_deref() == Some(old) {
                     self.view_image = Some(new_path.clone());
                 }
-                self.toast = Some(("已重命名".into(), Instant::now()));
+                self.toast = Some((crate::i18n::t("已重命名"), Instant::now()));
                 self.refresh_dir();
                 self.selected = Some(new_path.clone());
                 self.selection_multi.clear();
@@ -191,7 +197,7 @@ impl ImageBrowser {
                 self.selection_anchor = Some(new_path);
             }
             Err(e) => {
-                self.toast = Some((format!("重命名失败: {}", e), Instant::now()));
+                self.toast = Some((crate::i18n::tf("重命名失败: {}", &[&e]), Instant::now()));
             }
         }
     }
@@ -223,11 +229,14 @@ impl ImageBrowser {
                 self.selection_multi.clear();
                 self.selection_anchor = None;
                 self.selected = None;
-                self.toast = Some((format!("已删除 {} 项到回收站", paths.len()), Instant::now()));
+                self.toast = Some((
+                    crate::i18n::tf("已删除 {} 项到回收站", &[&paths.len().to_string()]),
+                    Instant::now(),
+                ));
                 self.refresh_dir();
             }
             Err(e) => {
-                self.toast = Some((format!("删除失败: {}", e), Instant::now()));
+                self.toast = Some((crate::i18n::tf("删除失败: {}", &[&e]), Instant::now()));
             }
         }
     }
@@ -236,7 +245,7 @@ impl ImageBrowser {
         if let Some((path, mut name)) = self.rename_target.clone() {
             let mut apply = false;
             let mut cancel = false;
-            egui::Window::new("重命名")
+            egui::Window::new(crate::i18n::t("重命名"))
                 .collapsible(false)
                 .resizable(false)
                 .anchor(Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
@@ -250,10 +259,10 @@ impl ImageBrowser {
                         cancel = true;
                     }
                     ui.horizontal(|ui| {
-                        if ui.button("确定").clicked() {
+                        if ui.button(crate::i18n::t("确定")).clicked() {
                             apply = true;
                         }
-                        if ui.button("取消").clicked() {
+                        if ui.button(crate::i18n::t("取消")).clicked() {
                             cancel = true;
                         }
                     });
@@ -270,17 +279,20 @@ impl ImageBrowser {
         if let Some(paths) = self.confirm_delete.clone() {
             let mut apply = false;
             let mut cancel = false;
-            egui::Window::new("删除确认")
+            egui::Window::new(crate::i18n::t("删除确认"))
                 .collapsible(false)
                 .resizable(false)
                 .anchor(Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
                 .show(ctx, |ui| {
-                    ui.label(format!("将 {} 个项目移到回收站？", paths.len()));
+                    ui.label(crate::i18n::tf(
+                        "将 {} 个项目移到回收站？",
+                        &[&paths.len().to_string()],
+                    ));
                     ui.horizontal(|ui| {
-                        if ui.button("删除").clicked() {
+                        if ui.button(crate::i18n::t("删除")).clicked() {
                             apply = true;
                         }
-                        if ui.button("取消").clicked() {
+                        if ui.button(crate::i18n::t("取消")).clicked() {
                             cancel = true;
                         }
                     });
@@ -300,25 +312,25 @@ impl ImageBrowser {
         }
         if self.show_help {
             let mut open = true;
-            egui::Window::new("快捷键")
+            egui::Window::new(crate::i18n::t("快捷键"))
                 .collapsible(false)
                 .resizable(false)
                 .anchor(Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
                 .open(&mut open)
                 .show(ctx, |ui| {
                     for line in [
-                        "← / →  上一张 / 下一张",
-                        "↑ / ↓  网格移动选择",
-                        "Enter  打开选中项",
-                        "Esc    退出查看 / 全屏",
-                        "F 或 F11  全屏",
-                        "+ / -  缩放   0 适应   1 原始像素",
-                        "滚轮  光标锚点缩放   拖拽  平移",
-                        "R 旋转   H 水平翻转   V 垂直翻转",
-                        "空格  幻灯片   I 信息",
-                        "Ctrl+A 全选   Delete 删除   F2 重命名",
-                        "Backspace 上级目录   F5 刷新",
-                        "? 快捷键帮助",
+                        crate::i18n::t("← / →  上一张 / 下一张"),
+                        crate::i18n::t("↑ / ↓  网格移动选择"),
+                        crate::i18n::t("Enter  打开选中项"),
+                        crate::i18n::t("Esc    退出查看 / 全屏"),
+                        crate::i18n::t("F 或 F11  全屏"),
+                        crate::i18n::t("+ / -  缩放   0 适应   1 原始像素"),
+                        crate::i18n::t("滚轮  光标锚点缩放   拖拽  平移"),
+                        crate::i18n::t("R 旋转   H 水平翻转   V 垂直翻转"),
+                        crate::i18n::t("空格  幻灯片   I 信息"),
+                        crate::i18n::t("Ctrl+A 全选   Delete 删除   F2 重命名"),
+                        crate::i18n::t("Backspace 上级目录   F5 刷新"),
+                        crate::i18n::t("? 快捷键帮助"),
                     ] {
                         ui.label(line);
                     }
@@ -329,7 +341,7 @@ impl ImageBrowser {
             let mut open = true;
             let mut close_clicked = false;
             let logo_id = self.logo_tex.id();
-            egui::Window::new("关于微图 PikoViewer")
+            egui::Window::new(crate::i18n::t("关于微图 PikoViewer"))
                 .collapsible(false)
                 .resizable(false)
                 .open(&mut open)
@@ -342,33 +354,33 @@ impl ImageBrowser {
                             Vec2::splat(64.0),
                         )));
                         ui.add_space(2.0);
-                        ui.heading("微图 PikoViewer");
-                        ui.label(format!("版本 {}", env!("CARGO_PKG_VERSION")));
+                        ui.heading(crate::i18n::t("微图 PikoViewer"));
+                        ui.label(crate::i18n::tf("版本 {}", &[env!("CARGO_PKG_VERSION")]));
                     });
                     ui.add_space(4.0);
-                    ui.label("基于 Rust + egui/eframe 的极简跨平台图片浏览器。");
+                    ui.label(crate::i18n::t("基于 Rust + egui/eframe 的极简跨平台图片浏览器。"));
                     ui.separator();
-                    ui.label("浏览：树形目录、异步扫描、自然排序、递归搜索、缩略图缓存。");
-                    ui.label("查看：缩放/平移、旋转/翻转、幻灯片、大图分块加载、顶部胶片条。");
+                    ui.label(crate::i18n::t("浏览：树形目录、异步扫描、自然排序、递归搜索、缩略图缓存。"));
+                    ui.label(crate::i18n::t("查看：缩放/平移、旋转/翻转、幻灯片、大图分块加载、顶部胶片条。"));
                     ui.label(
-                        "格式：JPG / PNG / APNG / GIF / BMP / WebP / TIFF / ICO / SVG、zip / 7z、FFmpeg 视频与音频。",
+                        crate::i18n::t("格式：JPG / PNG / APNG / GIF / BMP / WebP / TIFF / ICO / SVG、zip / 7z、FFmpeg 视频与音频。"),
                     );
                     ui.add_space(6.0);
                     ui.label(
-                        egui::RichText::new("快捷键与使用说明可在“帮助”中查看。")
+                        egui::RichText::new(crate::i18n::t("快捷键与使用说明可在“帮助”中查看。"))
                             .size(12.0)
                             .color(pal().text_2),
                     );
                     ui.add_space(6.0);
                     ui.label(
                         egui::RichText::new(
-                            "Apache-2.0 许可 · 三方组件许可见 THIRD_PARTY_NOTICES.md / THIRD_PARTY_LICENSES.txt",
+                            crate::i18n::t("Apache-2.0 许可 · 三方组件许可见 THIRD_PARTY_NOTICES.md / THIRD_PARTY_LICENSES.txt"),
                         )
                         .size(11.0)
                         .color(pal().text_muted),
                     );
                     ui.add_space(8.0);
-                    if ui.button("关闭").clicked() {
+                    if ui.button(crate::i18n::t("关闭")).clicked() {
                         close_clicked = true;
                     }
                 });
@@ -392,10 +404,14 @@ impl ImageBrowser {
             )
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    if self.icon_button(ui, "ic_folder_upward", "上一级 (Backspace)") {
+                    if self.icon_button(
+                        ui,
+                        "ic_folder_upward",
+                        crate::i18n::t("上一级 (Backspace)"),
+                    ) {
                         go_up = true;
                     }
-                    if self.icon_button(ui, "ic_refresh", "刷新 (F5)") {
+                    if self.icon_button(ui, "ic_refresh", crate::i18n::t("刷新 (F5)")) {
                         refresh = true;
                     }
                     ui.separator();
@@ -439,21 +455,23 @@ impl ImageBrowser {
                             nav = Some(p.clone());
                         }
                     }
-                    if self.icon_button(ui, "ic_copy", "复制路径") {
+                    if self.icon_button(ui, "ic_copy", crate::i18n::t("复制路径")) {
                         copy_path = true;
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if self.icon_button(ui, "ic_settings", "设置") {
+                        if self.icon_button(ui, "ic_settings", crate::i18n::t("设置")) {
                             self.show_settings = true;
                         }
-                        if self.icon_button(ui, "ic_help", "帮助 / 快捷键 (?)") {
+                        if self.icon_button(ui, "ic_help", crate::i18n::t("帮助 / 快捷键 (?)"))
+                        {
                             self.show_help = true;
                         }
-                        if self.icon_button(ui, "ic_about", "关于微图 PikoViewer") {
+                        if self.icon_button(ui, "ic_about", crate::i18n::t("关于微图 PikoViewer"))
+                        {
                             self.show_about = true;
                         }
                         ui.separator();
-                        let mut size_atoms = egui::Atoms::new("尺寸");
+                        let mut size_atoms = egui::Atoms::new(crate::i18n::t("尺寸"));
                         if let Some(t) = self.icons.texture("ic_grid") {
                             size_atoms.push_left(
                                 egui::Image::new(egui::load::SizedTexture::new(
@@ -465,9 +483,9 @@ impl ImageBrowser {
                         }
                         ui.menu_button(size_atoms, |ui| {
                             for (label, gs) in [
-                                ("小", GridSize::Small),
-                                ("中", GridSize::Middle),
-                                ("大", GridSize::Large),
+                                (crate::i18n::t("小"), GridSize::Small),
+                                (crate::i18n::t("中"), GridSize::Middle),
+                                (crate::i18n::t("大"), GridSize::Large),
                             ] {
                                 if ui.selectable_label(self.grid_size == gs, label).clicked() {
                                     self.grid_size = gs;
@@ -477,7 +495,7 @@ impl ImageBrowser {
                                 }
                             }
                         });
-                        let mut sort_atoms = egui::Atoms::new("排序");
+                        let mut sort_atoms = egui::Atoms::new(crate::i18n::t("排序"));
                         if let Some(t) = self.icons.texture("ic_sort") {
                             sort_atoms.push_left(
                                 egui::Image::new(egui::load::SizedTexture::new(
@@ -489,11 +507,11 @@ impl ImageBrowser {
                         }
                         ui.menu_button(sort_atoms, |ui| {
                             for (label, t) in [
-                                ("名称", SortType::FileName),
-                                ("大小", SortType::FileLength),
-                                ("类型", SortType::FileType),
-                                ("创建时间", SortType::CreateTime),
-                                ("修改时间", SortType::LastModified),
+                                (crate::i18n::t("名称"), SortType::FileName),
+                                (crate::i18n::t("大小"), SortType::FileLength),
+                                (crate::i18n::t("类型"), SortType::FileType),
+                                (crate::i18n::t("创建时间"), SortType::CreateTime),
+                                (crate::i18n::t("修改时间"), SortType::LastModified),
                             ] {
                                 if ui.selectable_label(self.sort_type == t, label).clicked() {
                                     self.sort_type = t;
@@ -504,27 +522,33 @@ impl ImageBrowser {
                                 }
                             }
                             ui.separator();
-                            if ui.checkbox(&mut self.settings.sort_desc, "降序").changed() {
+                            if ui
+                                .checkbox(&mut self.settings.sort_desc, crate::i18n::t("降序"))
+                                .changed()
+                            {
                                 self.settings_dirty = true;
                                 self.sort_files();
                             }
                         });
                         if ui
-                            .checkbox(&mut self.settings.recursive_search, "子目录")
+                            .checkbox(
+                                &mut self.settings.recursive_search,
+                                crate::i18n::t("子目录"),
+                            )
                             .changed()
                         {
                             self.settings_dirty = true;
                             ui.ctx().request_repaint();
                         }
                         if ui
-                            .checkbox(&mut self.settings.preview_bar, "预览")
+                            .checkbox(&mut self.settings.preview_bar, crate::i18n::t("预览"))
                             .changed()
                         {
                             self.settings_dirty = true;
                         }
                         ui.add(
                             egui::TextEdit::singleline(&mut self.filter)
-                                .hint_text("搜索文件名")
+                                .hint_text(crate::i18n::t("搜索文件名"))
                                 .desired_width(170.0),
                         );
                         if let Some(t) = self.icons.texture("ic_search") {
@@ -550,7 +574,7 @@ impl ImageBrowser {
         }
         if copy_path {
             let _ = platform::copy_text(&crate::paths::display_path(&self.current_dir));
-            self.toast = Some(("已复制路径".into(), Instant::now()));
+            self.toast = Some((crate::i18n::t("已复制路径"), Instant::now()));
         }
     }
 
@@ -662,7 +686,7 @@ impl ImageBrowser {
             painter.text(
                 box_rect.center(),
                 Align2::CENTER_CENTER,
-                "不支持",
+                crate::i18n::t("不支持"),
                 FontId::proportional(11.0),
                 pal().text_2,
             );
@@ -685,7 +709,7 @@ impl ImageBrowser {
             painter.text(
                 img_rect.center(),
                 Align2::CENTER_CENTER,
-                "无法预览",
+                crate::i18n::t("无法预览"),
                 FontId::proportional(11.0),
                 pal().danger,
             );
@@ -757,7 +781,7 @@ impl ImageBrowser {
             ui.centered_and_justified(|ui| {
                 ui.spinner();
                 ui.label(
-                    egui::RichText::new("正在读取…")
+                    egui::RichText::new(crate::i18n::t("正在读取…"))
                         .size(13.0)
                         .color(pal().text_2),
                 );
@@ -772,7 +796,7 @@ impl ImageBrowser {
                     ui.vertical_centered(|ui| {
                         ui.label(egui::RichText::new(err).size(15.0).color(pal().danger));
                         ui.add_space(8.0);
-                        if ui.button("重试").clicked() {
+                        if ui.button(crate::i18n::t("重试")).clicked() {
                             retry = true;
                         }
                     });
@@ -784,9 +808,9 @@ impl ImageBrowser {
             }
             ui.centered_and_justified(|ui| {
                 let msg = if self.filter.trim().is_empty() {
-                    "这个文件夹里没有图片"
+                    crate::i18n::t("这个文件夹里没有图片")
                 } else {
-                    "没有匹配的文件"
+                    crate::i18n::t("没有匹配的文件")
                 };
                 ui.label(egui::RichText::new(msg).size(15.0).color(pal().text_2));
             });
@@ -886,7 +910,7 @@ impl ImageBrowser {
                     painter.text(
                         rect.center(),
                         Align2::CENTER_CENTER,
-                        "不支持预览此文件",
+                        crate::i18n::t("不支持预览此文件"),
                         FontId::proportional(12.0),
                         pal().text_muted,
                     );
@@ -912,9 +936,9 @@ impl ImageBrowser {
                         rect.center(),
                         Align2::CENTER_CENTER,
                         if failed || video_thumb_failed {
-                            "无法预览"
+                            crate::i18n::t("无法预览")
                         } else {
-                            "正在加载…"
+                            crate::i18n::t("正在加载…")
                         },
                         FontId::proportional(12.0),
                         pal().text_muted,
@@ -931,7 +955,7 @@ impl ImageBrowser {
             painter.text(
                 rect.center(),
                 Align2::CENTER_CENTER,
-                "选择一张图片查看预览",
+                crate::i18n::t("选择一张图片查看预览"),
                 FontId::proportional(12.0),
                 pal().text_muted,
             );
@@ -1004,9 +1028,11 @@ impl ImageBrowser {
                     }
                 } else {
                     ui.label(
-                        egui::RichText::new("单击缩略图查看预览与信息，双击进入查看器。")
-                            .size(12.0)
-                            .color(pal().text_2),
+                        egui::RichText::new(crate::i18n::t(
+                            "单击缩略图查看预览与信息，双击进入查看器。",
+                        ))
+                        .size(12.0)
+                        .color(pal().text_2),
                     );
                 }
             });

@@ -200,15 +200,17 @@ pub(crate) fn delete_to_trash(paths: &[PathBuf]) -> Result<(), String> {
 pub(crate) fn rename_file(path: &Path, new_name: &str) -> Result<PathBuf, String> {
     let name = new_name.trim();
     if name.is_empty() || name.contains(['/', '\\']) {
-        return Err("文件名无效".into());
+        return Err(crate::i18n::t("文件名无效"));
     }
-    let parent = path.parent().ok_or_else(|| "无法获取父目录".to_string())?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| crate::i18n::t("无法获取父目录").to_string())?;
     let target = parent.join(name);
     if target == path {
         return Ok(target);
     }
     if target.exists() {
-        return Err("目标文件已存在".into());
+        return Err(crate::i18n::t("目标文件已存在"));
     }
     std::fs::rename(io_path(path), io_path(&target)).map_err(|e| e.to_string())?;
     Ok(target)
@@ -237,7 +239,7 @@ pub(crate) fn set_wallpaper(path: &Path) -> Result<(), String> {
         if ok != 0 {
             Ok(())
         } else {
-            Err("设置壁纸失败".into())
+            Err(crate::i18n::t("设置壁纸失败"))
         }
     }
     #[cfg(target_os = "macos")]
@@ -258,7 +260,7 @@ pub(crate) fn set_wallpaper(path: &Path) -> Result<(), String> {
         if out.status.success() {
             Ok(())
         } else {
-            Err("设置壁纸失败".into())
+            Err(crate::i18n::t("设置壁纸失败").into())
         }
     }
     #[cfg(all(unix, not(target_os = "macos")))]
@@ -285,12 +287,12 @@ pub(crate) fn set_wallpaper(path: &Path) -> Result<(), String> {
         if matches!(feh, Ok(s) if s.success()) {
             return Ok(());
         }
-        Err("当前桌面环境暂不支持设置壁纸".into())
+        Err(crate::i18n::t("当前桌面环境暂不支持设置壁纸").into())
     }
     #[cfg(not(any(windows, unix)))]
     {
         let _ = path;
-        Err("当前平台暂不支持设置壁纸".into())
+        Err(crate::i18n::t("当前平台暂不支持设置壁纸").into())
     }
 }
 

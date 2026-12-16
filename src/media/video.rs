@@ -354,7 +354,7 @@ pub(crate) fn video_worker(cmd_rx: XReceiver<VideoCmd>, ev_tx: XSender<VideoEven
                             None => {
                                 let _ = ev_tx.send(VideoEvent::Error {
                                     seq,
-                                    msg: "无法下载远程视频".into(),
+                                    msg: crate::i18n::t("无法下载远程视频"),
                                 });
                                 continue;
                             }

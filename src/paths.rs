@@ -153,7 +153,32 @@ fn app_dir_named(_kind: AppDirKind, _name: &str) -> PathBuf {
 const APP_DIR_NAME: &str = "PikoViewer";
 const LEGACY_APP_DIR_NAME: &str = "rImageViewer";
 
+/// Portable mode is enabled by placing an empty `portable.flag` next to the
+/// executable (same convention as winapp-updater). Data is then stored in a
+/// `data/` folder beside the executable, with cache files under `data/cache`.
+fn portable_dir_for(exe: &Path) -> Option<PathBuf> {
+    let base = exe.parent()?;
+    base.join("portable.flag")
+        .is_file()
+        .then(|| base.join("data"))
+}
+
+fn portable_root() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    portable_dir_for(&exe)
+}
+
+pub(crate) fn is_portable() -> bool {
+    portable_root().is_some()
+}
+
 fn app_dir(kind: AppDirKind) -> PathBuf {
+    if let Some(root) = portable_root() {
+        return match kind {
+            AppDirKind::Config => root,
+            AppDirKind::Cache => root.join("cache"),
+        };
+    }
     app_dir_named(kind, APP_DIR_NAME)
 }
 
@@ -164,6 +189,9 @@ pub(crate) fn app_data_dir(kind: AppDirKind) -> PathBuf {
 
 /// Move settings/cache from the old working name on first launch after rename.
 pub(crate) fn migrate_legacy_data() {
+    if is_portable() {
+        return;
+    }
     for kind in [AppDirKind::Config, AppDirKind::Cache] {
         let new = app_dir(kind);
         if new.exists() {
@@ -435,6 +463,16 @@ mod tests {
         assert_eq!(strip_verbatim(&p), PathBuf::from(&long));
         let virtual_p = format!("{}!/a.jpg", "x".repeat(260));
         assert_eq!(io_path(Path::new(&virtual_p)), PathBuf::from(&virtual_p));
+    }
+
+    #[test]
+    fn portable_marker_uses_data_beside_the_executable() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("PikoViewer.exe");
+        std::fs::write(&exe, b"").unwrap();
+        assert!(portable_dir_for(&exe).is_none());
+        std::fs::write(dir.path().join("portable.flag"), b"").unwrap();
+        assert_eq!(portable_dir_for(&exe), Some(dir.path().join("data")));
     }
 
     #[test]

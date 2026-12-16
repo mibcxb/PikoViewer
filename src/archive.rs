@@ -99,7 +99,7 @@ impl ArchiveService {
         (
             Vec::new(),
             HashSet::new(),
-            Some("读取压缩包超时".to_string()),
+            Some(crate::i18n::t("读取压缩包超时").to_string()),
         )
     }
 
@@ -187,7 +187,7 @@ impl Store {
                 return (
                     Vec::new(),
                     HashSet::new(),
-                    Some("无法读取嵌套压缩包".to_string()),
+                    Some(crate::i18n::t("无法读取嵌套压缩包").to_string()),
                 );
             };
             let lossy = archive.to_string_lossy();
@@ -217,14 +217,14 @@ impl Store {
             return (
                 Vec::new(),
                 HashSet::new(),
-                Some("无法打开压缩包（可能已损坏或格式不受支持）".to_string()),
+                Some(crate::i18n::t("无法打开压缩包（可能已损坏或格式不受支持）").to_string()),
             );
         };
         if encrypted {
             return (
                 Vec::new(),
                 HashSet::new(),
-                Some("压缩包已加密，暂不支持浏览".to_string()),
+                Some(crate::i18n::t("压缩包已加密，暂不支持浏览").to_string()),
             );
         }
         let mut files: Vec<PathBuf> = Vec::new();

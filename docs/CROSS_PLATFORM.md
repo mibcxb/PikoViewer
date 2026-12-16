@@ -28,6 +28,8 @@
 - **壁纸**：Linux 支持 GNOME 风格 `gsettings` 或 `feh`；KDE/XFCE 等桌面可能返回“当前桌面环境暂不支持设置壁纸”。
 - **文件系统监听**：目前基于目录 `mtime` 轮询，三平台一致，不依赖平台 API。
 - **中文文件名/路径**：macOS/Linux 使用 UTF-8 系统路径；ZIP 旧式文件名已用 `encoding_rs` 统一解码。
+- **便携模式**：在可执行文件同目录放置 `portable.flag` 后，配置、缩略图/SMB 缓存与语言包统一保存到该目录下的 `data/`（缓存位于 `data/cache/`），不写注册表；三大平台行为一致。
+- **多语言**：内置简体中文与 English；自定义语言包放在 `<数据目录>/lang/*.json`（便携模式对应 `<exe>/data/lang/`）。egui 对 RTL 文本支持有限。
 - **SMB/Samba**：使用纯 Rust `smb2` + `tokio`，无系统 SMB 库/FFI 依赖，三平台一致；支持多条共享/子目录路径，每条作为目录树根节点；需要目标主机 TCP 445（或主机字段显式指定端口）可达。SMB 远程视频播放需系统 FFmpeg，并将视频下载到应用缓存目录（Windows `%LOCALAPPDATA%` 不在使用，统一为 `%APPDATA%\PikoViewer` 缓存；macOS `~/Library/Caches/PikoViewer`；Linux `$XDG_CACHE_HOME/PikoViewer`）。已保存连接凭据以明文写入本机 `settings.json`。
 
 ## 3. 各平台构建依赖
@@ -87,6 +89,7 @@ cargo build --release
 - `src/media/video.rs`：FFmpeg 发现与视频解码；`src/media/audio.rs`：cpal 音频
 - `src/archive.rs`：ZIP 文件名 UTF-8/GBK/CP437 解码（`encoding_rs` 跨平台）
 - `src/smb.rs`：SMB/Samba 连接、远程路径/目录/读取/元数据缓存（纯 Rust `smb2`）
+- `src/i18n.rs`：界面多语言、系统语言检测（Windows `GetUserDefaultLocaleName` / Unix `LC_ALL` `LANG` / macOS `AppleLocale`）、自定义语言包加载
 - `.github/workflows/ci.yml`：Windows/macOS/Ubuntu 三平台 fmt + clippy + test 矩阵
 
 ## 5. 验证命令

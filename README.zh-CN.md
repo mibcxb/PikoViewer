@@ -19,7 +19,7 @@
 - **标志**：小写 **p** 里住着一只圆耳小动物“小 P 鼠兔（Pika）”，同时构成镜头/取景器；琥珀色鼻尖也是“微光/像素点”。
 - **配色**：**暮色莓果**渐变（`#321533 → #8B2B5B → #D95F6A`）+ **奶油白**（`#FFF7ED`）+ **桃色耳内**（`#F4B8A4`）+ **蜜糖橙**鼻尖（`#FFD166`）。
 - **资源**：`assets/branding/logo-mark.svg`（内嵌到应用，用于窗口/任务栏图标与关于页）、`logo-512.png`、`logo-256.png`、`logo-preview.png`，以及 Windows 可执行文件图标 `pikoviewer.ico`。
-- **界面语言**：应用内界面目前为简体中文；文档提供中英文版本。
+- **界面语言**：内置简体中文（`zh-CN`）与英文（`en`），首次启动跟随系统语言，可在设置中切换；支持自定义语言包。
 
 ## 功能概览
 
@@ -49,11 +49,32 @@
 - 远程视频按需下载到本地缓存后交给 FFmpeg 播放。
 - 限制：暂不支持直接浏览远程压缩包；远程目录不启用递归搜索与 mtime 自动监听；已保存连接凭据以明文写入本机 `settings.json`（界面中有提示）。
 
+### 多语言与便携模式
+
+- 内置界面语言：**简体中文（`zh-CN`）** 与 **English（`en`）**。首次启动跟随系统区域设置（Windows 使用 `GetUserDefaultLocaleName`，Unix 读取 `LC_ALL` / `LANG`，macOS 回退读取 `AppleLocale`）；可在“设置 → 外观与浏览”中切换语言或选择“跟随系统语言”。
+- **自定义语言包**：将 JSON 文件放入 `<数据目录>/lang/`（可在设置中点击“打开语言目录”），格式与 winapp-updater 一致：
+
+```json
+{
+  "schema_version": 1,
+  "code": "ja",
+  "name": "日本語",
+  "base": "en",
+  "translations": {
+    "设置": "設定",
+    "打开": "開く"
+  }
+}
+```
+
+缺失条目先回退到 `base`（默认 `en`），再回退到中文源字符串。语言包在启动时加载；单文件上限 256 KB、最多 4,000 条。egui 对从右到左（RTL）排版支持有限。
+- **便携 / 免安装模式**：PikoViewer 本身就是单可执行文件，无需安装程序。标准模式将数据保存在平台应用数据目录；如需完全便携，在 `PikoViewer.exe` 同目录放置一个空的 `portable.flag` 文件（例如随发布压缩包一起解压）：配置文件保存到 `<exe 所在目录>/data/settings.json`，缓存保存到 `<exe 所在目录>/data/cache/`（缩略图数据库、SMB 下载缓存），语言包放到 `<exe 所在目录>/data/lang/`。整个文件夹（以及可选的 FFmpeg）可直接拷贝到 U 盘使用，不写注册表，也不修改系统其他位置。便携模式下设置页“缓存与数据”会显示“便携模式”和实际数据路径。
+
 ### 设置与持久化
 
-- 独立设置页（非弹出框）：主题、网格尺寸、预览面板、不支持文件、默认排序、递归搜索、恢复上次文件夹、删除前确认、胶片条显隐、幻灯片间隔、视频音量/静音、SMB 路径管理、清空缩略图缓存、显示配置/缓存路径。
+- 独立设置页（非弹出框）：界面语言、主题、网格尺寸、预览面板、不支持文件、默认排序、递归搜索、恢复上次文件夹、删除前确认、胶片条显隐、幻灯片间隔、视频音量/静音、SMB 路径管理、清空缩略图缓存、显示配置/缓存路径、运行模式（标准 / 便携）与语言目录入口。
 - 设置修改后 2 秒内去抖落盘，正常退出也会保存；窗口尺寸/位置会恢复，并在支持的平台 clamp 到虚拟桌面范围内。
-- 数据目录：Windows `%APPDATA%\PikoViewer`；macOS `~/Library/Application Support/PikoViewer` 与 `~/Library/Caches/PikoViewer`；Linux `$XDG_CONFIG_HOME/PikoViewer`（默认 `~/.config`）与 `$XDG_CACHE_HOME/PikoViewer`（默认 `~/.cache`）。首次启动会自动迁移旧 `rImageViewer` 目录的数据。
+- 数据目录：Windows `%APPDATA%\PikoViewer`；macOS `~/Library/Application Support/PikoViewer` 与 `~/Library/Caches/PikoViewer`；Linux `$XDG_CONFIG_HOME/PikoViewer`（默认 `~/.config`）与 `$XDG_CACHE_HOME/PikoViewer`（默认 `~/.cache`）。首次启动会自动迁移旧 `rImageViewer` 目录的数据。便携模式下改为 `<exe 所在目录>/data` 与 `<exe 所在目录>/data/cache`。
 
 ## 构建与运行
 
@@ -116,7 +137,8 @@ src/
   decode.rs      缩略图/预览/全图解码、尺寸限制、SVG 渲染、EXIF
   thumbnail.rs   SQLite 缩略图缓存与解码 worker
   tile.rs        大图分块服务（概览 + 1024px LRU 瓦片）
-  config.rs      设置持久化（窗口、主题、视频、SMB 已保存路径）
+  config.rs      设置持久化（窗口、主题、视频、SMB 已保存路径、语言）
+  i18n.rs        运行时多语言、系统语言检测、自定义语言包
   platform.rs    回收站、剪贴板、壁纸、默认程序、虚拟桌面范围
   fs_scan.rs     异步扫描、搜索、排序
   media/         媒体扩展名识别、GIF、FFmpeg 视频、cpal 音频
@@ -124,6 +146,7 @@ src/
 assets/
   icons/         内嵌 SVG 界面图标
   branding/      PikoViewer logo 源文件、PNG 导出、ICO 与预览图
+locales/         内置界面语言数据（en.json）
 docs/            跨平台说明与历史设计文档
 scripts/         三方许可声明生成脚本
 ```
@@ -135,7 +158,7 @@ scripts/         三方许可声明生成脚本
 - 暂不支持 HEIC / AVIF / RAW。
 - 归档虚拟路径仍为字符串约定（`archive!/inner`），Unix 上文件名含 `!/` 时存在歧义。
 - SMB 已保存凭据以明文写入本机配置；暂不支持远程压缩包、远程递归搜索/自动监听；远程视频需先下载到缓存再播放。
-- 应用界面目前仅简体中文；macOS/Linux 运行时验证仍待完成。
+- 内置界面翻译覆盖简体中文与英文，其他语言需通过自定义语言包扩展；从右到左（RTL）排版支持不完整。macOS/Linux 运行时验证仍待完成。
 - Windows 可能对新编译的未签名可执行文件弹出 SmartScreen 提示。
 
 ## 调试

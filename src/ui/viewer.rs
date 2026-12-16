@@ -70,7 +70,7 @@ impl ImageBrowser {
                     }
                     self.full = None;
                     self.full_failed.insert(path, Instant::now());
-                    self.toast = Some(("无法解码这张图片".into(), Instant::now()));
+                    self.toast = Some((crate::i18n::t("无法解码这张图片"), Instant::now()));
                     ctx.request_repaint();
                 }
                 TileEvent::Tile {
@@ -284,9 +284,13 @@ impl ImageBrowser {
             let mut retry = false;
             ui.centered_and_justified(|ui| {
                 ui.vertical_centered(|ui| {
-                    ui.label(egui::RichText::new("无法解码 GIF").color(dark::TEXT_2));
+                    ui.label(
+                        egui::RichText::new(crate::i18n::t("无法解码 GIF")).color(dark::TEXT_2),
+                    );
                     ui.add_space(8.0);
-                    if Self::dark_button(ui, "重试", "重新解码").clicked() {
+                    if Self::dark_button(ui, crate::i18n::t("重试"), crate::i18n::t("重新解码"))
+                        .clicked()
+                    {
                         retry = true;
                     }
                 });
@@ -310,7 +314,7 @@ impl ImageBrowser {
                 ui.ctx().request_repaint();
             }
             ui.centered_and_justified(|ui| {
-                ui.label(egui::RichText::new("正在解码 GIF…").color(dark::TEXT_2));
+                ui.label(egui::RichText::new(crate::i18n::t("正在解码 GIF…")).color(dark::TEXT_2));
             });
             return;
         }
@@ -370,10 +374,12 @@ impl ImageBrowser {
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(
-                        egui::RichText::new(format!(
+                        egui::RichText::new(crate::i18n::tf(
                             "GIF {} 帧 · 缩放 {:.0}%",
-                            n,
-                            (self.last_fit * self.zoom * 100.0).max(1.0)
+                            &[
+                                &n.to_string(),
+                                &format!("{:.0}", (self.last_fit * self.zoom * 100.0).max(1.0)),
+                            ],
                         ))
                         .color(dark::TEXT_2),
                     );
@@ -425,7 +431,7 @@ impl ImageBrowser {
                 ui.ctx().request_repaint();
             }
             ui.centered_and_justified(|ui| {
-                ui.label(egui::RichText::new("正在打开视频…").color(dark::TEXT_2));
+                ui.label(egui::RichText::new(crate::i18n::t("正在打开视频…")).color(dark::TEXT_2));
             });
             return;
         }
@@ -435,10 +441,13 @@ impl ImageBrowser {
             ui.centered_and_justified(|ui| {
                 ui.vertical_centered(|ui| {
                     ui.label(
-                        egui::RichText::new(format!("无法打开视频：{}", err)).color(dark::TEXT_2),
+                        egui::RichText::new(crate::i18n::tf("无法打开视频：{}", &[&err]))
+                            .color(dark::TEXT_2),
                     );
                     ui.add_space(8.0);
-                    if Self::dark_button(ui, "重试", "重新打开视频").clicked() {
+                    if Self::dark_button(ui, crate::i18n::t("重试"), crate::i18n::t("重新打开视频"))
+                        .clicked()
+                    {
                         retry = true;
                     }
                 });
@@ -463,7 +472,9 @@ impl ImageBrowser {
             }
             _ => {
                 ui.centered_and_justified(|ui| {
-                    ui.label(egui::RichText::new("正在打开视频…").color(dark::TEXT_2));
+                    ui.label(
+                        egui::RichText::new(crate::i18n::t("正在打开视频…")).color(dark::TEXT_2),
+                    );
                 });
                 return;
             }
@@ -495,7 +506,11 @@ impl ImageBrowser {
                     ui.horizontal(|ui| {
                         let btn = ui.add_sized(
                             [56.0, 24.0],
-                            egui::Button::new(if playing { "暂停" } else { "播放" }),
+                            egui::Button::new(if playing {
+                                crate::i18n::t("暂停")
+                            } else {
+                                crate::i18n::t("播放")
+                            }),
                         );
                         if btn.clicked() {
                             let v = self.video.as_mut().unwrap();
@@ -536,7 +551,11 @@ impl ImageBrowser {
                         if ui
                             .add_sized(
                                 [mute_w, 24.0],
-                                egui::Button::new(if muted { "取消静音" } else { "静音" }),
+                                egui::Button::new(if muted {
+                                    crate::i18n::t("取消静音")
+                                } else {
+                                    crate::i18n::t("静音")
+                                }),
                             )
                             .clicked()
                         {
@@ -624,7 +643,13 @@ impl ImageBrowser {
         ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
     }
 
-    pub(crate) fn dark_button(ui: &mut egui::Ui, text: &str, tip: &str) -> egui::Response {
+    pub(crate) fn dark_button(
+        ui: &mut egui::Ui,
+        text: impl Into<String>,
+        tip: impl Into<String>,
+    ) -> egui::Response {
+        let text = text.into();
+        let tip = tip.into();
         ui.add(
             egui::Button::new(egui::RichText::new(text).color(dark::TEXT).size(12.0))
                 .fill(dark::PANEL_2)
@@ -669,14 +694,16 @@ impl ImageBrowser {
         let slideshow = self.slideshow_last.is_some();
         let zoom_pct = self.last_fit * self.zoom;
         ui.horizontal(|ui| {
-            if Self::dark_button(ui, "返回", "返回图库 (Esc)").clicked() {
+            if Self::dark_button(ui, crate::i18n::t("返回"), crate::i18n::t("返回图库 (Esc)"))
+                .clicked()
+            {
                 self.close_viewer(&ctx);
             }
             ui.separator();
-            if Self::dark_button(ui, "<", "上一张 (←)").clicked() {
+            if Self::dark_button(ui, "<", crate::i18n::t("上一张 (←)")).clicked() {
                 self.next_image(-1);
             }
-            if Self::dark_button(ui, ">", "下一张 (→)").clicked() {
+            if Self::dark_button(ui, ">", crate::i18n::t("下一张 (→)")).clicked() {
                 self.next_image(1);
             }
             ui.add(
@@ -701,7 +728,7 @@ impl ImageBrowser {
                 );
             }
             ui.separator();
-            if Self::dark_button(ui, "−", "缩小 (-)").clicked() {
+            if Self::dark_button(ui, "−", crate::i18n::t("缩小 (-)")).clicked() {
                 self.zoom /= 1.25;
             }
             ui.label(
@@ -709,27 +736,37 @@ impl ImageBrowser {
                     .color(dark::TEXT)
                     .size(12.0),
             );
-            if Self::dark_button(ui, "+", "放大 (+)").clicked() {
+            if Self::dark_button(ui, "+", crate::i18n::t("放大 (+)")).clicked() {
                 self.zoom *= 1.25;
             }
-            if Self::dark_button(ui, "适应", "适应窗口 (0)").clicked() {
+            if Self::dark_button(ui, crate::i18n::t("适应"), crate::i18n::t("适应窗口 (0)"))
+                .clicked()
+            {
                 self.zoom = 1.0;
                 self.pan = Vec2::ZERO;
             }
-            if Self::dark_button(ui, "1:1", "原始像素 (1)").clicked() {
+            if Self::dark_button(ui, "1:1", crate::i18n::t("原始像素 (1)")).clicked() {
                 self.zoom = 1.0 / self.last_fit.max(0.001);
                 self.pan = Vec2::ZERO;
             }
-            if Self::dark_button(ui, "旋转", "顺时针旋转 (R)").clicked() {
+            if Self::dark_button(ui, crate::i18n::t("旋转"), crate::i18n::t("顺时针旋转 (R)"))
+                .clicked()
+            {
                 self.rotation = (self.rotation + 1) % 4;
             }
-            if Self::dark_button(ui, "翻转", "水平翻转 (H)").clicked() {
+            if Self::dark_button(ui, crate::i18n::t("翻转"), crate::i18n::t("水平翻转 (H)"))
+                .clicked()
+            {
                 self.flip_h = !self.flip_h;
             }
             if Self::dark_button(
                 ui,
-                if slideshow { "暂停" } else { "幻灯片" },
-                "幻灯片 (空格)",
+                if slideshow {
+                    crate::i18n::t("暂停")
+                } else {
+                    crate::i18n::t("幻灯片")
+                },
+                crate::i18n::t("幻灯片 (空格)"),
             )
             .clicked()
             {
@@ -739,7 +776,13 @@ impl ImageBrowser {
                     Some(Instant::now())
                 };
             }
-            if Self::dark_button(ui, "信息", "EXIF / 文件信息 (I)").clicked() {
+            if Self::dark_button(
+                ui,
+                crate::i18n::t("信息"),
+                crate::i18n::t("EXIF / 文件信息 (I)"),
+            )
+            .clicked()
+            {
                 self.show_info = !self.show_info;
             }
         });
@@ -1007,7 +1050,7 @@ impl ImageBrowser {
             painter.text(
                 avail.center() - Vec2::new(0.0, 18.0),
                 Align2::CENTER_CENTER,
-                "无法解码这张图片",
+                crate::i18n::t("无法解码这张图片"),
                 FontId::proportional(15.0),
                 dark::TEXT_2,
             );
@@ -1017,10 +1060,14 @@ impl ImageBrowser {
             );
             let btn = ui.put(
                 btn_rect,
-                egui::Button::new(egui::RichText::new("重试").color(dark::TEXT).size(12.0))
-                    .fill(dark::PANEL_2)
-                    .stroke(egui::Stroke::new(1.0, dark::BORDER))
-                    .corner_radius(8),
+                egui::Button::new(
+                    egui::RichText::new(crate::i18n::t("重试"))
+                        .color(dark::TEXT)
+                        .size(12.0),
+                )
+                .fill(dark::PANEL_2)
+                .stroke(egui::Stroke::new(1.0, dark::BORDER))
+                .corner_radius(8),
             );
             if btn.clicked() {
                 self.full_failed.remove(path);
@@ -1034,7 +1081,7 @@ impl ImageBrowser {
             painter.text(
                 avail.center(),
                 Align2::CENTER_CENTER,
-                "正在加载…",
+                crate::i18n::t("正在加载…"),
                 FontId::proportional(15.0),
                 dark::TEXT_2,
             );
@@ -1118,7 +1165,7 @@ impl ImageBrowser {
                             painter.text(
                                 img_rect.center(),
                                 Align2::CENTER_CENTER,
-                                "失败",
+                                crate::i18n::t("失败"),
                                 FontId::proportional(11.0),
                                 dark::TEXT_MUTED,
                             );
