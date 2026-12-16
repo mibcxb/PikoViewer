@@ -49,6 +49,9 @@ impl ImageBrowser {
             .id_salt("settings_scroll")
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                // Give unchecked checkboxes a visible outline on the white cards.
+                ui.visuals_mut().widgets.inactive.bg_stroke =
+                    egui::Stroke::new(1.0, pal().border_strong);
                 let avail = ui.available_width();
                 let side = ((avail - 760.0) / 2.0).max(16.0);
                 ui.add_space(18.0);

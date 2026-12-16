@@ -187,8 +187,12 @@ pub(crate) fn install_theme(ctx: &egui::Context) {
     v.panel_fill = bg;
     v.faint_bg_color = p.surface_2;
     v.extreme_bg_color = white;
-    v.selection.bg_fill = accent;
-    v.selection.stroke = egui::Stroke::new(1.0_f32, p.accent_hover);
+    // `selection.stroke` is the foreground color of selected text and
+    // selected `selectable_label` widgets, so it must contrast with the
+    // selection fill (a blue stroke on blue fill made selected options
+    // unreadable). Use the deeper accent for the fill as well.
+    v.selection.bg_fill = p.accent_hover;
+    v.selection.stroke = egui::Stroke::new(1.0_f32, Color32::WHITE);
     v.hyperlink_color = p.accent_text;
 
     let w = |state: &mut egui::style::WidgetVisuals| {
