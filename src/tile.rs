@@ -166,91 +166,135 @@ struct TileDoc {
 fn tile_worker(cmd_rx: Receiver<TileCmd>, ev_tx: Sender<TileEvent>, archive: ArchiveService) {
     let mut doc: Option<TileDoc> = None;
     while let Ok(cmd) = cmd_rx.recv() {
-        match cmd {
-            TileCmd::Close => {
-                doc = None;
-            }
-            TileCmd::Open { path, request_id } => {
-                doc = None;
-                let Some(img) = decode::load_image_from_path(&path, &archive) else {
-                    let _ = ev_tx.send(TileEvent::Failed { path, request_id });
-                    continue;
-                };
-                let (w, h) = (img.width(), img.height());
-                if w == 0 || h == 0 {
-                    let _ = ev_tx.send(TileEvent::Failed { path, request_id });
-                    continue;
-                }
-                let tiled = is_large_image(w, h);
-                let (ow, oh) = if tiled { overview_dims(w, h) } else { (w, h) };
-                let overview = if tiled {
-                    let ov = img.resize(ow, oh, FilterType::Triangle).to_rgba8();
-                    ColorImage::from_rgba_unmultiplied([ow as usize, oh as usize], ov.as_raw())
-                } else {
-                    let ov = img.to_rgba8();
-                    ColorImage::from_rgba_unmultiplied([ow as usize, oh as usize], ov.as_raw())
-                };
-                if tiled {
-                    let rgba = img.into_rgba8();
-                    doc = Some(TileDoc {
-                        path: path.clone(),
-                        request_id,
-                        width: w as usize,
-                        height: h as usize,
-                        rgba,
-                    });
-                }
-                let _ = ev_tx.send(TileEvent::Opened {
-                    path,
-                    request_id,
-                    width: w as usize,
-                    height: h as usize,
-                    tiled,
-                    overview_scale: ow as f32 / w as f32,
-                    overview,
-                });
-            }
+        let failure = match &cmd {
+            TileCmd::Open { path, request_id } => Some(TileEvent::Failed {
+                path: path.clone(),
+                request_id: *request_id,
+            }),
             TileCmd::RequestTile {
                 path,
                 request_id,
                 col,
                 row,
-            } => {
-                let Some(d) = &doc else { continue };
-                if d.path != path || d.request_id != request_id {
-                    continue;
-                }
-                let (x0, y0, x1, y1) = tile_bounds(col, row, d.width, d.height);
-                if x1 <= x0 || y1 <= y0 {
-                    let _ = ev_tx.send(TileEvent::Tile {
-                        path,
-                        request_id,
-                        col,
-                        row,
-                        img: Err(DecodeError::Decode),
-                    });
-                    continue;
-                }
-                let crop = image::imageops::crop_imm(
-                    &d.rgba,
-                    x0 as u32,
-                    y0 as u32,
-                    (x1 - x0) as u32,
-                    (y1 - y0) as u32,
-                )
-                .to_image();
-                let ci = ColorImage::from_rgba_unmultiplied(
-                    [crop.width() as usize, crop.height() as usize],
-                    crop.as_raw(),
-                );
-                let _ = ev_tx.send(TileEvent::Tile {
-                    path,
-                    request_id,
-                    col,
-                    row,
-                    img: Ok(ci),
+            } => Some(TileEvent::Tile {
+                path: path.clone(),
+                request_id: *request_id,
+                col: *col,
+                row: *row,
+                img: Err(DecodeError::Decode),
+            }),
+            TileCmd::Close => None,
+        };
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            process_tile_cmd(&cmd, &mut doc, &ev_tx, &archive)
+        }));
+        if let Err(p) = result {
+            let msg = crate::panic_message(p.as_ref());
+            crate::dbg_log(&format!("DBG tile worker panic: {}", msg));
+            if let Some(ev) = failure {
+                let _ = ev_tx.send(ev);
+            }
+        }
+    }
+}
+
+fn process_tile_cmd(
+    cmd: &TileCmd,
+    doc: &mut Option<TileDoc>,
+    ev_tx: &Sender<TileEvent>,
+    archive: &ArchiveService,
+) {
+    match cmd {
+        TileCmd::Close => {
+            *doc = None;
+        }
+        TileCmd::Open { path, request_id } => {
+            *doc = None;
+            let Some(img) = decode::load_image_from_path(path, archive) else {
+                let _ = ev_tx.send(TileEvent::Failed {
+                    path: path.clone(),
+                    request_id: *request_id,
+                });
+                return;
+            };
+            let (w, h) = (img.width(), img.height());
+            if w == 0 || h == 0 {
+                let _ = ev_tx.send(TileEvent::Failed {
+                    path: path.clone(),
+                    request_id: *request_id,
+                });
+                return;
+            }
+            let tiled = is_large_image(w, h);
+            let (ow, oh) = if tiled { overview_dims(w, h) } else { (w, h) };
+            let overview = if tiled {
+                let ov = img.resize(ow, oh, FilterType::Triangle).to_rgba8();
+                ColorImage::from_rgba_unmultiplied([ow as usize, oh as usize], ov.as_raw())
+            } else {
+                let ov = img.to_rgba8();
+                ColorImage::from_rgba_unmultiplied([ow as usize, oh as usize], ov.as_raw())
+            };
+            if tiled {
+                let rgba = img.into_rgba8();
+                *doc = Some(TileDoc {
+                    path: path.clone(),
+                    request_id: *request_id,
+                    width: w as usize,
+                    height: h as usize,
+                    rgba,
                 });
             }
+            let _ = ev_tx.send(TileEvent::Opened {
+                path: path.clone(),
+                request_id: *request_id,
+                width: w as usize,
+                height: h as usize,
+                tiled,
+                overview_scale: ow as f32 / w as f32,
+                overview,
+            });
+        }
+        TileCmd::RequestTile {
+            path,
+            request_id,
+            col,
+            row,
+        } => {
+            let Some(d) = doc.as_ref() else { return };
+            if &d.path != path || d.request_id != *request_id {
+                return;
+            }
+            let (col, row) = (*col, *row);
+            let (x0, y0, x1, y1) = tile_bounds(col, row, d.width, d.height);
+            if x1 <= x0 || y1 <= y0 {
+                let _ = ev_tx.send(TileEvent::Tile {
+                    path: path.clone(),
+                    request_id: *request_id,
+                    col,
+                    row,
+                    img: Err(DecodeError::Decode),
+                });
+                return;
+            }
+            let crop = image::imageops::crop_imm(
+                &d.rgba,
+                x0 as u32,
+                y0 as u32,
+                (x1 - x0) as u32,
+                (y1 - y0) as u32,
+            )
+            .to_image();
+            let ci = ColorImage::from_rgba_unmultiplied(
+                [crop.width() as usize, crop.height() as usize],
+                crop.as_raw(),
+            );
+            let _ = ev_tx.send(TileEvent::Tile {
+                path: path.clone(),
+                request_id: *request_id,
+                col,
+                row,
+                img: Ok(ci),
+            });
         }
     }
 }

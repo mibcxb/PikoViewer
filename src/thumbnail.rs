@@ -341,6 +341,24 @@ pub(crate) fn spawn_workers(
             .name("img-worker".into())
             .spawn(move || {
                 while let Ok(work) = req.recv() {
+                    let failure = match &work {
+                        Work::Thumb {
+                            path,
+                            request_id,
+                            generation,
+                            ..
+                        } => WorkResult::Thumb {
+                            path: path.clone(),
+                            request_id: *request_id,
+                            generation: *generation,
+                            img: Err(DecodeError::Decode),
+                        },
+                        Work::Gif { path, request_id } => WorkResult::Gif {
+                            path: path.clone(),
+                            request_id: *request_id,
+                            frames: Err(DecodeError::Decode),
+                        },
+                    };
                     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match work {
                         Work::Thumb {
                             path,
@@ -375,12 +393,9 @@ pub(crate) fn spawn_workers(
                             let _ = res.send(result);
                         }
                         Err(p) => {
-                            let msg = p
-                                .downcast_ref::<&str>()
-                                .map(|s| s.to_string())
-                                .or_else(|| p.downcast_ref::<String>().cloned())
-                                .unwrap_or_else(|| "unknown panic".to_string());
+                            let msg = crate::panic_message(p.as_ref());
                             crate::dbg_log(&format!("DBG worker panic: {}", msg));
+                            let _ = res.send(failure);
                         }
                     }
                 }
@@ -399,10 +414,10 @@ pub(crate) fn spawn_preview_worker(
         .spawn(move || {
             while let Ok((path, request_id)) = req.recv() {
                 let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    (path.clone(), decode_preview(&path, &archive))
+                    decode_preview(&path, &archive)
                 }));
                 match r {
-                    Ok((path, img)) => {
+                    Ok(img) => {
                         let _ = res.send(WorkResult::Preview {
                             path,
                             request_id,
@@ -410,12 +425,13 @@ pub(crate) fn spawn_preview_worker(
                         });
                     }
                     Err(p) => {
-                        let msg = p
-                            .downcast_ref::<&str>()
-                            .map(|s| s.to_string())
-                            .or_else(|| p.downcast_ref::<String>().cloned())
-                            .unwrap_or_else(|| "unknown panic".to_string());
+                        let msg = crate::panic_message(p.as_ref());
                         crate::dbg_log(&format!("DBG preview panic: {}", msg));
+                        let _ = res.send(WorkResult::Preview {
+                            path,
+                            request_id,
+                            img: Err(DecodeError::Decode),
+                        });
                     }
                 }
             }

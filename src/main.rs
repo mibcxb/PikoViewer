@@ -82,6 +82,14 @@ fn dbg_fmt(args: std::fmt::Arguments) {
     }
 }
 
+pub(crate) fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
+    payload
+        .downcast_ref::<&str>()
+        .map(|s| s.to_string())
+        .or_else(|| payload.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "unknown panic".to_string())
+}
+
 struct Smoke {
     path: PathBuf,
     scale: f32,
@@ -130,6 +138,7 @@ struct ImageBrowser {
     gif_failed: HashSet<PathBuf>,
     previews: HashMap<PathBuf, TextureHandle>,
     preview_pending: HashMap<PathBuf, u64>,
+    preview_failed: HashMap<PathBuf, (u64, u64)>,
     gif: Option<GifAnim>,
     gif_path: Option<PathBuf>,
     gif_pending: HashMap<PathBuf, u64>,
@@ -287,6 +296,7 @@ impl ImageBrowser {
             gif_failed: HashSet::new(),
             previews: HashMap::new(),
             preview_pending: HashMap::new(),
+            preview_failed: HashMap::new(),
             gif: None,
             gif_path: None,
             gif_pending: HashMap::new(),
@@ -371,6 +381,7 @@ impl ImageBrowser {
         self.full_failed.clear();
         self.tile_tx.close();
         self.preview_pending.clear();
+        self.preview_failed.clear();
         self.previews.clear();
         self.preview_order.clear();
         self.reset_gif();
@@ -533,6 +544,7 @@ impl ImageBrowser {
         self.thumb_failed.remove(path);
         self.thumb_pending.remove(path);
         self.previews.remove(path);
+        self.preview_failed.remove(path);
         if let Some(db) = &self._db {
             db.delete_path(&thumbnail::path_key(path));
         }
@@ -652,6 +664,7 @@ impl ImageBrowser {
                         let (mtime, size) = Self::thumb_stamp(&path);
                         self.thumb_failed
                             .insert(path, (Instant::now(), mtime, size));
+                        ctx.request_repaint();
                     }
                 }
             }
@@ -667,21 +680,28 @@ impl ImageBrowser {
                 if !current {
                     return;
                 }
-                if let Ok(ci) = img {
-                    if self.previews.len() >= 16
-                        && let Some(old) = self.preview_order.pop_front()
-                    {
-                        self.previews.remove(&old);
+                match img {
+                    Ok(ci) => {
+                        self.preview_failed.remove(&path);
+                        if self.previews.len() >= 16
+                            && let Some(old) = self.preview_order.pop_front()
+                        {
+                            self.previews.remove(&old);
+                        }
+                        let tex = ctx.load_texture(
+                            format!("prev:{}", path.to_string_lossy()),
+                            ci,
+                            TextureOptions::LINEAR,
+                        );
+                        self.previews.insert(path.clone(), tex);
+                        self.preview_order.push_back(path);
                     }
-                    let tex = ctx.load_texture(
-                        format!("prev:{}", path.to_string_lossy()),
-                        ci,
-                        TextureOptions::LINEAR,
-                    );
-                    self.previews.insert(path.clone(), tex);
-                    self.preview_order.push_back(path);
-                    ctx.request_repaint();
+                    Err(_) => {
+                        let stamp = Self::thumb_stamp(&path);
+                        self.preview_failed.insert(path, stamp);
+                    }
                 }
+                ctx.request_repaint();
             }
             WorkResult::Gif {
                 path,
@@ -713,6 +733,7 @@ impl ImageBrowser {
                         self.gif_path = None;
                         self.gif_failed.insert(path);
                         self.toast = Some((e.message().to_string(), Instant::now()));
+                        ctx.request_repaint();
                     }
                 }
             }

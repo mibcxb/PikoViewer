@@ -806,7 +806,18 @@ impl ImageBrowser {
                         pal().text_muted,
                     );
                 } else {
-                    if !is_video_ext(sel) && !self.preview_pending.contains_key(sel) {
+                    let stamp = Self::thumb_stamp(sel);
+                    let failed = match self.preview_failed.get(sel).copied() {
+                        Some(old) if old == stamp => true,
+                        Some(_) => {
+                            self.preview_failed.remove(sel);
+                            false
+                        }
+                        None => false,
+                    };
+                    let video_thumb_failed =
+                        is_video_ext(sel) && self.thumb_failed.contains_key(sel);
+                    if !is_video_ext(sel) && !failed && !self.preview_pending.contains_key(sel) {
                         let id = self.next_id();
                         self.preview_pending.insert(sel.clone(), id);
                         let _ = self.prev_tx.send((sel.clone(), id));
@@ -815,7 +826,11 @@ impl ImageBrowser {
                     painter.text(
                         rect.center(),
                         Align2::CENTER_CENTER,
-                        "正在加载…",
+                        if failed || video_thumb_failed {
+                            "无法预览"
+                        } else {
+                            "正在加载…"
+                        },
                         FontId::proportional(12.0),
                         pal().text_muted,
                     );
