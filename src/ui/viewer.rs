@@ -223,7 +223,7 @@ impl ImageBrowser {
 
     pub(crate) fn draw_canvas_tex(
         &mut self,
-        ui: &egui::Ui,
+        ui: &mut egui::Ui,
         avail: egui::Rect,
         tex: egui::TextureId,
         w: usize,
@@ -231,27 +231,44 @@ impl ImageBrowser {
     ) {
         let w = w.max(1) as f32;
         let h = h.max(1) as f32;
+        let rot_swap = self.rotation % 2 == 1;
+        let (ew, eh) = if rot_swap { (h, w) } else { (w, h) };
         let pad = 8.0;
-        let base = ((avail.width() - pad * 2.0) / w)
-            .min((avail.height() - pad * 2.0) / h)
+        let base = ((avail.width() - pad * 2.0) / ew)
+            .min((avail.height() - pad * 2.0) / eh)
             .clamp(0.001, 1.0);
         self.last_fit = base;
         let scale = (base * self.zoom).max(0.001);
-        let rw = w * scale;
-        let rh = h * scale;
+        let rw = ew * scale;
+        let rh = eh * scale;
         let max_x = ((rw - avail.width()) / 2.0).max(0.0);
         let max_y = ((rh - avail.height()) / 2.0).max(0.0);
         self.pan.x = self.pan.x.clamp(-max_x, max_x);
         self.pan.y = self.pan.y.clamp(-max_y, max_y);
         let center = avail.center() + self.pan;
-        let img_rect = egui::Rect::from_center_size(center, Vec2::new(rw, rh));
-        let painter = ui.painter_at(avail);
-        painter.image(
-            tex,
-            img_rect,
-            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-            Color32::WHITE,
-        );
+        let size = Vec2::new(w * scale, h * scale);
+        let img_rect = egui::Rect::from_center_size(center, size);
+        let uv = if self.flip_h || self.flip_v {
+            egui::Rect::from_min_max(
+                egui::pos2(
+                    if self.flip_h { 1.0 } else { 0.0 },
+                    if self.flip_v { 1.0 } else { 0.0 },
+                ),
+                egui::pos2(
+                    if self.flip_h { 0.0 } else { 1.0 },
+                    if self.flip_v { 0.0 } else { 1.0 },
+                ),
+            )
+        } else {
+            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0))
+        };
+        let angle = self.rotation as f32 * std::f32::consts::FRAC_PI_2;
+        ui.scope_builder(egui::UiBuilder::new().max_rect(avail), |ui| {
+            egui::Image::new(egui::load::SizedTexture::new(tex, size))
+                .uv(uv)
+                .rotate(angle, Vec2::splat(0.5))
+                .paint_at(ui, img_rect);
+        });
     }
 
     pub(crate) fn play_gif(&mut self, ui: &mut egui::Ui, path: &Path) {
@@ -309,16 +326,16 @@ impl ImageBrowser {
                     break;
                 }
             }
-            let ci = anim.frames[anim.idx].1.clone();
             let next = anim.frames[anim.idx].0;
             let idx = anim.idx;
             let id = if let Some(tex) = &mut anim.tex {
                 if anim.drawn_idx != Some(idx) {
-                    tex.set(ci, TextureOptions::LINEAR);
+                    tex.set(anim.frames[idx].1.clone(), TextureOptions::LINEAR);
                     anim.drawn_idx = Some(idx);
                 }
                 tex.id()
             } else {
+                let ci = anim.frames[idx].1.clone();
                 let tex = ui
                     .ctx()
                     .load_texture("gif-frame", ci, TextureOptions::LINEAR);
