@@ -135,6 +135,7 @@ def main() -> int:
         images, tar_dir = make_fixtures(out_dir)
         scenarios = [
             ("browse", [], images, out_dir / "smoke_browse.png"),
+            ("single_image", ["--smoke-single"], images, out_dir / "smoke_single.png"),
             ("tar_archive", ["--smoke-archive"], tar_dir, out_dir / "smoke_archive.png"),
             (
                 "settings_smb",
