@@ -47,7 +47,8 @@
 - 已连接 / 已保存路径管理：连接、断开、删除（删除已连接路径会先断开）。
 - 远程浏览：目录树懒加载、排序、缩略图、预览面板、全图/分块查看、旋转/翻转、EXIF/尺寸信息、GIF 播放、复制图片/路径。
 - 远程视频按需下载到本地缓存后交给 FFmpeg 播放。
-- 限制：暂不支持直接浏览远程压缩包；远程目录不启用递归搜索与 mtime 自动监听；已保存连接凭据以明文写入本机 `settings.json`（界面中有提示）。
+- 已保存密码通过 `keyring` 写入系统凭据库（Windows 凭据管理器 / macOS 钥匙串 / Linux Secret Service），`settings.json` 仅保存 `password_saved` 标记；删除已保存路径时会同时删除对应密码。旧版 `settings.json` 中的明文密码会在启动时自动迁移到系统凭据库。
+- 限制：暂不支持直接浏览远程压缩包；远程目录不启用递归搜索与 mtime 自动监听；系统凭据库与当前用户/机器绑定，便携目录复制到其他机器后需重新输入密码。
 
 ### 多语言与便携模式
 
@@ -132,6 +133,7 @@ src/
   main.rs        入口、UI 编排与 worker 调度
   paths.rs       压缩包虚拟路径、本地/SMB 统一文件接口、应用数据目录与迁移
   smb.rs         SMB/Samba 客户端（smb2）、连接/根路径管理与远程缓存
+  secrets.rs     已保存 SMB 密码的系统凭据库封装
   model.rs       排序/网格类型与 worker 消息
   archive.rs     zip/7z 读取与目录列举
   decode.rs      缩略图/预览/全图解码、尺寸限制、SVG 渲染、EXIF
@@ -157,7 +159,7 @@ scripts/         三方许可声明生成脚本
 - 7z 固实块目前仅缓存最近解码的一个条目，其他条目仍从块首解压。
 - 暂不支持 HEIC / AVIF / RAW。
 - 归档虚拟路径仍为字符串约定（`archive!/inner`），Unix 上文件名含 `!/` 时存在歧义。
-- SMB 已保存凭据以明文写入本机配置；暂不支持远程压缩包、远程递归搜索/自动监听；远程视频需先下载到缓存再播放。
+- SMB 暂不支持远程压缩包、远程递归搜索/自动监听；远程视频需先下载到缓存再播放。Linux 缺少 Secret Service 守护进程（如部分精简窗口管理器）时无法保存 SMB 密码。
 - 内置界面翻译覆盖简体中文与英文，其他语言需通过自定义语言包扩展；从右到左（RTL）排版支持不完整。macOS/Linux 运行时验证仍待完成。
 - Windows 可能对新编译的未签名可执行文件弹出 SmartScreen 提示。
 
@@ -172,7 +174,7 @@ PikoViewer 采用 **Apache License 2.0** 开源（见 [LICENSE](LICENSE) 与 [NO
 
 第三方 Rust crate 清单见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)，完整的许可与声明原文汇总在 [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt)。
 
-- `THIRD_PARTY_NOTICES.md` 覆盖 `Cargo.lock` 解析出的全部 **539** 个三方包（包括构建、开发及跨平台依赖），列出声明的许可与 PikoViewer 选择的许可。
+- `THIRD_PARTY_NOTICES.md` 覆盖 `Cargo.lock` 解析出的全部 **557** 个三方包（包括构建、开发及跨平台依赖），列出声明的许可与 PikoViewer 选择的许可。
 - 对于提供多个许可选项（`OR`）的 crate，PikoViewer 选择宽松许可（MIT / Apache-2.0 / BSD / BSL / ISC / Zlib），不选择 GPL/LGPL 选项。
 - 内嵌的 `epaint_default_fonts` 字体保留 OFL-1.1 与 Ubuntu Font Licence 声明；其他额外 notice 文件（如 `cfg_aliases`、`crossbeam-channel`、`normpath`）均包含在许可文本汇总中。
 - **FFmpeg / ffprobe** 是可选外部程序，不随应用打包也不链接进二进制，由用户按自身许可单独安装。

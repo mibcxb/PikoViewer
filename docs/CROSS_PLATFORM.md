@@ -30,7 +30,7 @@
 - **中文文件名/路径**：macOS/Linux 使用 UTF-8 系统路径；ZIP 旧式文件名已用 `encoding_rs` 统一解码。
 - **便携模式**：在可执行文件同目录放置 `portable.flag` 后，配置、缩略图/SMB 缓存与语言包统一保存到该目录下的 `data/`（缓存位于 `data/cache/`），不写注册表；三大平台行为一致。
 - **多语言**：内置简体中文与 English；自定义语言包放在 `<数据目录>/lang/*.json`（便携模式对应 `<exe>/data/lang/`）。egui 对 RTL 文本支持有限。
-- **SMB/Samba**：使用纯 Rust `smb2` + `tokio`，无系统 SMB 库/FFI 依赖，三平台一致；支持多条共享/子目录路径，每条作为目录树根节点；需要目标主机 TCP 445（或主机字段显式指定端口）可达。SMB 远程视频播放需系统 FFmpeg，并将视频下载到应用缓存目录（Windows `%LOCALAPPDATA%` 不在使用，统一为 `%APPDATA%\PikoViewer` 缓存；macOS `~/Library/Caches/PikoViewer`；Linux `$XDG_CACHE_HOME/PikoViewer`）。已保存连接凭据以明文写入本机 `settings.json`。
+- **SMB/Samba**：使用纯 Rust `smb2` + `tokio`，无系统 SMB 库/FFI 依赖，三平台一致；支持多条共享/子目录路径，每条作为目录树根节点；需要目标主机 TCP 445（或主机字段显式指定端口）可达。SMB 远程视频播放需系统 FFmpeg，并将视频下载到应用缓存目录（Windows `%LOCALAPPDATA%` 不在使用，统一为 `%APPDATA%\PikoViewer` 缓存；macOS `~/Library/Caches/PikoViewer`；Linux `$XDG_CACHE_HOME/PikoViewer`）。已保存 SMB 密码通过 `keyring` 存入系统凭据库（Windows Credential Manager / macOS Keychain / Linux Secret Service），`settings.json` 不保存明文密码；Linux 无 Secret Service 守护进程时保存密码会失败并给出提示。
 
 ## 3. 各平台构建依赖
 

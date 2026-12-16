@@ -35,8 +35,14 @@ pub(crate) struct SmbConnection {
     pub domain: String,
     #[serde(default)]
     pub username: String,
-    #[serde(default)]
+    /// Runtime-only password; legacy plaintext values can still be read from
+    /// old settings.json files and are migrated to the OS credential store.
+    #[serde(default, skip_serializing)]
     pub password: String,
+    /// True when a password for this connection is stored in the OS
+    /// credential store.
+    #[serde(default)]
+    pub password_saved: bool,
     #[serde(default)]
     pub guest: bool,
 }
@@ -64,6 +70,7 @@ impl SmbConnection {
             domain: self.domain.trim().to_string(),
             username: self.username.trim().to_string(),
             password: self.password.clone(),
+            password_saved: self.password_saved,
             guest: self.guest,
         }
     }
@@ -114,6 +121,25 @@ impl SmbConnection {
             return Err(crate::i18n::t("路径格式不正确"));
         }
         Ok(())
+    }
+
+    /// Return a copy safe to persist in `settings.json` after moving any
+    /// in-memory password into the OS credential store.
+    pub(crate) fn with_persisted_credentials(&self) -> Result<Self, String> {
+        let mut c = self.normalized();
+        if c.guest {
+            c.username.clear();
+            c.password.clear();
+            c.domain.clear();
+            c.password_saved = false;
+            return Ok(c);
+        }
+        if !c.password.is_empty() {
+            crate::secrets::save_password(&c.key(), &c.password)?;
+            c.password.clear();
+            c.password_saved = true;
+        }
+        Ok(c)
     }
 
     /// Credentials passed to the SMB client; guest mode uses the named Guest
@@ -431,7 +457,17 @@ fn friendly_error(e: impl std::fmt::Display) -> String {
 /// Connect one SMB path root and keep the session alive for browsing.
 pub(crate) fn connect(conn: &SmbConnection) -> Result<(), String> {
     conn.validate()?;
-    let c = conn.normalized();
+    let mut c = conn.normalized();
+    if !c.guest && c.password.is_empty() && c.password_saved {
+        match crate::secrets::load_password(&c.key()) {
+            Some(password) => c.password = password,
+            None => {
+                return Err(crate::i18n::t(
+                    "系统凭据库中未找到该连接的密码，请重新添加路径",
+                ));
+            }
+        }
+    }
     let key = c.key();
     {
         let mgr = manager();
@@ -491,6 +527,11 @@ pub(crate) fn disconnect(conn: &SmbConnection) {
     }
     // Drop cached metadata/bytes because saved credentials or share content may change.
     clear_caches();
+}
+
+/// Remove a saved connection's password from the OS credential store.
+pub(crate) fn forget_saved_password(conn: &SmbConnection) {
+    crate::secrets::delete_password(&conn.key());
 }
 
 pub(crate) fn is_connected_path(conn: &SmbConnection) -> bool {
@@ -779,6 +820,7 @@ mod tests {
             domain: "WORKGROUP".into(),
             username: "alice".into(),
             password: "secret".into(),
+            password_saved: false,
             guest: false,
         };
         let n = c.normalized();
@@ -841,6 +883,35 @@ mod tests {
         let err = connect(&c).unwrap_err();
         assert!(!err.is_empty());
         assert!(!is_connected_path(&c));
+    }
+
+    #[test]
+    fn persisted_connection_strips_guest_and_empty_credentials() {
+        let guest = SmbConnection {
+            host: "nas".into(),
+            share: "photos".into(),
+            domain: "WORKGROUP".into(),
+            username: "alice".into(),
+            password: "secret".into(),
+            password_saved: true,
+            guest: true,
+            ..Default::default()
+        };
+        let stored = guest.with_persisted_credentials().unwrap();
+        assert!(stored.username.is_empty());
+        assert!(stored.domain.is_empty());
+        assert!(stored.password.is_empty());
+        assert!(!stored.password_saved);
+
+        let empty = SmbConnection {
+            host: "nas".into(),
+            share: "photos".into(),
+            username: "alice".into(),
+            ..Default::default()
+        };
+        let stored = empty.with_persisted_credentials().unwrap();
+        assert!(stored.password.is_empty());
+        assert!(!stored.password_saved);
     }
 
     #[test]

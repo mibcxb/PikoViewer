@@ -97,7 +97,32 @@ pub(crate) fn load() -> Settings {
     let Ok(text) = fs::read_to_string(&path) else {
         return Settings::default();
     };
-    serde_json::from_str(&text).unwrap_or_default()
+    let mut settings: Settings = serde_json::from_str(&text).unwrap_or_default();
+    if migrate_legacy_smb_passwords(&mut settings) {
+        save(&settings);
+    }
+    settings
+}
+
+/// Move plaintext passwords from legacy `settings.json` files into the OS
+/// credential store. Returns whether settings need to be written back.
+fn migrate_legacy_smb_passwords(settings: &mut Settings) -> bool {
+    let mut changed = false;
+    for conn in &mut settings.smb_connections {
+        if conn.guest || conn.password.is_empty() {
+            continue;
+        }
+        let key = conn.key();
+        let password = std::mem::take(&mut conn.password);
+        if crate::secrets::save_password(&key, &password).is_err() {
+            eprintln!("PikoViewer: failed to migrate SMB password to the OS credential store");
+        }
+        // Keep the flag set even after a failed migration so the next connect
+        // reports a missing saved password instead of retrying with an empty one.
+        conn.password_saved = true;
+        changed = true;
+    }
+    changed
 }
 
 pub(crate) fn save(settings: &Settings) {
@@ -170,14 +195,27 @@ mod tests {
             domain: "WORKGROUP".into(),
             username: "alice".into(),
             password: "secret".into(),
+            password_saved: true,
             guest: false,
         });
         let json = serde_json::to_string(&s).unwrap();
+        assert!(!json.contains("secret"));
         let back: Settings = serde_json::from_str(&json).unwrap();
-        assert_eq!(back.smb_connections, s.smb_connections);
+        let conn = &back.smb_connections[0];
+        assert_eq!(conn.host, "nas");
+        assert_eq!(conn.username, "alice");
+        assert!(conn.password.is_empty());
+        assert!(conn.password_saved);
 
-        let legacy: Settings = serde_json::from_str("{}").unwrap();
-        assert!(legacy.smb_connections.is_empty());
+        let legacy: Settings = serde_json::from_str(
+            r#"{"smb_connections":[{"host":"nas","share":"photos","username":"alice","password":"old"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(legacy.smb_connections[0].password, "old");
+        assert!(!legacy.smb_connections[0].password_saved);
+
+        let empty: Settings = serde_json::from_str("{}").unwrap();
+        assert!(empty.smb_connections.is_empty());
     }
 
     #[test]

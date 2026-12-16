@@ -47,7 +47,8 @@
 - Connected/saved path management: connect, disconnect, delete (deleting a connected path disconnects first).
 - Remote browsing: lazy directory tree, sorting, thumbnails, preview panel, full/tiled image viewing, rotation/flip, EXIF/dimensions, GIF playback, copy image/path.
 - Remote video is downloaded to the local cache on demand and then played with FFmpeg.
-- Limitations: remote archives are not browsed directly; recursive search and mtime watching are disabled for SMB directories; saved credentials are stored as plain text in the local `settings.json` (a warning is shown in the UI).
+- Saved passwords are stored in the OS credential store (Windows Credential Manager, macOS Keychain, Linux Secret Service) via `keyring`; `settings.json` only keeps a `password_saved` flag. Deleting a saved path also deletes its stored password. Legacy plaintext passwords from older `settings.json` files are migrated automatically on startup.
+- Limitations: remote archives are not browsed directly; recursive search and mtime watching are disabled for SMB directories; passwords stored in the OS credential store are machine/user-bound, so portable copies on another machine need the password re-entered.
 
 ### Localization & Portable Mode
 
@@ -132,6 +133,7 @@ src/
   main.rs        Entry point, UI orchestration, worker scheduling
   paths.rs       Virtual archive paths, unified local/SMB file helpers, app data dirs & migration
   smb.rs         Pure-Rust SMB/Samba client, connection/root management, remote caches
+  secrets.rs     OS credential store wrapper for saved SMB passwords
   model.rs       Sort/grid types and worker messages
   archive.rs     ZIP/7z reading and directory listing
   decode.rs      Thumbnail/preview/full decode, dimension limits, SVG rendering, EXIF
@@ -157,7 +159,7 @@ scripts/         third-party notice generator
 - 7z solid blocks cache only the most recently decoded entry; other entries re-decode from the block start.
 - HEIC / AVIF / RAW are not supported yet.
 - Virtual archive paths are still string-based (`archive!/inner`) and remain ambiguous if a Unix filename contains `!/`.
-- SMB saved credentials are plain text in the local config; SMB remote archives/recursive search/auto-watching are not implemented; remote video requires downloading to cache first.
+- SMB remote archives/recursive search/auto-watching are not implemented; remote video requires downloading to cache first. On Linux without a Secret Service daemon (e.g. minimal window managers), saving SMB passwords is unavailable.
 - Built-in UI translations cover Simplified Chinese and English; other languages require custom language packs, and right-to-left text is not fully supported. macOS/Linux runtime verification is still pending.
 - Windows may show SmartScreen warnings for newly built unsigned executables.
 
@@ -172,7 +174,7 @@ PikoViewer is licensed under the **Apache License 2.0** (see [LICENSE](LICENSE) 
 
 Third-party Rust crates are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), with the complete license and notice texts collected in [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt).
 
-- `THIRD_PARTY_NOTICES.md` covers all **539** third-party packages resolved in `Cargo.lock` (including build, dev and platform-specific dependencies), with declared and elected licenses.
+- `THIRD_PARTY_NOTICES.md` covers all **557** third-party packages resolved in `Cargo.lock` (including build, dev and platform-specific dependencies), with declared and elected licenses.
 - Where a crate offers multiple options (`OR`), PikoViewer elects permissive options (MIT / Apache-2.0 / BSD / BSL / ISC / Zlib); GPL/LGPL alternatives are not elected.
 - Bundled `epaint_default_fonts` fonts retain their OFL-1.1 and Ubuntu Font Licence notices; additional notice files (for example `cfg_aliases`, `crossbeam-channel`, `normpath`) are included in the bundle.
 - **FFmpeg / ffprobe** are optional external executables, not bundled or linked; users install them separately under their own license.

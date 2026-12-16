@@ -563,7 +563,7 @@ impl ImageBrowser {
                             field_label(ui, crate::i18n::t("选项"));
                             ui.checkbox(
                                 &mut self.smb_form.save,
-                                crate::i18n::t("保存连接（凭据以明文写入本机配置文件）"),
+                                crate::i18n::t("保存连接（密码保存到系统凭据库）"),
                             );
                         });
 
@@ -589,6 +589,7 @@ impl ImageBrowser {
                                     domain: self.smb_form.domain.clone(),
                                     username: self.smb_form.username.clone(),
                                     password: self.smb_form.password.clone(),
+                                    password_saved: false,
                                     guest: self.smb_form.guest,
                                 }
                                 .normalized();
@@ -703,6 +704,7 @@ impl ImageBrowser {
             if smb::is_connected_path(&conn) {
                 smb::disconnect(&conn);
             }
+            smb::forget_saved_password(&conn);
             self.settings
                 .smb_connections
                 .retain(|c| c.key() != conn.key());

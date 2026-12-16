@@ -20,6 +20,8 @@ macro_rules! dbg_info {
 
 mod i18n;
 
+mod secrets;
+
 mod paths;
 use paths::{
     archive_entry_parent, archive_root_dir, io_path, is_archive_entry, is_archive_ext,
@@ -880,23 +882,36 @@ impl ImageBrowser {
                         conn.password.clear();
                         conn.domain.clear();
                     }
+                    let mut save_error = None;
                     if res.save {
-                        let key = conn.key();
-                        if let Some(slot) = self
-                            .settings
-                            .smb_connections
-                            .iter_mut()
-                            .find(|c| c.key() == key)
-                        {
-                            *slot = conn.clone();
-                        } else {
-                            self.settings.smb_connections.push(conn.clone());
+                        match conn.with_persisted_credentials() {
+                            Ok(stored) => {
+                                conn = stored;
+                                let key = conn.key();
+                                if let Some(slot) = self
+                                    .settings
+                                    .smb_connections
+                                    .iter_mut()
+                                    .find(|c| c.key() == key)
+                                {
+                                    *slot = conn.clone();
+                                } else {
+                                    self.settings.smb_connections.push(conn.clone());
+                                }
+                                config::save(&self.settings);
+                            }
+                            Err(e) => {
+                                save_error =
+                                    Some(crate::i18n::tf("无法将密码保存到系统凭据库：{}", &[&e]));
+                            }
                         }
-                        config::save(&self.settings);
                     }
                     self.settings_dirty = true;
-                    self.smb_form.error = None;
+                    self.smb_form.error = save_error.clone();
                     self.smb_form.busy = false;
+                    if let Some(err) = save_error {
+                        self.toast = Some((err, Instant::now()));
+                    }
                     let form_key = crate::smb::SmbConnection {
                         host: self.smb_form.host.clone(),
                         share: self.smb_form.share.clone(),
