@@ -119,6 +119,49 @@ pub(crate) fn decode_video_thumb(path: &Path) -> Option<ColorImage> {
     ))
 }
 
+/// Parse ffprobe's JSON output at the boundary into (width, height, duration_ms, fps).
+fn parse_probe_json(s: &str) -> Option<(u32, u32, f64, f64)> {
+    let v: serde_json::Value = serde_json::from_str(s).ok()?;
+    let stream = v.get("streams")?.as_array()?.first()?;
+    let w = u32::try_from(stream.get("width")?.as_u64()?).ok()?;
+    let h = u32::try_from(stream.get("height")?.as_u64()?).ok()?;
+    let fps_text = stream
+        .get("r_frame_rate")
+        .and_then(|x| x.as_str())
+        .unwrap_or("30/1");
+    let fps = if let Some((a, b)) = fps_text.split_once('/') {
+        match (a.parse::<f64>(), b.parse::<f64>()) {
+            (Ok(a), Ok(b)) if b > 0.0 => a / b,
+            _ => 30.0,
+        }
+    } else {
+        fps_text.parse::<f64>().unwrap_or(30.0)
+    };
+    let fps = if fps.is_finite() && fps > 0.0 {
+        fps.max(1.0)
+    } else {
+        30.0
+    };
+    let duration = v
+        .get("format")
+        .and_then(|f| f.get("duration"))
+        .and_then(|d| {
+            d.as_str()
+                .and_then(|s| s.parse::<f64>().ok())
+                .or_else(|| d.as_f64())
+        })
+        .unwrap_or(0.0);
+    let duration = if duration.is_finite() {
+        duration.max(0.0)
+    } else {
+        0.0
+    };
+    if w == 0 || h == 0 {
+        return None;
+    }
+    Some((w, h, duration, fps))
+}
+
 fn probe_video(path: &Path) -> Option<(u32, u32, f64, f64)> {
     if !ffmpeg_available() {
         return None;
@@ -139,37 +182,10 @@ fn probe_video(path: &Path) -> Option<(u32, u32, f64, f64)> {
         ])
         .output()
         .ok()?;
-    let s = String::from_utf8_lossy(&out.stdout).to_string();
-    fn num(s: &str, key: &str) -> Option<f64> {
-        let pat = format!("\"{}\"", key);
-        let idx = s.find(&pat)? + pat.len();
-        let rest = &s[idx..];
-        let start = rest.find(':')? + 1;
-        let trimmed = rest[start..].trim_start().trim_start_matches('"');
-        let val: String = trimmed
-            .chars()
-            .take_while(|c| c.is_ascii_digit() || *c == '.' || *c == '/' || *c == '-')
-            .collect();
-        if val.is_empty() {
-            return None;
-        }
-        if let Some((a, b)) = val.split_once('/') {
-            let an: f64 = a.parse().ok()?;
-            let bn: f64 = b.parse().ok()?;
-            if bn > 0.0 {
-                return Some(an / bn);
-            }
-        }
-        val.parse().ok()
-    }
-    let w = num(&s, "width")? as u32;
-    let h = num(&s, "height")? as u32;
-    let fps = num(&s, "r_frame_rate").unwrap_or(30.0).max(1.0);
-    let dur = num(&s, "duration").unwrap_or(0.0);
-    if w == 0 || h == 0 {
+    if !out.status.success() {
         return None;
     }
-    Some((w, h, dur, fps))
+    parse_probe_json(&String::from_utf8_lossy(&out.stdout))
 }
 
 fn spawn_ffmpeg(path: &Path, seek_sec: f64, w: u32, h: u32) -> Option<(Child, XReceiver<Vec<u8>>)> {
@@ -506,12 +522,26 @@ pub(crate) fn video_worker(cmd_rx: XReceiver<VideoCmd>, ev_tx: XSender<VideoEven
 
 #[cfg(test)]
 mod tests {
-    use super::format_ts;
+    use super::{format_ts, parse_probe_json};
 
     #[test]
     fn format_ts_pads_minutes_and_shows_hours() {
         assert_eq!(format_ts(0.0), "00:00");
         assert_eq!(format_ts(65_000.0), "01:05");
         assert_eq!(format_ts(3_665_000.0), "1:01:05");
+    }
+
+    #[test]
+    fn parse_probe_json_uses_structural_json_parsing() {
+        let json = r#"{"streams":[{"width":640,"height":360,"r_frame_rate":"30000/1001"}],"format":{"duration":"12.5"}}"#;
+        let (w, h, dur, fps) = parse_probe_json(json).unwrap();
+        assert_eq!((w, h), (640, 360));
+        assert!((dur - 12.5).abs() < 1e-9);
+        assert!((fps - 30000.0 / 1001.0).abs() < 1e-9);
+
+        let reordered = r#"{"format":{"duration":"3"},"streams":[{"codec_name":"h264","height":1080,"r_frame_rate":"25/1","width":1920}]}"#;
+        assert_eq!(parse_probe_json(reordered), Some((1920, 1080, 3.0, 25.0)));
+        assert!(parse_probe_json("not json").is_none());
+        assert!(parse_probe_json(r#"{"streams":[],"format":{"duration":"1"}}"#).is_none());
     }
 }
