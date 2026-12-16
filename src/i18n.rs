@@ -408,4 +408,98 @@ mod tests {
             Some("Settings")
         );
     }
+
+    fn parse_rust_string(bytes: &[u8], start: usize) -> Option<(String, usize)> {
+        if bytes.get(start) != Some(&b'"') {
+            return None;
+        }
+        let mut out = String::new();
+        let mut i = start + 1;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'"' => return Some((out, i + 1)),
+                b'\\' => {
+                    i += 1;
+                    let esc = *bytes.get(i)?;
+                    match esc {
+                        b'n' => out.push('\n'),
+                        b'r' => out.push('\r'),
+                        b't' => out.push('\t'),
+                        b'0' => out.push('\0'),
+                        b'\\' => out.push('\\'),
+                        b'"' => out.push('"'),
+                        b'\'' => out.push('\''),
+                        b'u' => {
+                            let rest = std::str::from_utf8(&bytes[i + 1..]).ok()?;
+                            let close = rest.find('}')?;
+                            let hex = rest.strip_prefix('{')?.get(..close)?;
+                            let code = u32::from_str_radix(hex, 16).ok()?;
+                            out.push(char::from_u32(code)?);
+                            i += 1 + close;
+                        }
+                        _ => out.push(esc as char),
+                    }
+                    i += 1;
+                }
+                _ => {
+                    let ch = std::str::from_utf8(&bytes[i..]).ok()?.chars().next()?;
+                    out.push(ch);
+                    i += ch.len_utf8();
+                }
+            }
+        }
+        None
+    }
+
+    fn collect_rs_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+        let Ok(rd) = fs::read_dir(dir) else {
+            return;
+        };
+        for entry in rd.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                collect_rs_files(&path, out);
+            } else if path.extension().and_then(|e| e.to_str()) == Some("rs") {
+                out.push(path);
+            }
+        }
+    }
+
+    #[test]
+    fn every_literal_ui_key_has_english_translation() {
+        let en: HashMap<String, String> = serde_json::from_str(BUILTIN_EN_JSON).unwrap();
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        collect_rs_files(&src, &mut files);
+        let mut missing = Vec::new();
+        for file in files {
+            let full = fs::read_to_string(&file).unwrap();
+            let text = full.split("#[cfg(test)]").next().unwrap_or(&full);
+            let bytes = text.as_bytes();
+            for marker in ["crate::i18n::t(", "crate::i18n::tf("] {
+                let mut pos = 0;
+                while let Some(rel) = text[pos..].find(marker) {
+                    let mut i = pos + rel + marker.len();
+                    while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                        i += 1;
+                    }
+                    if let Some((key, end)) = parse_rust_string(bytes, i) {
+                        if !en.contains_key(&key) {
+                            missing.push(format!("{}: {}", file.display(), key));
+                        }
+                        pos = end;
+                    } else {
+                        pos += rel + marker.len();
+                    }
+                }
+            }
+        }
+        missing.sort();
+        missing.dedup();
+        assert!(
+            missing.is_empty(),
+            "missing locales/en.json entries:\n{}",
+            missing.join("\n")
+        );
+    }
 }
