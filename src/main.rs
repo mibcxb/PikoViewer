@@ -179,6 +179,7 @@ struct ImageBrowser {
     confirm_delete: Option<Vec<PathBuf>>,
     show_settings: bool,
     show_help: bool,
+    show_about: bool,
     recursive_search: bool,
     search_tx: XSender<SearchRequest>,
     search_rx: XReceiver<SearchResult>,
@@ -342,6 +343,7 @@ impl ImageBrowser {
             confirm_delete: None,
             show_settings: false,
             show_help: false,
+            show_about: false,
             recursive_search: false,
             search_tx,
             search_rx: search_res_rx,
@@ -1496,7 +1498,11 @@ impl eframe::App for ImageBrowser {
                     .inner_margin(egui::Margin::same(0)),
             )
         } else {
-            egui::CentralPanel::default()
+            egui::CentralPanel::default().frame(
+                egui::Frame::default()
+                    .fill(pal().bg)
+                    .inner_margin(egui::Margin::same(0)),
+            )
         };
         central.show(ui, |ui| {
             if single {

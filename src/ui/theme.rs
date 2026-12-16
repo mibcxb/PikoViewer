@@ -10,7 +10,7 @@ use crate::ui::tokens::{RADIUS_CONTROL, SPACE_2, SPACE_3, is_dark, pal};
 
 /// Icons are embedded at compile time so release binaries are self-contained
 /// across Windows/macOS/Linux.
-const ICON_SVGS: [(&str, &[u8]); 18] = [
+const ICON_SVGS: [(&str, &[u8]); 22] = [
     (
         "ic_folder_upward",
         include_bytes!("../../assets/icons/ic_folder_upward.svg"),
@@ -74,6 +74,16 @@ const ICON_SVGS: [(&str, &[u8]); 18] = [
         "ic_drive",
         include_bytes!("../../assets/icons/ic_drive.svg"),
     ),
+    (
+        "ic_settings",
+        include_bytes!("../../assets/icons/ic_settings.svg"),
+    ),
+    ("ic_help", include_bytes!("../../assets/icons/ic_help.svg")),
+    (
+        "ic_about",
+        include_bytes!("../../assets/icons/ic_about.svg"),
+    ),
+    ("ic_grid", include_bytes!("../../assets/icons/ic_grid.svg")),
 ];
 
 pub(crate) struct IconTex {

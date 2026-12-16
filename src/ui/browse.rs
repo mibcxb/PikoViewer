@@ -360,6 +360,42 @@ impl ImageBrowser {
                 });
             self.show_help = open;
         }
+        if self.show_about {
+            let mut open = true;
+            let mut close_clicked = false;
+            egui::Window::new("关于 rImageViewer")
+                .collapsible(false)
+                .resizable(false)
+                .open(&mut open)
+                .anchor(Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+                .show(ctx, |ui| {
+                    ui.set_min_width(360.0);
+                    ui.heading("rImageViewer");
+                    ui.label(format!("版本 {}", env!("CARGO_PKG_VERSION")));
+                    ui.add_space(4.0);
+                    ui.label("基于 Rust + egui/eframe 的跨平台图片浏览器。");
+                    ui.separator();
+                    ui.label("浏览：树形目录、异步扫描、自然排序、递归搜索、缩略图缓存。");
+                    ui.label("查看：缩放/平移、旋转/翻转、幻灯片、大图分块加载、顶部胶片条。");
+                    ui.label(
+                        "格式：JPG / PNG / APNG / GIF / BMP / WebP / TIFF / ICO / SVG、zip / 7z、FFmpeg 视频与音频。",
+                    );
+                    ui.add_space(6.0);
+                    ui.label(
+                        egui::RichText::new("快捷键与使用说明可在“帮助”中查看。")
+                            .size(12.0)
+                            .color(pal().text_2),
+                    );
+                    ui.add_space(8.0);
+                    if ui.button("关闭").clicked() {
+                        close_clicked = true;
+                    }
+                });
+            if close_clicked {
+                open = false;
+            }
+            self.show_about = open;
+        }
     }
 
     pub(crate) fn top_global(&mut self, ui: &mut egui::Ui) {
@@ -375,17 +411,7 @@ impl ImageBrowser {
             )
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    if ui
-                        .add(
-                            egui::Button::new(
-                                egui::RichText::new("↑").size(15.0).color(pal().text),
-                            )
-                            .frame(false)
-                            .min_size(Vec2::splat(30.0)),
-                        )
-                        .on_hover_text("上一级 (Backspace)")
-                        .clicked()
-                    {
+                    if self.icon_button(ui, "ic_folder_upward", "上一级 (Backspace)") {
                         go_up = true;
                     }
                     if self.icon_button(ui, "ic_refresh", "刷新 (F5)") {
@@ -434,21 +460,27 @@ impl ImageBrowser {
                         copy_path = true;
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.menu_button("更多", |ui| {
-                            if ui.button("设置").clicked() {
-                                self.show_settings = true;
-                                ui.close();
-                            }
-                            if ui.button("快捷键 (?)").clicked() {
-                                self.show_help = true;
-                                ui.close();
-                            }
-                            if ui.button("刷新").clicked() {
-                                self.refresh_all();
-                                ui.close();
-                            }
-                        });
-                        ui.menu_button("尺寸", |ui| {
+                        if self.icon_button(ui, "ic_settings", "设置") {
+                            self.show_settings = true;
+                        }
+                        if self.icon_button(ui, "ic_help", "帮助 / 快捷键 (?)") {
+                            self.show_help = true;
+                        }
+                        if self.icon_button(ui, "ic_about", "关于 rImageViewer") {
+                            self.show_about = true;
+                        }
+                        ui.separator();
+                        let mut size_atoms = egui::Atoms::new("尺寸");
+                        if let Some(t) = self.icons.texture("ic_grid") {
+                            size_atoms.push_left(
+                                egui::Image::new(egui::load::SizedTexture::new(
+                                    t.tex.id(),
+                                    Vec2::splat(15.0),
+                                ))
+                                .tint(pal().text_2),
+                            );
+                        }
+                        ui.menu_button(size_atoms, |ui| {
                             for (label, gs) in [
                                 ("小", GridSize::Small),
                                 ("中", GridSize::Middle),
@@ -462,7 +494,17 @@ impl ImageBrowser {
                                 }
                             }
                         });
-                        ui.menu_button("排序", |ui| {
+                        let mut sort_atoms = egui::Atoms::new("排序");
+                        if let Some(t) = self.icons.texture("ic_sort") {
+                            sort_atoms.push_left(
+                                egui::Image::new(egui::load::SizedTexture::new(
+                                    t.tex.id(),
+                                    Vec2::splat(15.0),
+                                ))
+                                .tint(pal().text_2),
+                            );
+                        }
+                        ui.menu_button(sort_atoms, |ui| {
                             for (label, t) in [
                                 ("名称", SortType::FileName),
                                 ("大小", SortType::FileLength),
@@ -496,6 +538,15 @@ impl ImageBrowser {
                                 .hint_text("搜索文件名")
                                 .desired_width(170.0),
                         );
+                        if let Some(t) = self.icons.texture("ic_search") {
+                            ui.add(
+                                egui::Image::new(egui::load::SizedTexture::new(
+                                    t.tex.id(),
+                                    Vec2::splat(15.0),
+                                ))
+                                .tint(pal().text_muted),
+                            );
+                        }
                     });
                 });
             });
