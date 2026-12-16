@@ -1,6 +1,11 @@
 //! Navigation tree sidebar.
 
-use crate::*;
+use std::path::{Path, PathBuf};
+
+use crate::fs_scan::home_dir;
+use crate::platform;
+use crate::ui::tokens::pal;
+use crate::{ImageBrowser, elide_text};
 use eframe::egui;
 use egui::{Align2, Color32, FontId, Sense, Vec2};
 

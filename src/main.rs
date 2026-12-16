@@ -28,8 +28,8 @@ mod model;
 use model::{FileMetaInfo, GifAnim, GridSize, SortType, ThemePref, Work, WorkResult};
 
 mod media;
-use media::video::{VideoCmd, VideoEvent, VideoUiState, format_ts, video_worker};
-use media::{is_gif, is_media_ext, is_video_ext};
+use media::is_media_ext;
+use media::video::{VideoCmd, VideoEvent, VideoUiState, video_worker};
 
 mod archive;
 use archive::ArchiveService;
