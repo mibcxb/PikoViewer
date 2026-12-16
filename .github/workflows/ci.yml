@@ -26,7 +26,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: rustfmt, clippy
+          components: rustfmt, clippy, llvm-tools-preview
 
       - uses: Swatinem/rust-cache@v2
 
@@ -38,6 +38,14 @@ jobs:
 
       - name: Tests
         run: cargo test
+
+      - name: Install cargo-llvm-cov
+        if: runner.os == 'Linux'
+        uses: taiki-e/install-action@cargo-llvm-cov
+
+      - name: Coverage report
+        if: runner.os == 'Linux'
+        run: cargo llvm-cov --all-targets --lcov --output-path lcov.info
 
       - name: Release build
         run: cargo build --release
