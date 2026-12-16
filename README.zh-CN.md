@@ -1,0 +1,163 @@
+<p align="center">
+  <img src="assets/branding/logo-256.png" width="112" alt="微图 PikoViewer logo">
+</p>
+
+<h1 align="center">微图 PikoViewer</h1>
+
+<p align="center">
+  <a href="README.md">English</a> · <strong>简体中文</strong>
+</p>
+
+<p align="center">基于 Rust + egui 的极简跨平台图片浏览器：支持本地目录、压缩包与 SMB/Samba 共享浏览，在专注的深色画布中查看图片、GIF 与视频。</p>
+
+## 品牌与图标
+
+<p align="center">
+  <img src="assets/branding/logo-preview.png" width="760" alt="PikoViewer brand preview">
+</p>
+
+- **标志**：小写 **p** 里住着一只圆耳小动物“小 P 鼠兔（Pika）”，同时构成镜头/取景器；琥珀色鼻尖也是“微光/像素点”。
+- **配色**：**暮色莓果**渐变（`#321533 → #8B2B5B → #D95F6A`）+ **奶油白**（`#FFF7ED`）+ **桃色耳内**（`#F4B8A4`）+ **蜜糖橙**鼻尖（`#FFD166`）。
+- **资源**：`assets/branding/logo-mark.svg`（内嵌到应用，用于窗口/任务栏图标与关于页）、`logo-512.png`、`logo-256.png`、`logo-preview.png`，以及 Windows 可执行文件图标 `pikoviewer.ico`。
+- **界面语言**：应用内界面目前为简体中文；文档提供中英文版本。
+
+## 功能概览
+
+### 浏览
+
+- 本地磁盘目录树 + 快速访问（图片 / 桌面 / 下载 / 主目录），目录树异步懒加载，树下预览面板。
+- 异步扫描；名称自然排序 / 降序 / 类型 / 大小 / 时间排序，文件夹优先；递归搜索防抖与取消。
+- 网格尺寸三档（小 / 中 / 大）、多选（Ctrl / Shift / Ctrl+A）、右键菜单、拖入文件/文件夹、隐藏不支持文件计数并可一键显示。
+- 浅色 / 深色 / 跟随系统主题；配置与 SQLite 缩略图缓存按平台规范存放。
+
+### 查看器
+
+- 深色画布：光标锚点缩放、拖拽平移、双击适应 / 1:1、旋转（R）、翻转（H/V）、全屏（F/F11）、幻灯片（空格）、信息/EXIF（I）。
+- 顶部固定胶片条、底部固定工具栏；缩略图虚拟化；EXIF 方向校正；解码失败可重试。
+- 大图使用概览纹理 + 按需 1024px 瓦片与 LRU 纹理缓存。
+- 格式：JPG、PNG、APNG（首帧提示）、GIF、BMP、WebP（动态提示）、TIFF（多页提示）、ICO、SVG（resvg），以及 FFmpeg 视频。
+- GIF 动画复用查看器画布，支持缩放/平移/旋转/翻转。
+- 视频：FFmpeg 视频帧 + cpal PCM 音频输出，播放/暂停、Seek、静音与音量持久化；音频时钟驱动视频节奏，无音频时回退墙钟。
+- ZIP / 7z 压缩包：浏览条目、嵌套压缩包、复制包内图片；ZIP 文件名支持 UTF-8 / GBK / CP437 解码；读取有大小上限；损坏/加密包给出明确错误。
+
+### SMB / Samba
+
+- 设置页可添加多个 SMB 路径：主机、共享、可选子目录、访客/匿名或域/用户名/密码，并可选择保存连接。
+- 每条已保存 SMB 路径都是与“此电脑”并列的独立树根，不嵌套在分组中；未连接的树根也会显示，点击后会后台自动连接并进入。
+- 已连接 / 已保存路径管理：连接、断开、删除（删除已连接路径会先断开）。
+- 远程浏览：目录树懒加载、排序、缩略图、预览面板、全图/分块查看、旋转/翻转、EXIF/尺寸信息、GIF 播放、复制图片/路径。
+- 远程视频按需下载到本地缓存后交给 FFmpeg 播放。
+- 限制：暂不支持直接浏览远程压缩包；远程目录不启用递归搜索与 mtime 自动监听；已保存连接凭据以明文写入本机 `settings.json`（界面中有提示）。
+
+### 设置与持久化
+
+- 独立设置页（非弹出框）：主题、网格尺寸、预览面板、不支持文件、默认排序、递归搜索、恢复上次文件夹、删除前确认、胶片条显隐、幻灯片间隔、视频音量/静音、SMB 路径管理、清空缩略图缓存、显示配置/缓存路径。
+- 设置修改后 2 秒内去抖落盘，正常退出也会保存；窗口尺寸/位置会恢复，并在支持的平台 clamp 到虚拟桌面范围内。
+- 数据目录：Windows `%APPDATA%\PikoViewer`；macOS `~/Library/Application Support/PikoViewer` 与 `~/Library/Caches/PikoViewer`；Linux `$XDG_CONFIG_HOME/PikoViewer`（默认 `~/.config`）与 `$XDG_CACHE_HOME/PikoViewer`（默认 `~/.cache`）。首次启动会自动迁移旧 `rImageViewer` 目录的数据。
+
+## 构建与运行
+
+前置条件：Rust **1.95+**（edition 2024）以及 [docs/CROSS_PLATFORM.md](docs/CROSS_PLATFORM.md) 中列出的平台依赖。FFmpeg 为可选依赖，只有视频/音频需要。
+
+```bash
+# 开发构建
+cargo build
+
+# 发布构建（LTO）
+cargo build --release
+
+# 运行，指定起始目录
+cargo run --release -- "D:/Pictures"
+
+# 启用调试日志（Windows 下为 %TEMP%/PikoViewer_debug.log）
+cargo run --release -- --debug "D:/Pictures"
+```
+
+### 视频支持
+
+将 `ffmpeg` / `ffprobe`（Windows 为 `ffmpeg.exe` / `ffprobe.exe`）放入 `PATH`，或设置环境变量 `FFMPEG_DIR` 指向包含 `bin/ffmpeg[.exe]` 与 `bin/ffprobe[.exe]` 的目录。没有 FFmpeg 时图片与压缩包功能不受影响，视频区域会提示不可用；有 FFmpeg 但无可用音频输出设备时视频仍可静音播放。
+
+## 测试与检查
+
+```bash
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
+
+仓库包含 Windows / macOS / Ubuntu 三平台 GitHub Actions CI 矩阵（`.github/workflows/ci.yml`）；Linux job 还会生成 LLVM 覆盖率报告。Windows 已在本机构建并做冒烟验证；macOS/Linux 仍需真实机器或 CI 运行验证。
+
+### 截图冒烟（开发用）
+
+应用会等待扫描/缩略图/解码稳定后保存截图并退出：
+
+```bash
+PikoViewer.exe --smoke-screenshot out-browse.png "D:/Pictures"
+PikoViewer.exe --smoke-screenshot out-single.png --smoke-single "D:/Pictures"
+PikoViewer.exe --smoke-screenshot out-large.png --smoke-single --smoke-zoom 6 "D:/Pictures"
+PikoViewer.exe --smoke-screenshot out-large-rot.png --smoke-single --smoke-zoom 6 --smoke-rotate 1 --smoke-flip-h "D:/Pictures"
+PikoViewer.exe --smoke-screenshot out-archive.png --smoke-archive "D:/Pictures"
+PikoViewer.exe --smoke-screenshot out-settings.png --smoke-settings "D:/Pictures"
+PikoViewer.exe --smoke-screenshot out-settings-smb.png --smoke-settings-smb "D:/Pictures"
+PikoViewer.exe --smoke-screenshot out-about.png --smoke-about "D:/Pictures"
+```
+
+其他参数：`--smoke-scale <f32>`（如 `1.5` 模拟 DPI）、`--smoke-help`、`--smoke-select-first`、`--smoke-flip-v`、`--debug`。
+
+## 目录结构
+
+```text
+src/
+  main.rs        入口、UI 编排与 worker 调度
+  paths.rs       压缩包虚拟路径、本地/SMB 统一文件接口、应用数据目录与迁移
+  smb.rs         SMB/Samba 客户端（smb2）、连接/根路径管理与远程缓存
+  model.rs       排序/网格类型与 worker 消息
+  archive.rs     zip/7z 读取与目录列举
+  decode.rs      缩略图/预览/全图解码、尺寸限制、SVG 渲染、EXIF
+  thumbnail.rs   SQLite 缩略图缓存与解码 worker
+  tile.rs        大图分块服务（概览 + 1024px LRU 瓦片）
+  config.rs      设置持久化（窗口、主题、视频、SMB 已保存路径）
+  platform.rs    回收站、剪贴板、壁纸、默认程序、虚拟桌面范围
+  fs_scan.rs     异步扫描、搜索、排序
+  media/         媒体扩展名识别、GIF、FFmpeg 视频、cpal 音频
+  ui/            字体/主题/图标；viewer.rs、browse.rs、tree.rs、settings.rs
+assets/
+  icons/         内嵌 SVG 界面图标
+  branding/      PikoViewer logo 源文件、PNG 导出、ICO 与预览图
+docs/            跨平台说明与历史设计文档
+scripts/         三方许可声明生成脚本
+```
+
+## 已知限制
+
+- 压缩包内不支持视频/GIF 播放；加密压缩包会被拒绝。
+- 7z 固实块目前仅缓存最近解码的一个条目，其他条目仍从块首解压。
+- 暂不支持 HEIC / AVIF / RAW。
+- 归档虚拟路径仍为字符串约定（`archive!/inner`），Unix 上文件名含 `!/` 时存在歧义。
+- SMB 已保存凭据以明文写入本机配置；暂不支持远程压缩包、远程递归搜索/自动监听；远程视频需先下载到缓存再播放。
+- 应用界面目前仅简体中文；macOS/Linux 运行时验证仍待完成。
+- Windows 可能对新编译的未签名可执行文件弹出 SmartScreen 提示。
+
+## 调试
+
+- `--debug` 写入 `%TEMP%/PikoViewer_debug.log`（其他平台为系统临时目录）。
+- worker 线程 panic 始终记录，不受 `--debug` 控制。
+
+## 开源许可与三方合规
+
+PikoViewer 采用 **Apache License 2.0** 开源（见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)）。
+
+第三方 Rust crate 清单见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)，完整的许可与声明原文汇总在 [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt)。
+
+- `THIRD_PARTY_NOTICES.md` 覆盖 `Cargo.lock` 解析出的全部 **539** 个三方包（包括构建、开发及跨平台依赖），列出声明的许可与 PikoViewer 选择的许可。
+- 对于提供多个许可选项（`OR`）的 crate，PikoViewer 选择宽松许可（MIT / Apache-2.0 / BSD / BSL / ISC / Zlib），不选择 GPL/LGPL 选项。
+- 内嵌的 `epaint_default_fonts` 字体保留 OFL-1.1 与 Ubuntu Font Licence 声明；其他额外 notice 文件（如 `cfg_aliases`、`crossbeam-channel`、`normpath`）均包含在许可文本汇总中。
+- **FFmpeg / ffprobe** 是可选外部程序，不随应用打包也不链接进二进制，由用户按自身许可单独安装。
+- SQLite（通过 `rusqlite` / `libsqlite3-sys` 的 bundled 特性）属于公有领域，Rust 绑定为 MIT 许可。
+- 更新依赖后可用以下命令重新生成声明：
+
+```bash
+python scripts/generate_third_party_notices.py
+```
+
+发布二进制版本时，请随可执行文件一并附带 `LICENSE`、`NOTICE`、`THIRD_PARTY_NOTICES.md` 与 `THIRD_PARTY_LICENSES.txt`。

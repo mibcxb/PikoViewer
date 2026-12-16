@@ -359,6 +359,14 @@ impl ImageBrowser {
                             .size(12.0)
                             .color(pal().text_2),
                     );
+                    ui.add_space(6.0);
+                    ui.label(
+                        egui::RichText::new(
+                            "Apache-2.0 许可 · 三方组件许可见 THIRD_PARTY_NOTICES.md / THIRD_PARTY_LICENSES.txt",
+                        )
+                        .size(11.0)
+                        .color(pal().text_muted),
+                    );
                     ui.add_space(8.0);
                     if ui.button("关闭").clicked() {
                         close_clicked = true;

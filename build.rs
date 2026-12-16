@@ -7,6 +7,7 @@ fn main() {
         res.set("ProductName", "PikoViewer");
         res.set("FileDescription", "PikoViewer");
         res.set("OriginalFilename", "PikoViewer.exe");
+        res.set("LegalCopyright", "Copyright 2026 PikoViewer contributors");
         if let Err(e) = res.compile() {
             println!("cargo:warning=failed to embed Windows exe icon: {e}");
         }

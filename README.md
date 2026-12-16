@@ -1,121 +1,163 @@
 <p align="center">
-  <img src="assets/branding/logo-256.png" width="112" alt="微图 PikoViewer logo">
+  <img src="assets/branding/logo-256.png" width="112" alt="PikoViewer logo">
 </p>
 
 <h1 align="center">微图 PikoViewer</h1>
 
-<p align="center">基于 Rust + egui 的极简跨平台图片浏览器，支持目录/缩略图浏览、单图查看、GIF、视频（FFmpeg）、zip/7z 压缩包内浏览以及 SMB/Samba 远程共享浏览。</p>
+<p align="center">
+  <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a>
+</p>
 
-## 品牌与图标
+<p align="center">A minimal, cross-platform image browser and viewer built with Rust + egui. Browse local folders, archives and SMB/Samba shares; inspect images, GIFs and videos in a focused dark canvas.</p>
+
+## Brand & Icon
 
 <p align="center">
   <img src="assets/branding/logo-preview.png" width="760" alt="PikoViewer brand preview">
 </p>
 
-- 标志：小写 **p** 里住着一只圆耳小动物“小 P 鼠兔（Pika）”，同时构成镜头/取景器；琥珀色鼻尖也是“微光/像素点”。
-- 配色：**暮色莓果**渐变（`#321533 → #8B2B5B → #D95F6A`）+ **奶油白**（`#FFF7ED`）+ **桃色耳内**（`#F4B8A4`）+ **蜜糖橙**鼻尖（`#FFD166`）。图片浏览类应用集中在浅蓝/绿/橙，紫色与莓果渐变较少见，同时带一点晚霞与胶片的温暖感。
-- 源文件：`assets/branding/logo-mark.svg`（内嵌到应用，用于窗口/任务栏图标与关于页）。
-- 栅格资源：`logo-512.png`、`logo-256.png`、`logo-preview.png`；Windows 可执行文件图标：`pikoviewer.ico`。
+- **Mark**: a lowercase **p** that doubles as a lens/viewfinder, with a small round-eared **Pika** mascot ("小 P 鼠兔") and a tiny honey-colored spark/nose.
+- **Palette**: Sunset Berry gradient `#321533 → #8B2B5B → #D95F6A`, cream `#FFF7ED`, peach inner ears `#F4B8A4`, honey nose `#FFD166`.
+- **Assets**: `assets/branding/logo-mark.svg` (embedded into the app for window/taskbar icons and the About dialog), `logo-512.png`, `logo-256.png`, `logo-preview.png`, and `pikoviewer.ico` for the Windows executable.
+- **UI language**: application UI strings are currently Simplified Chinese; documentation is available in English and Chinese.
 
-## 构建与运行
+## Features
 
-```powershell
-# 开发构建
+### Browsing
+
+- Local drive tree + quick access (Pictures / Desktop / Downloads / Home), lazy-loaded async directory tree, folder preview panel.
+- Async scanning, natural / descending / type / size / time sorting with folders first, debounced and cancellable recursive search.
+- Grid size presets (S / M / L), multi-select (`Ctrl`/`Shift`/`Ctrl+A`), context menu, drag-and-drop, hidden/unsupported file counter with one-click reveal.
+- Light / dark / system theme; configuration and SQLite thumbnail cache follow platform conventions.
+
+### Viewer
+
+- Deep dark canvas with pointer-anchored zoom, drag panning, double-click Fit / 1:1, rotate (R), flip (H/V), fullscreen (F/F11), slideshow (Space) and info/EXIF overlay (I).
+- Fixed top filmstrip and bottom toolbar, virtualized thumbnails, EXIF orientation handling, retry on decode failure.
+- Large images use overview texture + on-demand 1024px tiles with LRU caching.
+- Formats: JPG, PNG, APNG (first-frame hint), GIF, BMP, WebP (animated hint), TIFF (multi-page hint), ICO, SVG (resvg), plus FFmpeg video.
+- GIF animation plays on the same canvas with zoom/pan/rotate/flip.
+- Video: FFmpeg video frames + cpal PCM audio output, play/pause, seek, mute and volume (persisted); audio playback clock drives frame pacing and falls back to wall clock when unavailable.
+- ZIP / 7z archives: browse entries, nested archives, copy images out of archives, UTF-8 / GBK / CP437 ZIP filename decoding, read size limits, clear errors for encrypted/corrupt packages.
+
+### SMB / Samba
+
+- Dedicated settings section to add multiple paths: host, share, optional subdirectory, guest/anonymous or domain/username/password, save connection.
+- Each saved SMB path is an independent **tree root parallel to "This PC"**, not nested under a group. Disconnected roots are still visible; clicking one connects in the background and opens it.
+- Connected/saved path management: connect, disconnect, delete (deleting a connected path disconnects first).
+- Remote browsing: lazy directory tree, sorting, thumbnails, preview panel, full/tiled image viewing, rotation/flip, EXIF/dimensions, GIF playback, copy image/path.
+- Remote video is downloaded to the local cache on demand and then played with FFmpeg.
+- Limitations: remote archives are not browsed directly; recursive search and mtime watching are disabled for SMB directories; saved credentials are stored as plain text in the local `settings.json` (a warning is shown in the UI).
+
+### Settings & Persistence
+
+- Dedicated settings page (not a modal): theme, grid size, preview panel, unsupported files, default sort, recursive search, restore last folder, delete confirmation, filmstrip visibility, slideshow interval, video volume/mute, SMB paths, cache clearing, config/cache path display.
+- Settings are debounced-saved within 2 seconds of changes and on exit; window size/position are restored and clamped to the virtual desktop where supported.
+- Data directories: Windows `%APPDATA%\PikoViewer`; macOS `~/Library/Application Support/PikoViewer` and `~/Library/Caches/PikoViewer`; Linux `$XDG_CONFIG_HOME/PikoViewer` (default `~/.config`) and `$XDG_CACHE_HOME/PikoViewer` (default `~/.cache`). First launch migrates data from the old `rImageViewer` folder when present.
+
+## Build & Run
+
+Prerequisites: Rust **1.95+** (edition 2024) and the platform dependencies listed in [docs/CROSS_PLATFORM.md](docs/CROSS_PLATFORM.md). FFmpeg is optional and only needed for video/audio.
+
+```bash
+# Debug build
 cargo build
 
-# 发布构建（LTO）
+# Release build (LTO)
 cargo build --release
 
-# 运行，指定起始目录
-cargo run --release -- "D:\Pictures"
+# Run with a starting folder
+cargo run --release -- "D:/Pictures"
 
-# 启用调试日志（%TEMP%/PikoViewer_debug.log）
-cargo run --release -- --debug "D:\Pictures"
+# Enable debug logging (%TEMP%/PikoViewer_debug.log on Windows)
+cargo run --release -- --debug "D:/Pictures"
 ```
 
-## 跨平台（Windows / macOS / Linux）
+### Video Support
 
-三平台依赖已对齐，核心代码使用跨平台 crate；平台差异集中在 src/platform.rs、src/paths.rs、src/fs_scan.rs、FFmpeg 查找以及 encoding_rs ZIP 文件名解码。图标已编译期嵌入，配置/缓存目录按平台规范存放，Linux 支持 XDG 用户目录与中文字体探测，macOS/Linux 支持访达/文件管理器定位和壁纸设置尝试。
+Put `ffmpeg` / `ffprobe` (`ffmpeg.exe` / `ffprobe.exe` on Windows) on `PATH`, or set `FFMPEG_DIR` to a folder containing `bin/ffmpeg[.exe]` and `bin/ffprobe[.exe]`. Without FFmpeg, image/archive features are unaffected and the video area reports that FFmpeg is unavailable. With FFmpeg but no audio output device, video still plays silently.
 
-详细构建依赖（Ubuntu/macOS/Fedora/Arch 包列表）、平台限制与验证方法见 docs/CROSS_PLATFORM.md；仓库包含 Windows/macOS/Ubuntu 三平台 GitHub Actions CI（.github/workflows/ci.yml）。
+## Testing & Checks
 
-## 测试与检查
-
-```powershell
+```bash
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-## 截图冒烟（开发用）
+The repository includes a Windows / macOS / Ubuntu GitHub Actions CI matrix (`.github/workflows/ci.yml`); the Linux job also generates an LLVM coverage report. Windows has been built and smoke-tested locally; macOS/Linux still need real-machine or CI runtime verification.
 
-用于验证真实渲染（会等待缩略图/解码完成后再截图并退出）：
+### Smoke Screenshot Mode (Developer)
 
-```powershell
-# 浏览页，100%
-PikoViewer.exe --smoke-screenshot out-browse.png "D:\Pictures"
+The app waits for scans/thumbs/decoding to settle, saves a screenshot, and exits:
 
-# 150% 缩放（窗口同比放大，模拟 150% DPI）
-PikoViewer.exe --smoke-screenshot out-150.png --smoke-scale 1.5 "D:\Pictures"
-
-# 打开目录中第一张图
-PikoViewer.exe --smoke-screenshot out-single.png --smoke-single "D:\Pictures"
-
-# 指定放大倍数（用于大图分块加载回归，例如 6 倍适应缩放）
-PikoViewer.exe --smoke-screenshot out-large.png --smoke-single --smoke-zoom 6 "D:\Pictures"
-
-# 大图分块 + 旋转/翻转回归（旋转 0..3 个 90°，可组合 --smoke-flip-h / --smoke-flip-v）
-PikoViewer.exe --smoke-screenshot out-large-rot.png --smoke-single --smoke-zoom 6 --smoke-rotate 1 --smoke-flip-h "D:\Pictures"
-
-# 进入第一个压缩包
-PikoViewer.exe --smoke-screenshot out-archive.png --smoke-archive "D:\Pictures"
-
-# 设置页（滚动到 SMB 共享区域）
-PikoViewer.exe --smoke-screenshot out-settings-smb.png --smoke-settings-smb "D:\Pictures"
+```bash
+PikoViewer.exe --smoke-screenshot out-browse.png "D:/Pictures"
+PikoViewer.exe --smoke-screenshot out-single.png --smoke-single "D:/Pictures"
+PikoViewer.exe --smoke-screenshot out-large.png --smoke-single --smoke-zoom 6 "D:/Pictures"
+PikoViewer.exe --smoke-screenshot out-large-rot.png --smoke-single --smoke-zoom 6 --smoke-rotate 1 --smoke-flip-h "D:/Pictures"
+PikoViewer.exe --smoke-screenshot out-archive.png --smoke-archive "D:/Pictures"
+PikoViewer.exe --smoke-screenshot out-settings.png --smoke-settings "D:/Pictures"
+PikoViewer.exe --smoke-screenshot out-settings-smb.png --smoke-settings-smb "D:/Pictures"
+PikoViewer.exe --smoke-screenshot out-about.png --smoke-about "D:/Pictures"
 ```
 
-## 视频支持
+Additional flags: `--smoke-scale <f32>` (e.g. `1.5` for DPI simulation), `--smoke-help`, `--smoke-select-first`, `--smoke-flip-v`, `--debug`.
 
-视频播放与缩略图依赖系统 FFmpeg：
+## Project Structure
 
-- 将 `ffmpeg.exe`、`ffprobe.exe` 放入 `PATH`，或
-- 设置环境变量 `FFMPEG_DIR` 指向包含 `bin/ffmpeg.exe`、`bin/ffprobe.exe` 的目录。
-
-没有 FFmpeg 时，图片与压缩包功能不受影响，视频区域会显示不可用。有 FFmpeg 但系统没有可用音频输出设备时，视频仍可静音播放。
-
-## 目录结构
-
-```
+```text
 src/
-  main.rs        入口与 UI 编排
-  paths.rs       压缩包虚拟路径（archive!/inner）、本地/SMB 统一文件接口、应用数据目录迁移
-  smb.rs         SMB/Samba 客户端（smb2 纯 Rust）、连接管理、远程目录/读取/元数据缓存
-  model.rs       排序/网格/worker 消息
-  archive.rs     zip/7z 读取与目录列举
-  decode.rs      缩略图/预览/全图解码（解压前尺寸校验、解码限制、SVG 渲染）
-  thumbnail.rs   SQLite 缩略图缓存与 worker
-  tile.rs        大图分块加载：概览纹理 + 1024px 按需瓦片 + LRU 纹理解码服务
-  config.rs      设置持久化（窗口尺寸/位置、主题、视频、SMB 已保存连接）
-  platform.rs    回收站、剪贴板、壁纸、虚拟桌面范围
-  fs_scan.rs     异步扫描、搜索、排序
-  media/         扩展名识别、GIF、FFmpeg 视频与 cpal 音频输出
-  ui/            字体、主题、图标；viewer.rs 查看器、browse.rs 浏览/工具栏/网格、tree.rs 目录树、settings.rs 设置页
+  main.rs        Entry point, UI orchestration, worker scheduling
+  paths.rs       Virtual archive paths, unified local/SMB file helpers, app data dirs & migration
+  smb.rs         Pure-Rust SMB/Samba client, connection/root management, remote caches
+  model.rs       Sort/grid types and worker messages
+  archive.rs     ZIP/7z reading and directory listing
+  decode.rs      Thumbnail/preview/full decode, dimension limits, SVG rendering, EXIF
+  thumbnail.rs   SQLite thumbnail cache + decode workers
+  tile.rs        Large-image tile service (overview + 1024px LRU tiles)
+  config.rs      Settings persistence (window, theme, video, SMB saved paths)
+  platform.rs    Trash, clipboard, wallpaper, default apps, virtual screen bounds
+  fs_scan.rs     Async scanning, search, sorting
+  media/         Media extension detection, GIF, FFmpeg video, cpal audio
+  ui/            Fonts/theme/icons; viewer.rs, browse.rs, tree.rs, settings.rs
+assets/
+  icons/         Embedded SVG UI icons
+  branding/      PikoViewer logo source, PNG exports, ICO, preview sheet
+docs/            Cross-platform notes and historical design notes
+scripts/         third-party notice generator
 ```
 
-## 功能概览
+## Known Limitations
 
-- 浏览：异步扫描、目录树异步加载、浅色/深色/跟随系统主题切换、缩略图 SQLite 缓存（按 DPI 分档 224/336/448）、自然排序 / 降序 / 文件夹优先 / 类型排序、递归搜索防抖与取消、隐藏不支持文件计数并可一键显示。
-- 查看：深色画布、顶部固定胶片条、底部固定工具栏、光标锚点缩放、拖拽平移、旋转/翻转、全屏、幻灯片、EXIF 信息、大图分块按需加载（概览纹理 + 1024px tiles）；GIF 与视频支持同样的缩放/平移并复用纹理；视频支持音频输出（cpal + FFmpeg PCM）、静音与音量调节；解码失败可重试；多页 TIFF、动态 WebP/APNG 会提示当前仅显示首帧（APNG 扩展名可直接打开）。
-- 压缩包：zip/7z 浏览、嵌套压缩包、包内图片复制；损坏/加密包明确报错；7z 固实块目前仅缓存最近一个条目，不同条目仍从块首解压；zip 文件名优先 UTF-8（带标志或未带标志但内容为合法 UTF-8），旧式中文包在 Windows 下按 GBK 解码，其余回退 CP437；重名条目按目录项去重并读取首个匹配条目。
-- 格式：支持 JPG/PNG/APNG/GIF/BMP/WebP/TIFF/ICO/SVG（SVG 用 resvg 栅格化），以及 FFmpeg 视频。
-- SMB/Samba：设置页管理多个路径（主机、共享、可选子目录、访客或域/账号/密码），每条路径独立保存/连接/断开/删除；每条路径作为目录树根节点与“此电脑”并列显示，未连接时点击根节点自动连接；支持远程缩略图、预览、全图查看、旋转/翻转、信息/EXIF、GIF 播放、复制图片/路径，以及下载缓存后播放远程视频。
-- 状态：窗口尺寸/位置持久化并在启动时 clamp 到虚拟桌面范围内，设置每 2 秒有变更时落盘，正常退出也会保存。
+- Images inside archives do not support video/GIF playback; encrypted archives are rejected.
+- 7z solid blocks cache only the most recently decoded entry; other entries re-decode from the block start.
+- HEIC / AVIF / RAW are not supported yet.
+- Virtual archive paths are still string-based (`archive!/inner`) and remain ambiguous if a Unix filename contains `!/`.
+- SMB saved credentials are plain text in the local config; SMB remote archives/recursive search/auto-watching are not implemented; remote video requires downloading to cache first.
+- The application UI is currently Simplified Chinese only; macOS/Linux runtime verification is still pending.
+- Windows may show SmartScreen warnings for newly built unsigned executables.
 
-## 当前阶段
+## Debugging
 
-已完成 M0–M4、P0 清单 T-01..T-15 以及 SMB/Samba 远程浏览；后续体验项见 `docs/revamp-todo.md` 和 `docs/pikoviewer-revamp-plan.md`。
+- `--debug` writes `%TEMP%/PikoViewer_debug.log` (or the OS temp directory on other platforms).
+- Worker-thread panics are always logged, even without `--debug`.
 
-## 调试
+## License & Third-Party Compliance
 
-- `--debug` 写入 `%TEMP%/PikoViewer_debug.log`。
-- worker 线程 panic 始终记录。
+PikoViewer is licensed under the **Apache License 2.0** (see [LICENSE](LICENSE) and [NOTICE](NOTICE)).
+
+Third-party Rust crates are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), with the complete license and notice texts collected in [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt).
+
+- `THIRD_PARTY_NOTICES.md` covers all **539** third-party packages resolved in `Cargo.lock` (including build, dev and platform-specific dependencies), with declared and elected licenses.
+- Where a crate offers multiple options (`OR`), PikoViewer elects permissive options (MIT / Apache-2.0 / BSD / BSL / ISC / Zlib); GPL/LGPL alternatives are not elected.
+- Bundled `epaint_default_fonts` fonts retain their OFL-1.1 and Ubuntu Font Licence notices; additional notice files (for example `cfg_aliases`, `crossbeam-channel`, `normpath`) are included in the bundle.
+- **FFmpeg / ffprobe** are optional external executables, not bundled or linked; users install them separately under their own license.
+- SQLite (via `rusqlite` / `libsqlite3-sys` bundled) is in the public domain; the Rust bindings are MIT licensed.
+- Regenerate the notices after dependency updates with:
+
+```bash
+python scripts/generate_third_party_notices.py
+```
+
+When distributing binary releases, include `LICENSE`, `NOTICE`, `THIRD_PARTY_NOTICES.md`, and `THIRD_PARTY_LICENSES.txt` alongside the executable.

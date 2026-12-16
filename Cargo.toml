@@ -3,6 +3,8 @@ name = "pikoviewer"
 version = "0.3.0-dev"
 edition = "2024"
 rust-version = "1.95"
+license = "Apache-2.0"
+description = "PikoViewer (微图) - a minimal cross-platform image browser and viewer"
 
 [[bin]]
 name = "PikoViewer"

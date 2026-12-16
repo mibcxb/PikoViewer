@@ -1,0 +1,8 @@
+PikoViewer (微图)
+Copyright 2026 PikoViewer contributors
+
+This product includes software developed by third parties.
+See THIRD_PARTY_NOTICES.md and THIRD_PARTY_LICENSES.txt for the list of
+third-party components and their full license texts.
+
+Optional external tools (FFmpeg/ffprobe) are not bundled with PikoViewer.
