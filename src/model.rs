@@ -95,6 +95,15 @@ pub(crate) enum WorkResult {
     },
 }
 
+#[derive(Clone, Default)]
+pub(crate) struct FileMetaInfo {
+    pub(crate) dims: Option<(u32, u32)>,
+    pub(crate) size: Option<u64>,
+    pub(crate) modified_secs: Option<u64>,
+    pub(crate) exif: Option<String>,
+    pub(crate) hint: Option<String>,
+}
+
 pub(crate) struct GifAnim {
     pub(crate) frames: Vec<(Duration, ColorImage)>,
     pub(crate) idx: usize,

@@ -749,6 +749,7 @@ impl ImageBrowser {
 
     pub(crate) fn preview_under_tree(&mut self, ui: &mut egui::Ui, img_h: f32) {
         let sel = self.selected.clone();
+        let meta_info = sel.as_ref().map(|s| self.file_meta(s));
         let w = ui.available_width();
         let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, img_h), Sense::click());
         let painter = ui.painter_at(rect);
@@ -875,26 +876,24 @@ impl ImageBrowser {
                     );
                     ui.add_space(2.0);
                     let mut parts: Vec<String> = Vec::new();
+                    let meta = meta_info.as_ref();
                     let dims = if is_video_ext(sel) {
                         self.video
                             .as_ref()
                             .filter(|v| v.path == *sel && v.width > 0)
                             .map(|v| format!("{} × {}", v.width, v.height))
                     } else {
-                        image::image_dimensions(io_path(sel))
-                            .ok()
+                        meta.and_then(|m| m.dims)
                             .map(|(w, h)| format!("{} × {}", w, h))
                     };
                     if let Some(d) = dims {
                         parts.push(d);
                     }
-                    if let Ok(meta) = fs::metadata(io_path(sel)) {
-                        parts.push(format!("{:.1} KB", meta.len() as f64 / 1024.0));
-                        if let Ok(t) = meta.modified()
-                            && let Ok(d) = t.duration_since(SystemTime::UNIX_EPOCH)
-                        {
-                            parts.push(format_epoch(d.as_secs()));
-                        }
+                    if let Some(sz) = meta.and_then(|m| m.size) {
+                        parts.push(format!("{:.1} KB", sz as f64 / 1024.0));
+                    }
+                    if let Some(secs) = meta.and_then(|m| m.modified_secs) {
+                        parts.push(format_epoch(secs));
                     }
                     let ext = sel
                         .extension()
@@ -911,11 +910,11 @@ impl ImageBrowser {
                                 .color(pal().text_2),
                         );
                     }
-                    if let Some(exif) = crate::decode::exif_summary(sel) {
+                    if let Some(exif) = meta.and_then(|m| m.exif.as_deref()) {
                         ui.add_space(2.0);
                         ui.label(egui::RichText::new(exif).size(11.5).color(pal().text_2));
                     }
-                    if let Some(hint) = crate::decode::image_extra_hint(sel) {
+                    if let Some(hint) = meta.and_then(|m| m.hint.as_deref()) {
                         ui.add_space(2.0);
                         ui.label(egui::RichText::new(hint).size(11.5).color(pal().text_2));
                     }

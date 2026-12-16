@@ -1,8 +1,9 @@
 //! Image decoding: thumbnails, previews and full-resolution images.
 
-use std::fs::File;
-use std::io::{BufRead, BufReader, Cursor, Read, Seek};
+use std::fs::{self, File};
+use std::io::{BufRead, BufReader, Cursor, Read, Seek, SeekFrom};
 use std::path::Path;
+use std::time::SystemTime;
 
 use egui::ColorImage;
 use image::imageops::FilterType;
@@ -11,6 +12,7 @@ use image::{DynamicImage, ImageReader, Limits};
 use crate::archive::ArchiveService;
 use crate::media::is_video_ext;
 use crate::media::video::decode_video_thumb;
+use crate::model::FileMetaInfo;
 use crate::paths::{io_path, is_archive_entry};
 
 pub(crate) const THUMB_SIZE: u32 = 224;
@@ -226,30 +228,29 @@ fn tiff_u32(b: &[u8], le: bool) -> u32 {
     }
 }
 
-pub(crate) fn tiff_page_count_bytes(bytes: &[u8]) -> Option<u32> {
-    if bytes.len() < 8 {
-        return None;
-    }
-    let le = match &bytes[0..2] {
+fn tiff_page_count_reader<R: Read + Seek>(reader: &mut R) -> Option<u32> {
+    let mut header = [0u8; 8];
+    reader.read_exact(&mut header).ok()?;
+    let le = match &header[0..2] {
         b"II" => true,
         b"MM" => false,
         _ => return None,
     };
-    if tiff_u16(&bytes[2..4], le) != 42 {
+    if tiff_u16(&header[2..4], le) != 42 {
         return None;
     }
-    let mut offset = tiff_u32(&bytes[4..8], le) as usize;
+    let mut offset = tiff_u32(&header[4..8], le) as u64;
     let mut pages = 0u32;
     while offset != 0 && pages < 1000 {
-        if offset + 2 > bytes.len() {
-            return None;
-        }
-        let n = tiff_u16(&bytes[offset..offset + 2], le) as usize;
+        reader.seek(SeekFrom::Start(offset)).ok()?;
+        let mut count = [0u8; 2];
+        reader.read_exact(&mut count).ok()?;
+        let n = tiff_u16(&count, le) as u64;
         let next_pos = offset.checked_add(2 + n * 12)?;
-        if next_pos + 4 > bytes.len() {
-            return None;
-        }
-        offset = tiff_u32(&bytes[next_pos..next_pos + 4], le) as usize;
+        reader.seek(SeekFrom::Start(next_pos)).ok()?;
+        let mut next = [0u8; 4];
+        reader.read_exact(&mut next).ok()?;
+        offset = tiff_u32(&next, le) as u64;
         pages += 1;
     }
     (pages > 0).then_some(pages)
@@ -267,8 +268,41 @@ fn tiff_page_count(path: &Path) -> Option<u32> {
     if ext != "tif" && ext != "tiff" {
         return None;
     }
-    let bytes = std::fs::read(io_path(path)).ok()?;
-    tiff_page_count_bytes(&bytes)
+    let mut file = File::open(io_path(path)).ok()?;
+    tiff_page_count_reader(&mut file)
+}
+
+/// Collect non-preview file metadata once at the UI boundary.
+pub(crate) fn collect_file_meta(path: &Path) -> FileMetaInfo {
+    let archive = is_archive_entry(path);
+    let is_dir = !archive && path.is_dir();
+    let meta = if archive {
+        None
+    } else {
+        fs::metadata(io_path(path)).ok()
+    };
+    let dims = if archive || is_dir || is_video_ext(path) {
+        None
+    } else {
+        image::image_dimensions(io_path(path)).ok()
+    };
+    let modified_secs = meta
+        .as_ref()
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs());
+    let (exif, hint) = if archive || is_dir || is_video_ext(path) {
+        (None, None)
+    } else {
+        (exif_summary(path), image_extra_hint(path))
+    };
+    FileMetaInfo {
+        dims,
+        size: meta.map(|m| m.len()),
+        modified_secs,
+        exif,
+        hint,
+    }
 }
 
 pub(crate) fn is_apng_bytes(bytes: &[u8]) -> bool {
@@ -462,8 +496,8 @@ mod tests {
         bytes.extend_from_slice(&14u32.to_le_bytes()); // next IFD
         bytes.extend_from_slice(&0u16.to_le_bytes()); // IFD2: 0 entries
         bytes.extend_from_slice(&0u32.to_le_bytes()); // end
-        assert_eq!(tiff_page_count_bytes(&bytes), Some(2));
-        assert_eq!(tiff_page_count_bytes(b"II*\0bad"), None);
+        assert_eq!(tiff_page_count_reader(&mut Cursor::new(&bytes)), Some(2));
+        assert_eq!(tiff_page_count_reader(&mut Cursor::new(b"II*\0bad")), None);
     }
 
     #[test]
@@ -495,6 +529,23 @@ mod tests {
         let rgba = img.to_rgba8();
         assert_eq!(rgba.get_pixel(1, 1).0, [255, 0, 0, 255]);
         assert!(render_svg(b"not svg").is_none());
+    }
+
+    #[test]
+    fn file_meta_collects_dimensions_and_size_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.png");
+        let img = image::RgbImage::from_pixel(3, 2, image::Rgb([255, 0, 0]));
+        img.save(&path).unwrap();
+        let meta = collect_file_meta(&path);
+        assert_eq!(meta.dims, Some((3, 2)));
+        assert_eq!(meta.size, Some(fs::metadata(&path).unwrap().len()));
+        assert!(meta.exif.is_none());
+        assert!(meta.hint.is_none());
+
+        let dir_meta = collect_file_meta(dir.path());
+        assert!(dir_meta.dims.is_none());
+        assert!(dir_meta.exif.is_none());
     }
 
     #[test]

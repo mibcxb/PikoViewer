@@ -23,7 +23,7 @@ use paths::{
 };
 
 mod model;
-use model::{GifAnim, GridSize, SortType, ThemePref, Work, WorkResult};
+use model::{FileMetaInfo, GifAnim, GridSize, SortType, ThemePref, Work, WorkResult};
 
 mod media;
 use media::video::{VideoCmd, VideoEvent, VideoUiState, format_ts, video_worker};
@@ -139,6 +139,7 @@ struct ImageBrowser {
     previews: HashMap<PathBuf, TextureHandle>,
     preview_pending: HashMap<PathBuf, u64>,
     preview_failed: HashMap<PathBuf, (u64, u64)>,
+    meta_cache: Option<(PathBuf, (u64, u64), FileMetaInfo)>,
     gif: Option<GifAnim>,
     gif_path: Option<PathBuf>,
     gif_pending: HashMap<PathBuf, u64>,
@@ -297,6 +298,7 @@ impl ImageBrowser {
             previews: HashMap::new(),
             preview_pending: HashMap::new(),
             preview_failed: HashMap::new(),
+            meta_cache: None,
             gif: None,
             gif_path: None,
             gif_pending: HashMap::new(),
@@ -382,6 +384,7 @@ impl ImageBrowser {
         self.tile_tx.close();
         self.preview_pending.clear();
         self.preview_failed.clear();
+        self.meta_cache = None;
         self.previews.clear();
         self.preview_order.clear();
         self.reset_gif();
@@ -538,6 +541,19 @@ impl ImageBrowser {
         (mtime, meta.len())
     }
 
+    fn file_meta(&mut self, path: &Path) -> FileMetaInfo {
+        let stamp = Self::thumb_stamp(path);
+        if let Some((p, st, meta)) = &self.meta_cache
+            && p == path
+            && *st == stamp
+        {
+            return meta.clone();
+        }
+        let meta = decode::collect_file_meta(path);
+        self.meta_cache = Some((path.to_path_buf(), stamp, meta.clone()));
+        meta
+    }
+
     fn forget_thumb(&mut self, path: &Path) {
         self.thumbs.remove(path);
         self.thumb_order.retain(|p| p != path);
@@ -545,6 +561,9 @@ impl ImageBrowser {
         self.thumb_pending.remove(path);
         self.previews.remove(path);
         self.preview_failed.remove(path);
+        if self.meta_cache.as_ref().is_some_and(|(p, _, _)| p == path) {
+            self.meta_cache = None;
+        }
         if let Some(db) = &self._db {
             db.delete_path(&thumbnail::path_key(path));
         }

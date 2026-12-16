@@ -711,10 +711,11 @@ impl ImageBrowser {
     }
 
     pub(crate) fn viewer_info(&mut self, ctx: &egui::Context, path: &Path) {
-        let meta = image::image_dimensions(io_path(path)).ok();
-        let size = fs::metadata(io_path(path)).ok().map(|m| m.len());
-        let exif_text = crate::decode::exif_summary(path);
-        let extra_hint = crate::decode::image_extra_hint(path);
+        let meta_info = self.file_meta(path);
+        let meta = meta_info.dims;
+        let size = meta_info.size;
+        let exif_text = meta_info.exif;
+        let extra_hint = meta_info.hint;
         let top = 132.0;
         egui::Area::new(egui::Id::unique("viewer_info"))
             .anchor(Align2::LEFT_TOP, egui::vec2(20.0, top))
