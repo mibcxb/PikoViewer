@@ -12,6 +12,7 @@ use std::time::Duration;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample, StreamConfig};
 
+use crate::media::kill_child;
 use crate::media::video::{ffmpeg_available, ffmpeg_exe};
 
 struct AudioShared {
@@ -153,13 +154,6 @@ pub(crate) fn decode_s16le(raw: &[u8], carry: &mut Option<u8>, out: &mut Vec<f32
     }
     if idx < raw.len() {
         *carry = Some(raw[idx]);
-    }
-}
-
-fn kill_child(child: &mut Option<Child>) {
-    if let Some(mut c) = child.take() {
-        let _ = c.kill();
-        let _ = c.wait();
     }
 }
 

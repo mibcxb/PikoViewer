@@ -5,27 +5,33 @@ pub(crate) mod gif;
 pub(crate) mod video;
 
 use std::path::Path;
+use std::process::Child;
 
-pub(crate) fn is_image_ext(path: &Path) -> bool {
-    let ext = path
-        .extension()
+/// Kill and reap a child process, if any.
+pub(crate) fn kill_child(child: &mut Option<Child>) {
+    if let Some(mut c) = child.take() {
+        let _ = c.kill();
+        let _ = c.wait();
+    }
+}
+
+pub(crate) fn ext_lower(path: &Path) -> String {
+    path.extension()
         .and_then(|e| e.to_str())
         .unwrap_or("")
-        .to_lowercase();
+        .to_lowercase()
+}
+
+pub(crate) fn is_image_ext(path: &Path) -> bool {
     matches!(
-        ext.as_str(),
+        ext_lower(path).as_str(),
         "jpg" | "jpeg" | "png" | "apng" | "gif" | "bmp" | "webp" | "tiff" | "tif" | "ico" | "svg"
     )
 }
 
 pub(crate) fn is_video_ext(path: &Path) -> bool {
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_lowercase();
     matches!(
-        ext.as_str(),
+        ext_lower(path).as_str(),
         "mp4"
             | "mkv"
             | "avi"
@@ -47,12 +53,5 @@ pub(crate) fn is_media_ext(path: &Path) -> bool {
 }
 
 pub(crate) fn is_gif(path: &Path) -> bool {
-    matches!(
-        path.extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("")
-            .to_lowercase()
-            .as_str(),
-        "gif"
-    )
+    ext_lower(path) == "gif"
 }

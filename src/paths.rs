@@ -101,66 +101,54 @@ pub(crate) fn fs_path_components(p: &Path) -> Vec<PathBuf> {
     parts
 }
 
+#[cfg(any(windows, all(unix, not(target_os = "macos"))))]
 fn env_dir(name: &str) -> Option<PathBuf> {
     std::env::var_os(name)
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
 }
 
-/// Per-user configuration directory for settings.
-pub(crate) fn app_config_dir() -> PathBuf {
-    #[cfg(windows)]
-    {
-        if let Some(base) = env_dir("APPDATA") {
-            return base.join("rImageViewer");
-        }
-    }
-    #[cfg(target_os = "macos")]
-    {
-        return crate::fs_scan::home_dir()
-            .join("Library")
-            .join("Application Support")
-            .join("rImageViewer");
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        if let Some(base) = env_dir("XDG_CONFIG_HOME") {
-            return base.join("rImageViewer");
-        }
-        return crate::fs_scan::home_dir()
-            .join(".config")
-            .join("rImageViewer");
-    }
-    #[allow(unreachable_code)]
+#[derive(Clone, Copy)]
+pub(crate) enum AppDirKind {
+    Config,
+    Cache,
+}
+
+#[cfg(windows)]
+fn app_dir(_kind: AppDirKind) -> PathBuf {
+    env_dir("APPDATA")
+        .map(|base| base.join("rImageViewer"))
+        .unwrap_or_else(|| crate::fs_scan::home_dir().join(".rImageViewer"))
+}
+
+#[cfg(target_os = "macos")]
+fn app_dir(kind: AppDirKind) -> PathBuf {
+    let base = match kind {
+        AppDirKind::Config => "Library/Application Support",
+        AppDirKind::Cache => "Library/Caches",
+    };
+    crate::fs_scan::home_dir().join(base).join("rImageViewer")
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn app_dir(kind: AppDirKind) -> PathBuf {
+    let (env_name, fallback) = match kind {
+        AppDirKind::Config => ("XDG_CONFIG_HOME", ".config"),
+        AppDirKind::Cache => ("XDG_CACHE_HOME", ".cache"),
+    };
+    env_dir(env_name)
+        .unwrap_or_else(|| crate::fs_scan::home_dir().join(fallback))
+        .join("rImageViewer")
+}
+
+#[cfg(not(any(windows, unix)))]
+fn app_dir(_kind: AppDirKind) -> PathBuf {
     crate::fs_scan::home_dir().join(".rImageViewer")
 }
 
-/// Per-user cache directory for thumbnails.
-pub(crate) fn app_cache_dir() -> PathBuf {
-    #[cfg(windows)]
-    {
-        if let Some(base) = env_dir("APPDATA") {
-            return base.join("rImageViewer");
-        }
-    }
-    #[cfg(target_os = "macos")]
-    {
-        return crate::fs_scan::home_dir()
-            .join("Library")
-            .join("Caches")
-            .join("rImageViewer");
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        if let Some(base) = env_dir("XDG_CACHE_HOME") {
-            return base.join("rImageViewer");
-        }
-        return crate::fs_scan::home_dir()
-            .join(".cache")
-            .join("rImageViewer");
-    }
-    #[allow(unreachable_code)]
-    crate::fs_scan::home_dir().join(".rImageViewer")
+/// Per-user application data directory (settings or thumbnail cache).
+pub(crate) fn app_data_dir(kind: AppDirKind) -> PathBuf {
+    app_dir(kind)
 }
 
 /// Normalize a path for cache keys: resolve when possible and strip Windows `\\?\`.
@@ -357,6 +345,17 @@ mod tests {
         assert_eq!(strip_verbatim(&p), PathBuf::from(&long));
         let virtual_p = format!("{}!/a.jpg", "x".repeat(260));
         assert_eq!(io_path(Path::new(&virtual_p)), PathBuf::from(&virtual_p));
+    }
+
+    #[test]
+    fn app_dirs_end_with_app_folder() {
+        for kind in [AppDirKind::Config, AppDirKind::Cache] {
+            assert!(
+                app_data_dir(kind)
+                    .to_string_lossy()
+                    .ends_with("rImageViewer")
+            );
+        }
     }
 
     #[test]

@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::model::{GridSize, SortType, ThemePref};
-use crate::paths::app_config_dir;
+use crate::paths::{AppDirKind, app_data_dir};
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub(crate) struct Settings {
@@ -58,7 +58,7 @@ impl Default for Settings {
 }
 
 pub(crate) fn settings_path() -> PathBuf {
-    app_config_dir().join("settings.json")
+    app_data_dir(AppDirKind::Config).join("settings.json")
 }
 
 pub(crate) fn load() -> Settings {

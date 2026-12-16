@@ -22,7 +22,7 @@ pub(crate) const MAX_DB_ROWS: i64 = 20_000;
 pub(crate) const MAX_DB_BYTES: i64 = 512 * 1024 * 1024;
 
 pub(crate) fn db_path() -> PathBuf {
-    crate::paths::app_cache_dir().join("thumb_cache.db")
+    crate::paths::app_data_dir(crate::paths::AppDirKind::Cache).join("thumb_cache.db")
 }
 
 pub(crate) fn path_key(p: &Path) -> String {

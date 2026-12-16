@@ -11,6 +11,7 @@ use crossbeam_channel::{Receiver as XReceiver, Sender as XSender, unbounded};
 use egui::{ColorImage, TextureHandle};
 
 use crate::media::audio::AudioEngine;
+use crate::media::kill_child;
 
 pub(crate) fn ffmpeg_bin(name: &str) -> PathBuf {
     let exe = if cfg!(windows) {
@@ -229,13 +230,6 @@ fn spawn_ffmpeg(path: &Path, seek_sec: f64, w: u32, h: u32) -> Option<(Child, XR
         })
         .ok();
     Some((child, rx))
-}
-
-fn kill_child(child: &mut Option<Child>) {
-    if let Some(mut c) = child.take() {
-        let _ = c.kill();
-        let _ = c.wait();
-    }
 }
 
 pub(crate) enum VideoCmd {

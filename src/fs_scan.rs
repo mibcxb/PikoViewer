@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::time::SystemTime;
 
 use crate::archive::ArchiveService;
-use crate::media::is_media_ext;
+use crate::media::{ext_lower, is_media_ext};
 use crate::model::SortType;
 use crate::paths::{io_path, is_archive_ext, split_archive, strip_verbatim};
 
@@ -337,13 +337,6 @@ pub(crate) fn natural_cmp(a: &str, b: &str) -> Ordering {
     a.len().cmp(&b.len())
 }
 
-fn ext_key(p: &Path) -> String {
-    p.extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_lowercase()
-}
-
 pub(crate) fn sort_files(
     files: &mut [PathBuf],
     sort: SortType,
@@ -374,8 +367,8 @@ pub(crate) fn sort_files(
                 time_key(a, |m| m.modified().ok()).cmp(&time_key(b, |m| m.modified().ok()))
             }
             SortType::FileType => {
-                let ea = ext_key(a);
-                let eb = ext_key(b);
+                let ea = ext_lower(a);
+                let eb = ext_lower(b);
                 ea.cmp(&eb)
                     .then_with(|| natural_cmp(&name_key(a), &name_key(b)))
             }
