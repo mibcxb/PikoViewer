@@ -894,7 +894,9 @@ impl ImageBrowser {
                                 } else {
                                     self.settings.smb_connections.push(conn.clone());
                                 }
-                                config::save(&self.settings);
+                                if let Err(e) = config::save(&self.settings) {
+                                    save_error = Some(crate::i18n::tf("保存设置失败：{}", &[&e]));
+                                }
                             }
                             Err(e) => {
                                 save_error =
@@ -1156,6 +1158,20 @@ impl ImageBrowser {
         self.open_viewer(media[ni].clone());
     }
 
+    pub(crate) fn save_settings_with_feedback(&mut self) -> bool {
+        match config::save(&self.settings) {
+            Ok(()) => {
+                self.settings_dirty = false;
+                true
+            }
+            Err(e) => {
+                self.settings_dirty = false;
+                self.toast = Some((crate::i18n::tf("保存设置失败：{}", &[&e]), Instant::now()));
+                false
+            }
+        }
+    }
+
     fn sync_window_state(&mut self, ctx: &egui::Context) {
         let want_dark = match self.settings.theme {
             ThemePref::Light => false,
@@ -1205,8 +1221,7 @@ impl ImageBrowser {
                 self.settings_dirty = true;
             }
             if self.settings_dirty && self.settings_saved_at.elapsed() >= Duration::from_secs(2) {
-                config::save(&self.settings);
-                self.settings_dirty = false;
+                let _ = self.save_settings_with_feedback();
                 self.settings_saved_at = Instant::now();
             }
         }
@@ -1609,8 +1624,10 @@ impl ImageBrowser {
 
 impl Drop for ImageBrowser {
     fn drop(&mut self) {
-        if self.smoke.is_none() {
-            config::save(&self.settings);
+        if self.smoke.is_none()
+            && let Err(e) = config::save(&self.settings)
+        {
+            eprintln!("PikoViewer: failed to save settings on exit: {e}");
         }
     }
 }

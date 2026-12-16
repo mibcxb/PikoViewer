@@ -1,7 +1,7 @@
 //! Persisted user settings (JSON under the app data directory).
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -98,8 +98,10 @@ pub(crate) fn load() -> Settings {
         return Settings::default();
     };
     let mut settings: Settings = serde_json::from_str(&text).unwrap_or_default();
-    if migrate_legacy_smb_passwords(&mut settings) {
-        save(&settings);
+    if migrate_legacy_smb_passwords(&mut settings)
+        && let Err(e) = save(&settings)
+    {
+        eprintln!("PikoViewer: failed to save migrated settings: {e}");
     }
     settings
 }
@@ -125,19 +127,24 @@ fn migrate_legacy_smb_passwords(settings: &mut Settings) -> bool {
     changed
 }
 
-pub(crate) fn save(settings: &Settings) {
+pub(crate) fn save(settings: &Settings) -> Result<(), String> {
     let path = settings_path();
+    save_to_path(settings, &path)
+}
+
+fn save_to_path(settings: &Settings, path: &Path) -> Result<(), String> {
     let Some(parent) = path.parent() else {
-        return;
+        return Err("cannot determine config directory".to_string());
     };
-    let _ = fs::create_dir_all(parent);
-    let Ok(json) = serde_json::to_string_pretty(settings) else {
-        return;
-    };
+    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    let json = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())?;
     let tmp = path.with_extension("json.tmp");
-    if fs::write(&tmp, json).is_ok() {
-        let _ = fs::rename(&tmp, &path);
+    fs::write(&tmp, json).map_err(|e| e.to_string())?;
+    if let Err(e) = fs::rename(&tmp, path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(e.to_string());
     }
+    Ok(())
 }
 
 pub(crate) fn clamp_window_size(size: [f32; 2]) -> [f32; 2] {
@@ -238,5 +245,23 @@ mod tests {
         let parsed: Result<Settings, _> = serde_json::from_str("{ not json");
         assert!(parsed.is_err());
         assert_eq!(Settings::default().slide_interval_ms, 3000);
+    }
+
+    #[test]
+    fn save_to_path_writes_atomically_and_reports_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let ok_path = dir.path().join("config").join("settings.json");
+        let mut s = Settings::default();
+        s.locale = "en".into();
+        save_to_path(&s, &ok_path).unwrap();
+        let text = fs::read_to_string(&ok_path).unwrap();
+        let back: Settings = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.locale, "en");
+        assert!(!ok_path.with_extension("json.tmp").exists());
+
+        let blocker = dir.path().join("blocked");
+        fs::write(&blocker, b"file").unwrap();
+        let bad_path = blocker.join("settings.json");
+        assert!(save_to_path(&s, &bad_path).is_err());
     }
 }

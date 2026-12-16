@@ -96,7 +96,9 @@ impl ImageBrowser {
         }
         if !virtual_entry {
             if ui.button(crate::i18n::t("用默认程序打开")).clicked() {
-                let _ = platform::open_with_default(f);
+                if let Err(e) = platform::open_with_default(f) {
+                    self.toast = Some((crate::i18n::tf("打开失败：{}", &[&e]), Instant::now()));
+                }
                 ui.close();
             }
             if ui.button(crate::i18n::t("在资源管理器中显示")).clicked() {
@@ -106,8 +108,7 @@ impl ImageBrowser {
         }
         ui.separator();
         if ui.button(crate::i18n::t("复制路径")).clicked() {
-            let _ = platform::copy_text(&crate::paths::display_path(f));
-            self.toast = Some((crate::i18n::t("已复制路径"), Instant::now()));
+            self.copy_path_feedback(f);
             ui.close();
         }
         if ui.button(crate::i18n::t("复制图片")).clicked() {
@@ -161,7 +162,7 @@ impl ImageBrowser {
         let tx = self.copy_tx.clone();
         let ctx = ctx.clone();
         self.toast = Some((crate::i18n::t("正在复制图片…"), Instant::now()));
-        let _ = std::thread::Builder::new()
+        if let Err(e) = std::thread::Builder::new()
             .name("copy-image".into())
             .spawn(move || {
                 let res = if crate::smb::is_smb_path(&path) {
@@ -179,7 +180,20 @@ impl ImageBrowser {
                 };
                 let _ = tx.send(res);
                 ctx.request_repaint();
-            });
+            })
+        {
+            self.toast = Some((
+                crate::i18n::tf("复制失败: {}", &[&e.to_string()]),
+                Instant::now(),
+            ));
+        }
+    }
+
+    fn copy_path_feedback(&mut self, path: &Path) {
+        match platform::copy_text(&crate::paths::display_path(path)) {
+            Ok(()) => self.toast = Some((crate::i18n::t("已复制路径"), Instant::now())),
+            Err(e) => self.toast = Some((crate::i18n::tf("复制失败: {}", &[&e]), Instant::now())),
+        }
     }
 
     pub(crate) fn apply_rename(&mut self, old: &Path, new_name: &str) {
@@ -574,8 +588,8 @@ impl ImageBrowser {
             self.refresh_all();
         }
         if copy_path {
-            let _ = platform::copy_text(&crate::paths::display_path(&self.current_dir));
-            self.toast = Some((crate::i18n::t("已复制路径"), Instant::now()));
+            let path = self.current_dir.clone();
+            self.copy_path_feedback(&path);
         }
     }
 

@@ -686,16 +686,22 @@ impl ImageBrowser {
             self.toast = Some((crate::i18n::t("已清空缩略图缓存"), Instant::now()));
         }
         if open_config_dir {
-            config::save(&self.settings);
-            if let Some(parent) = config::settings_path().parent() {
-                let _ = platform::open_with_default(parent);
+            let _ = self.save_settings_with_feedback();
+            if let Some(parent) = config::settings_path().parent()
+                && let Err(e) = platform::open_with_default(parent)
+            {
+                self.toast = Some((crate::i18n::tf("打开失败：{}", &[&e]), Instant::now()));
             }
         }
         if open_lang_dir {
-            config::save(&self.settings);
+            let _ = self.save_settings_with_feedback();
             let dir = crate::paths::app_data_dir(crate::paths::AppDirKind::Config).join("lang");
-            let _ = std::fs::create_dir_all(&dir);
-            let _ = platform::open_with_default(&dir);
+            let result = std::fs::create_dir_all(&dir)
+                .map_err(|e| e.to_string())
+                .and_then(|()| platform::open_with_default(&dir));
+            if let Err(e) = result {
+                self.toast = Some((crate::i18n::tf("打开失败：{}", &[&e]), Instant::now()));
+            }
         }
         if let Some((conn, save)) = connect_request {
             self.spawn_smb_connect(conn, save, &ctx);
@@ -709,7 +715,7 @@ impl ImageBrowser {
                 .smb_connections
                 .retain(|c| c.key() != conn.key());
             self.settings_dirty = true;
-            config::save(&self.settings);
+            let _ = self.save_settings_with_feedback();
             self.subdirs_clear();
             if smb::conn_contains_path(&conn, &self.current_dir) {
                 self.navigate_to_fallback();

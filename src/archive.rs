@@ -8,7 +8,7 @@ use std::fs::{self, File};
 use std::io::{BufReader, Cursor, Read, Seek};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering as AtomicOrdering};
 use std::sync::mpsc::{Sender as StdSender, channel};
 use std::thread;
 use std::time::{Duration, SystemTime};
@@ -44,18 +44,28 @@ const ARCHIVE_WORKERS: usize = 3;
 pub(crate) struct ArchiveService {
     txs: Arc<Vec<Sender<ArchiveReq>>>,
     next: Arc<AtomicUsize>,
+    busy: Arc<Vec<Arc<AtomicBool>>>,
+    queued: Arc<Vec<Arc<AtomicUsize>>>,
 }
 
 impl ArchiveService {
     pub(crate) fn new() -> Self {
         let mut txs = Vec::with_capacity(ARCHIVE_WORKERS);
+        let mut busy = Vec::with_capacity(ARCHIVE_WORKERS);
+        let mut queued = Vec::with_capacity(ARCHIVE_WORKERS);
         for i in 0..ARCHIVE_WORKERS {
             let (tx, rx) = unbounded::<ArchiveReq>();
+            let busy_flag = Arc::new(AtomicBool::new(false));
+            let queue_counter = Arc::new(AtomicUsize::new(0));
+            let busy_worker = busy_flag.clone();
+            let queue_worker = queue_counter.clone();
             let _ = thread::Builder::new()
                 .name(format!("archive-service-{i}"))
                 .spawn(move || {
                     let mut store = Store::default();
                     while let Ok(req) = rx.recv() {
+                        queue_worker.fetch_sub(1, AtomicOrdering::Relaxed);
+                        busy_worker.store(true, AtomicOrdering::Relaxed);
                         match req {
                             ArchiveReq::List {
                                 archive,
@@ -70,13 +80,19 @@ impl ArchiveService {
                                 let _ = reply.send(r);
                             }
                         }
+                        busy_worker.store(false, AtomicOrdering::Relaxed);
                     }
+                    busy_worker.store(false, AtomicOrdering::Relaxed);
                 });
             txs.push(tx);
+            busy.push(busy_flag);
+            queued.push(queue_counter);
         }
         Self {
             txs: Arc::new(txs),
             next: Arc::new(AtomicUsize::new(0)),
+            busy: Arc::new(busy),
+            queued: Arc::new(queued),
         }
     }
 
@@ -86,35 +102,75 @@ impl ArchiveService {
             return false;
         }
         let idx = self.next.fetch_add(1, AtomicOrdering::Relaxed) % len;
-        self.txs[idx].send(req).is_ok()
+        self.queued[idx].fetch_add(1, AtomicOrdering::Relaxed);
+        if self.txs[idx].send(req).is_ok() {
+            true
+        } else {
+            self.queued[idx].fetch_sub(1, AtomicOrdering::Relaxed);
+            false
+        }
+    }
+
+    fn stats(&self) -> (usize, usize) {
+        let busy = self
+            .busy
+            .iter()
+            .filter(|b| b.load(AtomicOrdering::Relaxed))
+            .count();
+        let queued = self
+            .queued
+            .iter()
+            .map(|q| q.load(AtomicOrdering::Relaxed))
+            .sum();
+        (busy, queued)
+    }
+
+    fn timeout_message(&self) -> String {
+        let (busy, queued) = self.stats();
+        crate::dbg_fmt(format_args!(
+            "archive timeout: busy={} queued={}",
+            busy, queued
+        ));
+        crate::i18n::tf(
+            "读取压缩包超时（{} 个任务处理中，{} 个排队），大压缩包可能仍在解压，请稍后重试",
+            &[&busy.to_string(), &queued.to_string()],
+        )
     }
 
     pub(crate) fn list_archive_dir(&self, archive: &Path, inner: &str) -> ListResult {
         let (tx, rx) = channel();
-        if self.send(ArchiveReq::List {
+        if !self.send(ArchiveReq::List {
             archive: archive.to_path_buf(),
             inner: inner.to_string(),
             reply: tx,
-        }) && let Ok(r) = rx.recv_timeout(Duration::from_secs(20))
-        {
-            return r;
+        }) {
+            return (
+                Vec::new(),
+                HashSet::new(),
+                Some(crate::i18n::t("压缩包读取服务不可用").to_string()),
+            );
         }
-        (
-            Vec::new(),
-            HashSet::new(),
-            Some(crate::i18n::t("读取压缩包超时").to_string()),
-        )
+        match rx.recv_timeout(Duration::from_secs(20)) {
+            Ok(r) => r,
+            Err(_) => (Vec::new(), HashSet::new(), Some(self.timeout_message())),
+        }
     }
 
     pub(crate) fn read_entry_bytes_of_path(&self, path: &Path) -> Option<Vec<u8>> {
         let (tx, rx) = channel();
-        if self.send(ArchiveReq::ReadPath {
+        if !self.send(ArchiveReq::ReadPath {
             path: path.to_path_buf(),
             reply: tx,
         }) {
-            return rx.recv_timeout(Duration::from_secs(20)).ok().flatten();
+            return None;
         }
-        None
+        match rx.recv_timeout(Duration::from_secs(20)) {
+            Ok(r) => r,
+            Err(_) => {
+                let _ = self.timeout_message();
+                None
+            }
+        }
     }
 }
 
