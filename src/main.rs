@@ -980,19 +980,8 @@ impl ImageBrowser {
         };
         self.open_viewer(media[ni].clone());
     }
-}
 
-impl Drop for ImageBrowser {
-    fn drop(&mut self) {
-        if self.smoke.is_none() {
-            config::save(&self.settings);
-        }
-    }
-}
-
-impl eframe::App for ImageBrowser {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        let ctx = ui.ctx().clone();
+    fn sync_window_state(&mut self, ctx: &egui::Context) {
         let want_dark = match self.settings.theme {
             ThemePref::Light => false,
             ThemePref::Dark => true,
@@ -1002,7 +991,7 @@ impl eframe::App for ImageBrowser {
             self.theme_dark = want_dark;
             self.visuals_applied = true;
             ui::tokens::set_dark(want_dark);
-            ui::theme::install_theme(&ctx);
+            ui::theme::install_theme(ctx);
             ctx.request_repaint();
         }
         let win = ctx.content_rect();
@@ -1046,10 +1035,9 @@ impl eframe::App for ImageBrowser {
                 self.settings_saved_at = Instant::now();
             }
         }
-        self.poll_worker(&ctx);
-        self.poll_tiler(&ctx);
-        self.poll_video(&ctx);
+    }
 
+    fn update_search_and_watcher(&mut self, ctx: &egui::Context) {
         // Recursive search: 250 ms debounce, results replace the grid.
         if self.recursive_search {
             let q = self.filter.trim().to_string();
@@ -1114,7 +1102,9 @@ impl eframe::App for ImageBrowser {
                 }
             }
         }
+    }
 
+    fn handle_dropped_files(&mut self, ctx: &egui::Context) {
         // Drag & drop files / folders into the window.
         let dropped: Vec<PathBuf> = ctx.input(|i| {
             i.raw
@@ -1139,149 +1129,323 @@ impl eframe::App for ImageBrowser {
                 }
             }
         }
+    }
+
+    fn handle_viewer_keys(&mut self, ctx: &egui::Context) {
+        if ctx.input(|i| i.key_pressed(Key::Escape)) {
+            if self.fullscreen {
+                self.toggle_fullscreen(ctx);
+            } else {
+                self.close_viewer(ctx);
+            }
+        }
+        if ctx.input(|i| i.key_pressed(Key::F11) || i.key_pressed(Key::F)) {
+            self.toggle_fullscreen(ctx);
+        }
+        if ctx.input(|i| i.key_pressed(Key::Plus) || i.key_pressed(Key::Equals)) {
+            self.zoom *= 1.25;
+        }
+        if ctx.input(|i| i.key_pressed(Key::Minus)) {
+            self.zoom /= 1.25;
+        }
+        if ctx.input(|i| i.key_pressed(Key::Num0)) {
+            self.zoom = 1.0;
+            self.pan = Vec2::ZERO;
+        }
+        if ctx.input(|i| i.key_pressed(Key::Num1)) {
+            self.zoom = 1.0 / self.last_fit.max(0.001);
+            self.pan = Vec2::ZERO;
+        }
+        if ctx.input(|i| i.key_pressed(Key::R)) {
+            self.rotation = (self.rotation + 1) % 4;
+        }
+        if ctx.input(|i| i.key_pressed(Key::H)) {
+            self.flip_h = !self.flip_h;
+        }
+        if ctx.input(|i| i.key_pressed(Key::V)) {
+            self.flip_v = !self.flip_v;
+        }
+        if ctx.input(|i| i.key_pressed(Key::I)) {
+            self.show_info = !self.show_info;
+        }
+        if ctx.input(|i| i.key_pressed(Key::Space)) {
+            self.slideshow_last = if self.slideshow_last.is_some() {
+                None
+            } else {
+                Some(Instant::now())
+            };
+        }
+        if ctx.input(|i| i.key_pressed(Key::ArrowRight)) {
+            self.next_image(1);
+        }
+        if ctx.input(|i| i.key_pressed(Key::ArrowLeft)) {
+            self.next_image(-1);
+        }
+        if let Some(last) = self.slideshow_last {
+            let interval = Duration::from_millis(self.settings.slide_interval_ms.max(500));
+            let now = Instant::now();
+            if now.duration_since(last) >= interval {
+                self.next_image(1);
+                self.slideshow_last = Some(now);
+            } else {
+                ctx.request_repaint_after(interval.saturating_sub(now.duration_since(last)));
+            }
+        }
+    }
+
+    fn handle_browser_keys(&mut self, ctx: &egui::Context) {
+        if ctx.egui_wants_keyboard_input() {
+            return;
+        }
+        let mods = ctx.input(|i| i.modifiers);
+        let pressed = |k: Key| ctx.input(|i| i.key_pressed(k));
+        if pressed(Key::A) && (mods.ctrl || mods.command) {
+            self.selection_multi = self.filtered_files().into_iter().collect();
+            if let Some(first) = self.filtered_files().first() {
+                self.selected = Some(first.clone());
+            }
+        }
+        if pressed(Key::Delete) {
+            let paths: Vec<PathBuf> = self
+                .selected_paths()
+                .into_iter()
+                .filter(|p| !is_archive_entry(p))
+                .collect();
+            if !paths.is_empty() {
+                self.confirm_delete = Some(paths);
+            }
+        }
+        if pressed(Key::F2)
+            && let Some(p) = self.selected.clone()
+            && !is_archive_entry(&p)
+        {
+            let name = p
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_string();
+            self.rename_target = Some((p, name));
+        }
+        if pressed(Key::Backspace) {
+            self.go_up();
+        }
+        if pressed(Key::F5) {
+            self.refresh_all();
+        }
+        if pressed(Key::Enter)
+            && let Some(p) = self.selected.clone()
+        {
+            self.open_path(&p);
+        }
+        if pressed(Key::Questionmark) || (pressed(Key::Slash) && mods.shift) {
+            self.show_help = true;
+        }
+        if pressed(Key::Escape) {
+            if !self.filter.is_empty() {
+                self.filter.clear();
+            } else {
+                self.selected = None;
+                self.selection_multi.clear();
+            }
+        }
+        let files = self.filtered_files();
+        if !files.is_empty() {
+            let cur = self
+                .selected
+                .as_ref()
+                .and_then(|s| files.iter().position(|f| f == s));
+            let cols = ((ctx.content_rect().width() * 0.72 / (self.grid_size.width() + 24.0))
+                .floor() as usize)
+                .max(1);
+            let mut target: Option<usize> = None;
+            if pressed(Key::ArrowRight) {
+                target = Some(cur.map(|i| (i + 1).min(files.len() - 1)).unwrap_or(0));
+            } else if pressed(Key::ArrowLeft) {
+                target = Some(cur.map(|i| i.saturating_sub(1)).unwrap_or(0));
+            } else if pressed(Key::ArrowDown) {
+                target = Some(cur.map(|i| (i + cols).min(files.len() - 1)).unwrap_or(0));
+            } else if pressed(Key::ArrowUp) {
+                target = Some(cur.map(|i| i.saturating_sub(cols)).unwrap_or(0));
+            }
+            if let Some(i) = target {
+                let p = files[i].clone();
+                if mods.shift {
+                    self.select_range(&p);
+                } else {
+                    self.select_only(&p);
+                }
+            }
+        }
+    }
+
+    fn draw_browser_sidebar(&mut self, ui: &mut egui::Ui) {
+        egui::Panel::left("left")
+            .resizable(true)
+            .default_size(300.0)
+            .min_size(240.0)
+            .max_size(400.0)
+            .frame(
+                egui::Frame::default()
+                    .fill(pal().surface)
+                    .inner_margin(egui::Margin::symmetric(10, 8)),
+            )
+            .show(ui, |ui| {
+                let avail_h = ui.available_height();
+                let w = ui.available_width();
+                let show_preview = self.settings.preview_bar;
+                let img_h = if show_preview {
+                    (w * 0.75).min(avail_h * 0.38).max(120.0)
+                } else {
+                    0.0
+                };
+                let tree_h = if show_preview {
+                    (avail_h - img_h - 132.0).max(160.0)
+                } else {
+                    avail_h
+                };
+                let mut area = egui::ScrollArea::vertical()
+                    .id_salt("tree_scroll")
+                    .auto_shrink([false, false])
+                    .max_height(tree_h);
+                let applying = self.tree_scroll_offset.take();
+                if let Some(off) = applying {
+                    area = area.vertical_scroll_offset(off);
+                }
+                area.show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    self.tree_sidebar(ui);
+                });
+                if applying.is_some() && self.tree_scroll_to > 0 {
+                    self.tree_scroll_to -= 1;
+                }
+                if self.tree_scroll_to > 0 {
+                    if let Some(y) = self.tree_scroll_y.take() {
+                        let desired = (y - tree_h * 0.5 + 14.0).max(0.0);
+                        self.tree_scroll_offset = Some(desired);
+                        ui.ctx().request_repaint();
+                    }
+                } else {
+                    self.tree_scroll_y = None;
+                }
+                if show_preview {
+                    ui.add_space(4.0);
+                    ui.separator();
+                    ui.add_space(4.0);
+                    self.preview_under_tree(ui, img_h);
+                }
+            });
+    }
+
+    fn draw_footer(&mut self, ui: &mut egui::Ui) {
+        let mut enable_unsupported = false;
+        egui::Panel::bottom("footer")
+            .frame(
+                egui::Frame::default()
+                    .fill(pal().surface_2)
+                    .inner_margin(egui::Margin::symmetric(12, 5)),
+            )
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let total = self.view_files.len();
+                    let selected = self.selection_multi.len();
+                    let text = if selected > 1 {
+                        format!("{} 个项目 · 已选 {} 项", total, selected)
+                    } else if let Some(sel) = &self.selected {
+                        format!(
+                            "{} 个项目 · 已选 {}",
+                            total,
+                            sel.file_name().unwrap_or_default().to_string_lossy()
+                        )
+                    } else {
+                        format!("{} 个项目", total)
+                    };
+                    ui.label(egui::RichText::new(text).size(12.0).color(pal().text_2));
+                    if !self.filter.trim().is_empty() {
+                        ui.separator();
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "筛选: {} （{} 项）",
+                                self.filter.trim(),
+                                self.filtered_files().len()
+                            ))
+                            .size(12.0)
+                            .color(pal().text_2),
+                        );
+                    }
+                    if self.hidden_unsupported > 0 {
+                        ui.separator();
+                        let resp = ui.add(
+                            egui::Button::new(
+                                egui::RichText::new(format!(
+                                    "另有 {} 个文件未显示（点击显示）",
+                                    self.hidden_unsupported
+                                ))
+                                .size(12.0)
+                                .color(pal().text_2),
+                            )
+                            .frame(false),
+                        );
+                        if resp.clicked() {
+                            enable_unsupported = true;
+                        }
+                    }
+                });
+            });
+        if enable_unsupported {
+            self.settings.show_unsupported = true;
+            self.settings_dirty = true;
+            self.refresh_dir();
+        }
+    }
+
+    fn show_toast(&mut self, ctx: &egui::Context) {
+        if let Some((msg, when)) = self.toast.clone() {
+            if when.elapsed() < Duration::from_secs(3) {
+                egui::Area::new(egui::Id::unique("toast"))
+                    .anchor(Align2::RIGHT_BOTTOM, egui::vec2(-16.0, -40.0))
+                    .order(egui::Order::Foreground)
+                    .show(ctx, |ui| {
+                        egui::Frame::default()
+                            .fill(dark::PANEL)
+                            .corner_radius(10)
+                            .inner_margin(egui::Margin::symmetric(14, 10))
+                            .show(ui, |ui| {
+                                ui.label(egui::RichText::new(msg).color(dark::TEXT).size(12.0));
+                            });
+                    });
+                ctx.request_repaint_after(Duration::from_millis(200));
+            } else {
+                self.toast = None;
+            }
+        }
+    }
+}
+
+impl Drop for ImageBrowser {
+    fn drop(&mut self) {
+        if self.smoke.is_none() {
+            config::save(&self.settings);
+        }
+    }
+}
+
+impl eframe::App for ImageBrowser {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        self.sync_window_state(&ctx);
+        self.poll_worker(&ctx);
+        self.poll_tiler(&ctx);
+        self.poll_video(&ctx);
+
+        self.update_search_and_watcher(&ctx);
+
+        self.handle_dropped_files(&ctx);
 
         let single = self.view_image.is_some();
         if single {
-            if ctx.input(|i| i.key_pressed(Key::Escape)) {
-                if self.fullscreen {
-                    self.toggle_fullscreen(&ctx);
-                } else {
-                    self.close_viewer(&ctx);
-                }
-            }
-            if ctx.input(|i| i.key_pressed(Key::F11) || i.key_pressed(Key::F)) {
-                self.toggle_fullscreen(&ctx);
-            }
-            if ctx.input(|i| i.key_pressed(Key::Plus) || i.key_pressed(Key::Equals)) {
-                self.zoom *= 1.25;
-            }
-            if ctx.input(|i| i.key_pressed(Key::Minus)) {
-                self.zoom /= 1.25;
-            }
-            if ctx.input(|i| i.key_pressed(Key::Num0)) {
-                self.zoom = 1.0;
-                self.pan = Vec2::ZERO;
-            }
-            if ctx.input(|i| i.key_pressed(Key::Num1)) {
-                self.zoom = 1.0 / self.last_fit.max(0.001);
-                self.pan = Vec2::ZERO;
-            }
-            if ctx.input(|i| i.key_pressed(Key::R)) {
-                self.rotation = (self.rotation + 1) % 4;
-            }
-            if ctx.input(|i| i.key_pressed(Key::H)) {
-                self.flip_h = !self.flip_h;
-            }
-            if ctx.input(|i| i.key_pressed(Key::V)) {
-                self.flip_v = !self.flip_v;
-            }
-            if ctx.input(|i| i.key_pressed(Key::I)) {
-                self.show_info = !self.show_info;
-            }
-            if ctx.input(|i| i.key_pressed(Key::Space)) {
-                self.slideshow_last = if self.slideshow_last.is_some() {
-                    None
-                } else {
-                    Some(Instant::now())
-                };
-            }
-            if ctx.input(|i| i.key_pressed(Key::ArrowRight)) {
-                self.next_image(1);
-            }
-            if ctx.input(|i| i.key_pressed(Key::ArrowLeft)) {
-                self.next_image(-1);
-            }
-            if let Some(last) = self.slideshow_last {
-                let interval = Duration::from_millis(self.settings.slide_interval_ms.max(500));
-                let now = Instant::now();
-                if now.duration_since(last) >= interval {
-                    self.next_image(1);
-                    self.slideshow_last = Some(now);
-                } else {
-                    ctx.request_repaint_after(interval.saturating_sub(now.duration_since(last)));
-                }
-            }
-        } else if !ctx.egui_wants_keyboard_input() {
-            let mods = ctx.input(|i| i.modifiers);
-            let pressed = |k: Key| ctx.input(|i| i.key_pressed(k));
-            if pressed(Key::A) && (mods.ctrl || mods.command) {
-                self.selection_multi = self.filtered_files().into_iter().collect();
-                if let Some(first) = self.filtered_files().first() {
-                    self.selected = Some(first.clone());
-                }
-            }
-            if pressed(Key::Delete) {
-                let paths: Vec<PathBuf> = self
-                    .selected_paths()
-                    .into_iter()
-                    .filter(|p| !is_archive_entry(p))
-                    .collect();
-                if !paths.is_empty() {
-                    self.confirm_delete = Some(paths);
-                }
-            }
-            if pressed(Key::F2)
-                && let Some(p) = self.selected.clone()
-                && !is_archive_entry(&p)
-            {
-                let name = p
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .to_string();
-                self.rename_target = Some((p, name));
-            }
-            if pressed(Key::Backspace) {
-                self.go_up();
-            }
-            if pressed(Key::F5) {
-                self.refresh_all();
-            }
-            if pressed(Key::Enter)
-                && let Some(p) = self.selected.clone()
-            {
-                self.open_path(&p);
-            }
-            if pressed(Key::Questionmark) || (pressed(Key::Slash) && mods.shift) {
-                self.show_help = true;
-            }
-            if pressed(Key::Escape) {
-                if !self.filter.is_empty() {
-                    self.filter.clear();
-                } else {
-                    self.selected = None;
-                    self.selection_multi.clear();
-                }
-            }
-            let files = self.filtered_files();
-            if !files.is_empty() {
-                let cur = self
-                    .selected
-                    .as_ref()
-                    .and_then(|s| files.iter().position(|f| f == s));
-                let cols = ((ui.ctx().content_rect().width() * 0.72
-                    / (self.grid_size.width() + 24.0))
-                    .floor() as usize)
-                    .max(1);
-                let mut target: Option<usize> = None;
-                if pressed(Key::ArrowRight) {
-                    target = Some(cur.map(|i| (i + 1).min(files.len() - 1)).unwrap_or(0));
-                } else if pressed(Key::ArrowLeft) {
-                    target = Some(cur.map(|i| i.saturating_sub(1)).unwrap_or(0));
-                } else if pressed(Key::ArrowDown) {
-                    target = Some(cur.map(|i| (i + cols).min(files.len() - 1)).unwrap_or(0));
-                } else if pressed(Key::ArrowUp) {
-                    target = Some(cur.map(|i| i.saturating_sub(cols)).unwrap_or(0));
-                }
-                if let Some(i) = target {
-                    let p = files[i].clone();
-                    if mods.shift {
-                        self.select_range(&p);
-                    } else {
-                        self.select_only(&p);
-                    }
-                }
-            }
+            self.handle_viewer_keys(&ctx);
+        } else {
+            self.handle_browser_keys(&ctx);
         }
 
         if !single {
@@ -1301,61 +1465,7 @@ impl eframe::App for ImageBrowser {
                     self.viewer_controls(ui);
                 });
         } else {
-            egui::Panel::left("left")
-                .resizable(true)
-                .default_size(300.0)
-                .min_size(240.0)
-                .max_size(400.0)
-                .frame(
-                    egui::Frame::default()
-                        .fill(pal().surface)
-                        .inner_margin(egui::Margin::symmetric(10, 8)),
-                )
-                .show(ui, |ui| {
-                    let avail_h = ui.available_height();
-                    let w = ui.available_width();
-                    let show_preview = self.settings.preview_bar;
-                    let img_h = if show_preview {
-                        (w * 0.75).min(avail_h * 0.38).max(120.0)
-                    } else {
-                        0.0
-                    };
-                    let tree_h = if show_preview {
-                        (avail_h - img_h - 132.0).max(160.0)
-                    } else {
-                        avail_h
-                    };
-                    let mut area = egui::ScrollArea::vertical()
-                        .id_salt("tree_scroll")
-                        .auto_shrink([false, false])
-                        .max_height(tree_h);
-                    let applying = self.tree_scroll_offset.take();
-                    if let Some(off) = applying {
-                        area = area.vertical_scroll_offset(off);
-                    }
-                    area.show(ui, |ui| {
-                        ui.set_min_width(ui.available_width());
-                        self.tree_sidebar(ui);
-                    });
-                    if applying.is_some() && self.tree_scroll_to > 0 {
-                        self.tree_scroll_to -= 1;
-                    }
-                    if self.tree_scroll_to > 0 {
-                        if let Some(y) = self.tree_scroll_y.take() {
-                            let desired = (y - tree_h * 0.5 + 14.0).max(0.0);
-                            self.tree_scroll_offset = Some(desired);
-                            ui.ctx().request_repaint();
-                        }
-                    } else {
-                        self.tree_scroll_y = None;
-                    }
-                    if show_preview {
-                        ui.add_space(4.0);
-                        ui.separator();
-                        ui.add_space(4.0);
-                        self.preview_under_tree(ui, img_h);
-                    }
-                });
+            self.draw_browser_sidebar(ui);
         }
 
         let central = if single {
@@ -1373,87 +1483,11 @@ impl eframe::App for ImageBrowser {
                     self.single_view(ui, &p);
                 }
             } else {
-                let mut enable_unsupported = false;
-                egui::Panel::bottom("footer")
-                    .frame(
-                        egui::Frame::default()
-                            .fill(pal().surface_2)
-                            .inner_margin(egui::Margin::symmetric(12, 5)),
-                    )
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            let total = self.view_files.len();
-                            let selected = self.selection_multi.len();
-                            let text = if selected > 1 {
-                                format!("{} 个项目 · 已选 {} 项", total, selected)
-                            } else if let Some(sel) = &self.selected {
-                                format!(
-                                    "{} 个项目 · 已选 {}",
-                                    total,
-                                    sel.file_name().unwrap_or_default().to_string_lossy()
-                                )
-                            } else {
-                                format!("{} 个项目", total)
-                            };
-                            ui.label(egui::RichText::new(text).size(12.0).color(pal().text_2));
-                            if !self.filter.trim().is_empty() {
-                                ui.separator();
-                                ui.label(
-                                    egui::RichText::new(format!(
-                                        "筛选: {} （{} 项）",
-                                        self.filter.trim(),
-                                        self.filtered_files().len()
-                                    ))
-                                    .size(12.0)
-                                    .color(pal().text_2),
-                                );
-                            }
-                            if self.hidden_unsupported > 0 {
-                                ui.separator();
-                                let resp = ui.add(
-                                    egui::Button::new(
-                                        egui::RichText::new(format!(
-                                            "另有 {} 个文件未显示（点击显示）",
-                                            self.hidden_unsupported
-                                        ))
-                                        .size(12.0)
-                                        .color(pal().text_2),
-                                    )
-                                    .frame(false),
-                                );
-                                if resp.clicked() {
-                                    enable_unsupported = true;
-                                }
-                            }
-                        });
-                    });
-                if enable_unsupported {
-                    self.settings.show_unsupported = true;
-                    self.settings_dirty = true;
-                    self.refresh_dir();
-                }
+                self.draw_footer(ui);
                 self.thumbnail_grid(ui);
             }
         });
-        if let Some((msg, when)) = self.toast.clone() {
-            if when.elapsed() < Duration::from_secs(3) {
-                egui::Area::new(egui::Id::unique("toast"))
-                    .anchor(Align2::RIGHT_BOTTOM, egui::vec2(-16.0, -40.0))
-                    .order(egui::Order::Foreground)
-                    .show(&ctx, |ui| {
-                        egui::Frame::default()
-                            .fill(dark::PANEL)
-                            .corner_radius(10)
-                            .inner_margin(egui::Margin::symmetric(14, 10))
-                            .show(ui, |ui| {
-                                ui.label(egui::RichText::new(msg).color(dark::TEXT).size(12.0));
-                            });
-                    });
-                ctx.request_repaint_after(Duration::from_millis(200));
-            } else {
-                self.toast = None;
-            }
-        }
+        self.show_toast(&ctx);
         self.show_dialogs(&ctx);
         self.maybe_smoke(&ctx);
     }
