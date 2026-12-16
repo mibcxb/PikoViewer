@@ -11,7 +11,7 @@ use std::time::SystemTime;
 use crate::archive::ArchiveService;
 use crate::media::is_media_ext;
 use crate::model::SortType;
-use crate::paths::{io_path, is_archive_ext, split_archive};
+use crate::paths::{io_path, is_archive_ext, split_archive, strip_verbatim};
 
 use crossbeam_channel::{Receiver as XReceiver, Sender as XSender, unbounded};
 
@@ -49,7 +49,7 @@ pub(crate) fn spawn_search_worker(
                         let query = r.query.to_lowercase();
                         let mut files: Vec<PathBuf> = Vec::new();
                         if !query.is_empty() {
-                            for entry in walkdir::WalkDir::new(&r.dir)
+                            for entry in walkdir::WalkDir::new(io_path(&r.dir))
                                 .max_depth(12)
                                 .into_iter()
                                 .filter_entry(|e| e.depth() == 0 || !hidden_or_system(e.path()))
@@ -73,7 +73,7 @@ pub(crate) fn spawn_search_worker(
                                     .map(|s| s.to_string_lossy().to_lowercase())
                                     .unwrap_or_default();
                                 if name.contains(&query) {
-                                    files.push(p.to_path_buf());
+                                    files.push(strip_verbatim(p));
                                 }
                             }
                         }
@@ -250,7 +250,7 @@ pub(crate) fn list_fs_dir(
     let rd = fs::read_dir(io_path(dir)).map_err(|e| format!("无法读取文件夹：{}", e))?;
     for e in rd {
         let Ok(e) = e else { continue };
-        let p = e.path();
+        let p = strip_verbatim(&e.path());
         if hidden_or_system(&p) {
             continue;
         }
@@ -271,7 +271,7 @@ pub(crate) fn list_subdirs(path: &Path) -> Vec<PathBuf> {
         .ok()
         .map(|rd| {
             rd.filter_map(|e| e.ok())
-                .map(|e| e.path())
+                .map(|e| strip_verbatim(&e.path()))
                 .filter(|p| p.is_dir() && !hidden_or_system(p))
                 .collect()
         })
@@ -498,6 +498,21 @@ mod tests {
         let (files, _, hidden) = list_fs_dir(dir.path(), true).unwrap();
         assert_eq!(files.len(), 3);
         assert_eq!(hidden, 0);
+    }
+
+    #[test]
+    fn list_fs_dir_returns_clean_entry_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let sub = dir.path().join("sub");
+        fs::create_dir(&sub).unwrap();
+        let file = dir.path().join("photo.jpg");
+        fs::write(&file, b"x").unwrap();
+        let (files, dirs, hidden) = list_fs_dir(dir.path(), false).unwrap();
+        assert_eq!(hidden, 0);
+        assert_eq!(files, vec![file.clone()]);
+        assert_eq!(dirs.into_iter().collect::<Vec<_>>(), vec![sub.clone()]);
+        assert_eq!(files[0].parent(), Some(dir.path()));
+        assert!(list_subdirs(dir.path()).contains(&sub));
     }
 
     #[test]
