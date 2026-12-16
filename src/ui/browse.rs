@@ -328,6 +328,7 @@ impl ImageBrowser {
         if self.show_about {
             let mut open = true;
             let mut close_clicked = false;
+            let logo_id = self.logo_tex.id();
             egui::Window::new("关于微图 PikoViewer")
                 .collapsible(false)
                 .resizable(false)
@@ -335,8 +336,15 @@ impl ImageBrowser {
                 .anchor(Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
                 .show(ctx, |ui| {
                     ui.set_min_width(360.0);
-                    ui.heading("微图 PikoViewer");
-                    ui.label(format!("版本 {}", env!("CARGO_PKG_VERSION")));
+                    ui.vertical_centered(|ui| {
+                        ui.add(egui::Image::new(egui::load::SizedTexture::new(
+                            logo_id,
+                            Vec2::splat(64.0),
+                        )));
+                        ui.add_space(2.0);
+                        ui.heading("微图 PikoViewer");
+                        ui.label(format!("版本 {}", env!("CARGO_PKG_VERSION")));
+                    });
                     ui.add_space(4.0);
                     ui.label("基于 Rust + egui/eframe 的极简跨平台图片浏览器。");
                     ui.separator();

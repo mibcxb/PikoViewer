@@ -1,6 +1,20 @@
-# 微图 PikoViewer
+<p align="center">
+  <img src="assets/branding/logo-256.png" width="112" alt="微图 PikoViewer logo">
+</p>
 
-微图 PikoViewer：基于 Rust + egui 的极简跨平台图片浏览器，支持目录/缩略图浏览、单图查看、GIF、视频（FFmpeg）、zip/7z 压缩包内浏览以及 SMB/Samba 远程共享浏览。
+<h1 align="center">微图 PikoViewer</h1>
+
+<p align="center">基于 Rust + egui 的极简跨平台图片浏览器，支持目录/缩略图浏览、单图查看、GIF、视频（FFmpeg）、zip/7z 压缩包内浏览以及 SMB/Samba 远程共享浏览。</p>
+
+## 品牌与图标
+
+<p align="center">
+  <img src="assets/branding/logo-preview.png" width="760" alt="PikoViewer brand preview">
+</p>
+
+- 标志：小写 **p** 同时构成镜头/取景器，琥珀色圆点是“微光/像素点”，呼应“微图 PikoViewer”的极简看图定位。
+- 源文件：`assets/branding/logo-mark.svg`（内嵌到应用，用于窗口/任务栏图标与关于页）。
+- 栅格资源：`logo-512.png`、`logo-256.png`、`logo-preview.png`；Windows 可执行文件图标：`pikoviewer.ico`。
 
 ## 构建与运行
 

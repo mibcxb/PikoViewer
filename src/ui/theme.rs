@@ -8,6 +8,53 @@ use egui::{Color32, FontFamily, TextureHandle, Vec2};
 
 use crate::ui::tokens::{RADIUS_CONTROL, SPACE_2, SPACE_3, is_dark, pal};
 
+/// Brand mark: lowercase `p` as a lens/viewfinder with an amber "pico" spark.
+const LOGO_SVG: &[u8] = include_bytes!("../../assets/branding/logo-mark.svg");
+
+fn render_logo(size: u32) -> Option<Vec<u8>> {
+    let tree = resvg::usvg::Tree::from_data(LOGO_SVG, &resvg::usvg::Options::default()).ok()?;
+    let scale = size as f32 / tree.size().width();
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(size, size)?;
+    resvg::render(
+        &tree,
+        resvg::tiny_skia::Transform::from_scale(scale, scale),
+        &mut pixmap.as_mut(),
+    );
+    let mut rgba = pixmap.data().to_vec();
+    // resvg/tiny-skia produce premultiplied RGBA; IconData and egui expect
+    // straight/unmultiplied alpha.
+    for px in rgba.chunks_exact_mut(4) {
+        let a = px[3] as u32;
+        if a > 0 && a < 255 {
+            for c in &mut px[..3] {
+                *c = ((*c as u32 * 255 + a / 2) / a).min(255) as u8;
+            }
+        }
+    }
+    Some(rgba)
+}
+
+/// Window/taskbar icon rendered from the embedded SVG brand mark.
+pub(crate) fn app_icon(size: u32) -> egui::IconData {
+    let rgba = render_logo(size).unwrap_or_default();
+    egui::IconData {
+        rgba,
+        width: size,
+        height: size,
+    }
+}
+
+pub(crate) fn install_logo(ctx: &egui::Context) -> TextureHandle {
+    const SIZE: u32 = 160;
+    let ci = match render_logo(SIZE) {
+        Some(rgba) => {
+            egui::ColorImage::from_rgba_unmultiplied([SIZE as usize, SIZE as usize], &rgba)
+        }
+        None => egui::ColorImage::new([1, 1], vec![Color32::TRANSPARENT]),
+    };
+    ctx.load_texture("brand:logo", ci, egui::TextureOptions::LINEAR)
+}
+
 /// Icons are embedded at compile time so release binaries are self-contained
 /// across Windows/macOS/Linux.
 const ICON_SVGS: [(&str, &[u8]); 23] = [

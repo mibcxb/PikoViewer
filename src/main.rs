@@ -124,6 +124,7 @@ struct ImageBrowser {
     tile_tx: TileService,
     tile_rx: XReceiver<TileEvent>,
     icons: ui::theme::Icons,
+    logo_tex: TextureHandle,
     subdirs: HashMap<PathBuf, Vec<PathBuf>>,
     subdirs_loading: HashSet<PathBuf>,
     tree_tx: XSender<(u64, PathBuf, Vec<PathBuf>)>,
@@ -222,6 +223,7 @@ impl ImageBrowser {
         ui::theme::install_fonts(ctx);
         ui::theme::install_theme(ctx);
         let icons = ui::theme::install_icons(ctx);
+        let logo_tex = ui::theme::install_logo(ctx);
 
         let archive = ArchiveService::new();
         let (tile_tx, tile_rx) = tile::spawn_tiler(archive.clone());
@@ -301,6 +303,7 @@ impl ImageBrowser {
             tile_tx,
             tile_rx,
             icons,
+            logo_tex,
             subdirs: HashMap::new(),
             subdirs_loading: HashSet::new(),
             tree_tx,
@@ -1858,7 +1861,8 @@ fn main() -> eframe::Result {
         } else {
             default_size
         })
-        .with_title("微图 PikoViewer");
+        .with_title("微图 PikoViewer")
+        .with_icon(Arc::new(ui::theme::app_icon(256)));
     if let Some(pos) = saved_pos {
         viewport = viewport.with_position([pos[0], pos[1]]);
     }
