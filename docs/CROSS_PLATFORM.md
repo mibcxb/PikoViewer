@@ -84,11 +84,11 @@ cargo build --release
 ## 4. 平台相关代码位置
 
 - `src/platform.rs`：资源管理器/访达定位、壁纸、默认程序、剪贴板、回收站、文件系统根目录、XDG 用户目录
-- `src/paths.rs`：`io_path`（仅 Windows 长路径 `\\?\`）、配置/缓存目录、归档虚拟路径
+- `src/paths.rs`：`io_path`（仅 Windows 长路径 `\\?\`）、配置/缓存目录、归档虚拟路径（内部 NUL 分隔，展示为 `archive!/inner`，跨平台无歧义）
 - `src/fs_scan.rs`：`home_dir`、隐藏/系统文件判断（Windows 属性 / Unix 点文件）
 - `src/media/video.rs`：FFmpeg 发现与视频解码；`src/media/audio.rs`：cpal 音频
 - `src/archive.rs`：ZIP 文件名 UTF-8/GBK/CP437 解码（`encoding_rs` 跨平台）
-- `src/smb.rs`：SMB/Samba 连接、远程路径/目录/读取/元数据缓存（纯 Rust `smb2`）
+- `src/smb.rs`：SMB/Samba 连接、远程路径/目录/读取/元数据缓存（纯 Rust `smb2`）；`src/secrets.rs`：系统凭据库封装（Windows Credential Manager / macOS Keychain / Linux Secret Service）
 - `src/i18n.rs`：界面多语言、系统语言检测（Windows `GetUserDefaultLocaleName` / Unix `LC_ALL` `LANG` / macOS `AppleLocale`）、自定义语言包加载
 - `.github/workflows/ci.yml`：Windows/macOS/Ubuntu 三平台 fmt + clippy + test 矩阵
 

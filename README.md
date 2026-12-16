@@ -38,7 +38,7 @@
 - Formats: JPG, PNG, APNG (first-frame hint), GIF, BMP, WebP (animated hint), TIFF (multi-page hint), ICO, SVG (resvg), plus FFmpeg video.
 - GIF animation plays on the same canvas with zoom/pan/rotate/flip.
 - Video: FFmpeg video frames + cpal PCM audio output, play/pause, seek, mute and volume (persisted); audio playback clock drives frame pacing and falls back to wall clock when unavailable.
-- ZIP / 7z archives: browse entries, nested archives, copy images out of archives, UTF-8 / GBK / CP437 ZIP filename decoding, read size limits, clear errors for encrypted/corrupt packages.
+- ZIP / 7z archives: browse entries, nested archives, copy images out of archives, UTF-8 / GBK / CP437 ZIP filename decoding, read size limits, clear errors for encrypted/corrupt packages. Virtual archive paths use an unambiguous internal separator (displayed as `archive!/inner`), so file or entry names containing `!/` no longer confuse parsing.
 
 ### SMB / Samba
 
@@ -158,7 +158,6 @@ scripts/         third-party notice generator
 - Images inside archives do not support video/GIF playback; encrypted archives are rejected.
 - 7z solid blocks cache only the most recently decoded entry; other entries re-decode from the block start.
 - HEIC / AVIF / RAW are not supported yet.
-- Virtual archive paths are still string-based (`archive!/inner`) and remain ambiguous if a Unix filename contains `!/`.
 - SMB remote archives/recursive search/auto-watching are not implemented; remote video requires downloading to cache first. On Linux without a Secret Service daemon (e.g. minimal window managers), saving SMB passwords is unavailable.
 - Built-in UI translations cover Simplified Chinese and English; other languages require custom language packs, and right-to-left text is not fully supported. macOS/Linux runtime verification is still pending.
 - Windows may show SmartScreen warnings for newly built unsigned executables.

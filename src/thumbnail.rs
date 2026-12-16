@@ -26,9 +26,7 @@ pub(crate) fn db_path() -> PathBuf {
 }
 
 pub(crate) fn path_key(p: &Path) -> String {
-    crate::paths::normalize_path(p)
-        .to_string_lossy()
-        .to_string()
+    crate::paths::key_text(&crate::paths::normalize_path(p))
 }
 
 fn hash_text(s: &str) -> String {
@@ -46,7 +44,7 @@ fn hash_text(s: &str) -> String {
 /// Cache key includes the target pixel bucket so 1x/1.5x/2x thumbnails coexist.
 pub(crate) fn path_hash_for(p: &Path, tsize: u32) -> String {
     let canon = crate::paths::normalize_path(p);
-    hash_text(&format!("{}#{}", canon.to_string_lossy(), tsize))
+    hash_text(&format!("{}#{}", crate::paths::key_text(&canon), tsize))
 }
 
 pub(crate) struct ThumbDb {

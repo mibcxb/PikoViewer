@@ -424,7 +424,7 @@ impl ImageBrowser {
                         let label = if crate::smb::is_smb_path(p) {
                             crate::smb::crumb_label(p)
                         } else {
-                            let s = p.to_string_lossy().to_string();
+                            let s = crate::paths::display_path(p);
                             if s.ends_with("!/") {
                                 let name = s.trim_end_matches("!/");
                                 std::path::Path::new(name)
@@ -432,10 +432,11 @@ impl ImageBrowser {
                                     .map(|f| f.to_string_lossy().to_string())
                                     .unwrap_or(name.to_string())
                             } else {
-                                p.file_name()
+                                std::path::Path::new(&s)
+                                    .file_name()
                                     .and_then(|f| f.to_str())
                                     .map(|f| f.to_string())
-                                    .unwrap_or_else(|| p.to_string_lossy().to_string())
+                                    .unwrap_or(s)
                             }
                         };
                         if ui
@@ -449,7 +450,7 @@ impl ImageBrowser {
                                 ))
                                 .frame(false),
                             )
-                            .on_hover_text(format!("{}", p.display()))
+                            .on_hover_text(crate::paths::display_path(p))
                             .clicked()
                         {
                             nav = Some(p.clone());

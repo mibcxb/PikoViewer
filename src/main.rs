@@ -522,11 +522,7 @@ impl ImageBrowser {
                     Some(i) => t[..i].to_string(),
                     None => String::new(),
                 };
-                let target = if parent_inner.is_empty() {
-                    archive_root_dir(&archive)
-                } else {
-                    PathBuf::from(format!("{}!/{}", archive.display(), parent_inner))
-                };
+                let target = crate::paths::archive_join_inner(&archive, &parent_inner);
                 self.navigate(&target);
             }
         } else if let Some(parent) = self.current_dir.parent().map(|p| p.to_path_buf()) {

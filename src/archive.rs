@@ -182,36 +182,36 @@ impl Store {
         } else {
             format!("{}/", inner.trim_end_matches('/'))
         };
-        let list: Option<ZipEntries> = if archive.to_string_lossy().contains("!/") {
-            let Some(bytes) = self.read_archive_bytes(archive) else {
-                return (
-                    Vec::new(),
-                    HashSet::new(),
-                    Some(crate::i18n::t("无法读取嵌套压缩包").to_string()),
-                );
-            };
-            let lossy = archive.to_string_lossy();
-            let format_path = Path::new(lossy.rsplit("!/").next().unwrap_or(""));
-            match arc_format(format_path) {
-                Some(ArcFormat::Zip) => list_zip_entries(Cursor::new(bytes), &prefix),
-                Some(ArcFormat::SevenZ) => {
-                    list_7z_entries_from_bytes(&bytes, &prefix).map(|l| (l, false))
+        let list: Option<ZipEntries> =
+            if let Some((_outer, nested_archive)) = split_archive(archive) {
+                let Some(bytes) = self.read_archive_bytes(archive) else {
+                    return (
+                        Vec::new(),
+                        HashSet::new(),
+                        Some(crate::i18n::t("无法读取嵌套压缩包").to_string()),
+                    );
+                };
+                let format_path = Path::new(&nested_archive);
+                match arc_format(format_path) {
+                    Some(ArcFormat::Zip) => list_zip_entries(Cursor::new(bytes), &prefix),
+                    Some(ArcFormat::SevenZ) => {
+                        list_7z_entries_from_bytes(&bytes, &prefix).map(|l| (l, false))
+                    }
+                    None => None,
                 }
-                None => None,
-            }
-        } else {
-            match arc_format(archive) {
-                Some(ArcFormat::Zip) => self
-                    .with_zip(archive, |z| list_zip_entries_archive(z, &prefix))
-                    .flatten(),
-                Some(ArcFormat::SevenZ) => self
-                    .with_7z(archive, |r| {
-                        Some((list_7z_entries(&r.archive().files, &prefix), false))
-                    })
-                    .flatten(),
-                None => None,
-            }
-        };
+            } else {
+                match arc_format(archive) {
+                    Some(ArcFormat::Zip) => self
+                        .with_zip(archive, |z| list_zip_entries_archive(z, &prefix))
+                        .flatten(),
+                    Some(ArcFormat::SevenZ) => self
+                        .with_7z(archive, |r| {
+                            Some((list_7z_entries(&r.archive().files, &prefix), false))
+                        })
+                        .flatten(),
+                    None => None,
+                }
+            };
 
         let Some((list, encrypted)) = list else {
             return (
@@ -241,10 +241,9 @@ impl Store {
     }
 
     fn read_entry_bytes(&mut self, archive: &Path, entry: &str) -> Option<Vec<u8>> {
-        if archive.to_string_lossy().contains("!/") {
+        if let Some((_outer, nested_archive)) = split_archive(archive) {
             let bytes = self.read_archive_bytes(archive)?;
-            let lossy = archive.to_string_lossy();
-            let format_path = Path::new(lossy.rsplit("!/").next().unwrap_or(""));
+            let format_path = Path::new(&nested_archive);
             return match arc_format(format_path)? {
                 ArcFormat::Zip => read_zip_entry_from_bytes(bytes, entry),
                 ArcFormat::SevenZ => read_7z_file(&bytes, entry),
@@ -400,7 +399,7 @@ pub(crate) fn decode_zip_name(raw: &[u8], utf8_flag: bool) -> String {
     } else {
         decode_cp437(raw)
     };
-    decoded.replace('\\', "/")
+    decoded.replace('\\', "/").replace('\0', "")
 }
 
 fn decoded_zip_entry_name(e: &zip::read::ZipFile<'_>) -> String {
@@ -674,30 +673,58 @@ mod tests {
             zw.write_all(&inner_bytes).unwrap();
             zw.finish().unwrap();
         }
-        let nested_root = PathBuf::from(format!("{}!/sub/inner.zip!/", outer_path.display()));
+        let nested_archive = archive_entry_path(&outer_path, "sub", "inner.zip");
+        let nested_root = crate::paths::archive_root_dir(&nested_archive);
         let svc = ArchiveService::new();
-        let (files, dirs, _err) = svc.list_archive_dir(
-            &PathBuf::from(format!("{}!/sub/inner.zip", outer_path.display())),
-            "",
-        );
+        let (files, dirs, _err) = svc.list_archive_dir(&nested_archive, "");
         assert!(dirs.iter().any(|p| p.to_string_lossy().ends_with("pics")));
         assert!(files.is_empty());
-        let (files, _, _err) = svc.list_archive_dir(
-            &PathBuf::from(format!("{}!/sub/inner.zip", outer_path.display())),
-            "pics",
-        );
+        let (files, _, _err) = svc.list_archive_dir(&nested_archive, "pics");
         assert!(
             files
                 .iter()
                 .any(|p| p.to_string_lossy().ends_with("img.png"))
         );
-        let entry = archive_entry_path(
-            &PathBuf::from(format!("{}!/sub/inner.zip", outer_path.display())),
-            "pics",
-            "img.png",
-        );
+        let entry = archive_entry_path(&nested_archive, "pics", "img.png");
         assert!(entry.starts_with(&nested_root));
         assert_eq!(svc.read_entry_bytes_of_path(&entry).unwrap(), b"nested");
+    }
+
+    #[test]
+    fn archive_entries_with_bang_slash_components_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let zip_path = dir.path().join("weird!.zip");
+        {
+            let file = std::fs::File::create(&zip_path).unwrap();
+            let mut zw = zip::ZipWriter::new(file);
+            let opts = zip::write::SimpleFileOptions::default();
+            zw.add_directory("dir!/", opts).unwrap();
+            zw.start_file("dir!/img.png", opts).unwrap();
+            zw.write_all(b"bang").unwrap();
+            zw.finish().unwrap();
+        }
+        let svc = ArchiveService::new();
+        let (files, dirs, err) = svc.list_archive_dir(&zip_path, "");
+        assert!(err.is_none());
+        assert!(files.is_empty());
+        let dir_entry = dirs
+            .iter()
+            .find(|p| crate::paths::display_path(p).ends_with("dir!"))
+            .cloned()
+            .unwrap();
+        let (files, _, err) = svc.list_archive_dir(&zip_path, "dir!");
+        assert!(err.is_none());
+        assert!(files.iter().any(|p| p.ends_with("img.png")));
+        let entry = archive_entry_path(&zip_path, "dir!", "img.png");
+        assert_eq!(svc.read_entry_bytes_of_path(&entry).unwrap(), b"bang");
+        assert_eq!(
+            crate::paths::display_path(&entry),
+            format!("{}!/dir!/img.png", zip_path.display())
+        );
+        assert_eq!(
+            dir_entry,
+            crate::paths::archive_join_inner(&zip_path, "dir!")
+        );
     }
 
     #[test]
