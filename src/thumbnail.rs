@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -51,7 +52,10 @@ pub(crate) fn path_hash_for(p: &Path, tsize: u32) -> String {
 
 pub(crate) struct ThumbDb {
     conn: Mutex<Connection>,
+    writes: AtomicU64,
 }
+
+const EVICT_EVERY_WRITES: u64 = 64;
 
 impl ThumbDb {
     pub(crate) fn open(path: &Path) -> Option<ThumbDb> {
@@ -112,6 +116,7 @@ impl ThumbDb {
             .execute_batch("CREATE INDEX IF NOT EXISTS idx_thumb_cache_path ON thumb_cache(path);");
         let db = ThumbDb {
             conn: Mutex::new(conn),
+            writes: AtomicU64::new(0),
         };
         db.evict(MAX_DB_ROWS, MAX_DB_BYTES);
         Some(db)
@@ -147,7 +152,13 @@ impl ThumbDb {
                  ON CONFLICT(hash) DO UPDATE SET data = ?3, mtime = ?4, size = ?5, tsize = ?6, last_used = ?7",
                 params![hash, path, data, mtime, size, tsize, now_secs()],
             );
-            evict_locked(&conn, MAX_DB_ROWS, MAX_DB_BYTES);
+            let writes = self
+                .writes
+                .fetch_add(1, AtomicOrdering::Relaxed)
+                .saturating_add(1);
+            if writes.is_multiple_of(EVICT_EVERY_WRITES) {
+                evict_locked(&conn, MAX_DB_ROWS, MAX_DB_BYTES);
+            }
         }
     }
 

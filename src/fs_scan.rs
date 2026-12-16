@@ -337,12 +337,53 @@ pub(crate) fn natural_cmp(a: &str, b: &str) -> Ordering {
     a.len().cmp(&b.len())
 }
 
+fn fs_sort_key(path: &Path, sort: SortType) -> u128 {
+    match sort {
+        SortType::FileLength => fs::metadata(io_path(path))
+            .map(|m| m.len() as u128)
+            .unwrap_or(0),
+        SortType::CreateTime => time_key(path, |m| m.created().ok()),
+        SortType::LastModified => time_key(path, |m| m.modified().ok()),
+        _ => 0,
+    }
+}
+
 pub(crate) fn sort_files(
     files: &mut [PathBuf],
     sort: SortType,
     descending: bool,
     dirs: &HashSet<PathBuf>,
 ) {
+    if matches!(
+        sort,
+        SortType::FileLength | SortType::CreateTime | SortType::LastModified
+    ) {
+        // Precompute filesystem keys once per file instead of statting inside the
+        // O(n log n) comparator.
+        let mut keyed: Vec<(PathBuf, u128)> = files
+            .iter()
+            .map(|p| (p.clone(), fs_sort_key(p, sort)))
+            .collect();
+        keyed.sort_by(|(a, ka), (b, kb)| {
+            let a_dir = dirs.contains(a);
+            let b_dir = dirs.contains(b);
+            if a_dir != b_dir {
+                return if a_dir {
+                    Ordering::Less
+                } else {
+                    Ordering::Greater
+                };
+            }
+            let ord = ka
+                .cmp(kb)
+                .then_with(|| natural_cmp(&name_key(a), &name_key(b)));
+            if descending { ord.reverse() } else { ord }
+        });
+        for (slot, (p, _)) in files.iter_mut().zip(keyed) {
+            *slot = p;
+        }
+        return;
+    }
     files.sort_by(|a, b| {
         let a_dir = dirs.contains(a);
         let b_dir = dirs.contains(b);
@@ -355,23 +396,13 @@ pub(crate) fn sort_files(
         }
         let ord = match sort {
             SortType::FileName => natural_cmp(&name_key(a), &name_key(b)),
-            SortType::FileLength => {
-                let la = fs::metadata(io_path(a)).map(|m| m.len()).unwrap_or(0);
-                let lb = fs::metadata(io_path(b)).map(|m| m.len()).unwrap_or(0);
-                la.cmp(&lb)
-            }
-            SortType::CreateTime => {
-                time_key(a, |m| m.created().ok()).cmp(&time_key(b, |m| m.created().ok()))
-            }
-            SortType::LastModified => {
-                time_key(a, |m| m.modified().ok()).cmp(&time_key(b, |m| m.modified().ok()))
-            }
             SortType::FileType => {
                 let ea = ext_lower(a);
                 let eb = ext_lower(b);
                 ea.cmp(&eb)
                     .then_with(|| natural_cmp(&name_key(a), &name_key(b)))
             }
+            _ => Ordering::Equal,
         };
         let ord = ord.then_with(|| natural_cmp(&name_key(a), &name_key(b)));
         if descending { ord.reverse() } else { ord }
