@@ -12,7 +12,8 @@
   <img src="assets/branding/logo-preview.png" width="760" alt="PikoViewer brand preview">
 </p>
 
-- 标志：小写 **p** 里住着一只圆耳小动物“小 P 鼠兔（Pika）”，同时构成镜头/取景器；琥珀色鼻尖也是“微光/像素点”，呼应“微图 PikoViewer”的极简、亲和看图定位。
+- 标志：小写 **p** 里住着一只圆耳小动物“小 P 鼠兔（Pika）”，同时构成镜头/取景器；琥珀色鼻尖也是“微光/像素点”。
+- 配色：**松林绿**渐变（`#0B3B2E → #16694F → #2E9B74`）+ **奶油白**（`#FFF9ED`）+ **桃色耳内**（`#F3C7A3`）+ **蜜糖橙**鼻尖（`#FFC857`），更自然温暖、避开常见的蓝色工具图标。
 - 源文件：`assets/branding/logo-mark.svg`（内嵌到应用，用于窗口/任务栏图标与关于页）。
 - 栅格资源：`logo-512.png`、`logo-256.png`、`logo-preview.png`；Windows 可执行文件图标：`pikoviewer.ico`。
 
