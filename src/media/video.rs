@@ -482,7 +482,11 @@ pub(crate) fn video_worker(cmd_rx: XReceiver<VideoCmd>, ev_tx: XSender<VideoEven
             let frame_len = (w * h * 4) as usize;
             if bytes.len() >= frame_len {
                 let target_ms = frame_idx as f64 * 1000.0 / fps;
-                let now_ms = play_anchor_pos_ms + play_anchor.elapsed().as_secs_f64() * 1000.0;
+                let wall_now_ms = play_anchor_pos_ms + play_anchor.elapsed().as_secs_f64() * 1000.0;
+                let now_ms = audio
+                    .as_ref()
+                    .and_then(|a| a.position_ms())
+                    .unwrap_or(wall_now_ms);
                 if target_ms > now_ms + 1.5 {
                     let wait = (target_ms - now_ms).clamp(1.0, 10.0) as u64;
                     thread::sleep(Duration::from_millis(wait));

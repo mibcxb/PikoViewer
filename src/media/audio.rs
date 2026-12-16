@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -20,6 +20,8 @@ struct AudioShared {
     paused: AtomicBool,
     muted: AtomicBool,
     volume_bits: AtomicU32,
+    played_samples: AtomicU64,
+    source_ended: AtomicBool,
 }
 
 impl AudioShared {
@@ -29,6 +31,8 @@ impl AudioShared {
             paused: AtomicBool::new(true),
             muted: AtomicBool::new(false),
             volume_bits: AtomicU32::new(1.0f32.to_bits()),
+            played_samples: AtomicU64::new(0),
+            source_ended: AtomicBool::new(true),
         }
     }
 
@@ -57,11 +61,35 @@ fn fill_output<T: SizedSample + FromSample<f32>>(data: &mut [T], shared: &AudioS
     } else {
         shared.volume()
     };
-    let mut buf = shared.buffer.lock().unwrap_or_else(|e| e.into_inner());
+    // Never block the real-time callback on the producer's lock; a rare failed
+    // try_lock produces one silent buffer instead of a glitch/stall.
+    let Ok(mut buf) = shared.buffer.try_lock() else {
+        for sample in data.iter_mut() {
+            *sample = T::from_sample(0.0f32);
+        }
+        return;
+    };
+    let mut consumed = 0u64;
     for sample in data.iter_mut() {
-        let v = buf.pop_front().unwrap_or(0.0) * gain;
+        let v = if let Some(s) = buf.pop_front() {
+            consumed += 1;
+            s * gain
+        } else {
+            0.0
+        };
         *sample = T::from_sample(v);
     }
+    if consumed > 0 {
+        shared.played_samples.fetch_add(consumed, Ordering::Relaxed);
+    }
+}
+
+fn samples_to_ms(start_ms: f64, samples: u64, sample_rate: u32, channels: u16) -> Option<f64> {
+    if samples == 0 || sample_rate == 0 || channels == 0 {
+        return None;
+    }
+    let per_second = sample_rate as f64 * channels as f64;
+    Some(start_ms + samples as f64 * 1000.0 / per_second)
 }
 
 fn build_stream(
@@ -166,6 +194,7 @@ pub(crate) struct AudioEngine {
     sample_rate: u32,
     channels: u16,
     started: bool,
+    start_ms: f64,
 }
 
 impl AudioEngine {
@@ -196,6 +225,7 @@ impl AudioEngine {
             sample_rate,
             channels,
             started: false,
+            start_ms: 0.0,
         }
     }
 
@@ -210,6 +240,9 @@ impl AudioEngine {
     fn start_process(&mut self, start_ms: f64) {
         self.stop_process();
         self.shared.clear();
+        self.shared.played_samples.store(0, Ordering::Relaxed);
+        self.shared.source_ended.store(false, Ordering::Relaxed);
+        self.start_ms = start_ms.max(0.0);
         if self.stream.is_none() || !ffmpeg_available() {
             return;
         }
@@ -262,7 +295,10 @@ impl AudioEngine {
                         continue;
                     }
                     match reader.read(&mut raw) {
-                        Ok(0) => break,
+                        Ok(0) => {
+                            shared.source_ended.store(true, Ordering::Relaxed);
+                            break;
+                        }
                         Ok(n) => {
                             let mut samples = Vec::with_capacity(n / 2 + 1);
                             decode_s16le(&raw[..n], &mut carry, &mut samples);
@@ -318,6 +354,21 @@ impl AudioEngine {
         }
     }
 
+    /// Current media position derived from consumed audio samples. Returns
+    /// `None` while no audio data has played yet or after the source ended so
+    /// callers can fall back to wall-clock pacing (silent videos, audio tracks
+    /// shorter than the video).
+    pub(crate) fn position_ms(&self) -> Option<f64> {
+        if self.stream.is_none()
+            || !self.started
+            || self.shared.source_ended.load(Ordering::Relaxed)
+        {
+            return None;
+        }
+        let samples = self.shared.played_samples.load(Ordering::Relaxed);
+        samples_to_ms(self.start_ms, samples, self.sample_rate, self.channels)
+    }
+
     pub(crate) fn set_volume(&self, volume: f32) {
         self.shared
             .volume_bits
@@ -352,6 +403,14 @@ mod tests {
         assert_eq!(out.len(), 1);
         assert!((out[0] + 0.5).abs() < 1e-4);
         assert_eq!(carry, None);
+    }
+
+    #[test]
+    fn audio_clock_converts_samples_and_rejects_zero() {
+        assert_eq!(samples_to_ms(100.0, 48_000, 48_000, 2), Some(100.0 + 500.0));
+        assert_eq!(samples_to_ms(0.0, 24_000, 48_000, 1), Some(500.0));
+        assert_eq!(samples_to_ms(0.0, 0, 48_000, 2), None);
+        assert_eq!(samples_to_ms(0.0, 10, 0, 2), None);
     }
 
     #[test]
