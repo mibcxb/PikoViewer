@@ -147,13 +147,12 @@ impl ImageBrowser {
                 if self.view_image.as_deref() == Some(old) {
                     self.view_image = Some(new_path.clone());
                 }
-                if self.selected.as_deref() == Some(old) {
-                    self.selected = Some(new_path.clone());
-                }
-                self.selection_multi.remove(old);
-                self.selection_multi.insert(new_path);
                 self.toast = Some(("已重命名".into(), Instant::now()));
                 self.refresh_dir();
+                self.selected = Some(new_path.clone());
+                self.selection_multi.clear();
+                self.selection_multi.insert(new_path.clone());
+                self.selection_anchor = Some(new_path);
             }
             Err(e) => {
                 self.toast = Some((format!("重命名失败: {}", e), Instant::now()));
@@ -180,6 +179,7 @@ impl ImageBrowser {
                     self.flip_v = false;
                 }
                 self.selection_multi.clear();
+                self.selection_anchor = None;
                 self.selected = None;
                 self.toast = Some((format!("已删除 {} 项到回收站", paths.len()), Instant::now()));
                 self.refresh_dir();

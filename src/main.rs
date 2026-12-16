@@ -364,6 +364,8 @@ impl ImageBrowser {
         self.view_files.clear();
         self.view_dirs.clear();
         self.selected = None;
+        self.selection_multi.clear();
+        self.selection_anchor = None;
         self.full = None;
         self.full_pending.clear();
         self.full_failed.clear();
@@ -420,6 +422,8 @@ impl ImageBrowser {
         }
         self.tree_scroll_to = 2;
         self.selected = None;
+        self.selection_multi.clear();
+        self.selection_anchor = None;
         self.view_image = None;
         self.zoom = 1.0;
         self.thumb_pending.clear();
@@ -747,10 +751,14 @@ impl ImageBrowser {
                     self.view_files.push(d.clone());
                 }
                 self.sort_files();
+                self.selection_multi.retain(|p| self.view_files.contains(p));
                 if let Some(sel) = &self.selected
                     && !self.view_files.contains(sel)
                 {
                     self.selected = None;
+                }
+                if self.selection_multi.is_empty() {
+                    self.selection_anchor = None;
                 }
                 dbg_info!(
                     "scan result: dir={:?} files={} dirs={}",
@@ -887,6 +895,9 @@ impl ImageBrowser {
         self.full_pending.clear();
         self.full_failed.remove(&p);
         self.tile_tx.close();
+        self.selection_multi.clear();
+        self.selection_multi.insert(p.clone());
+        self.selection_anchor = Some(p.clone());
         self.view_image = Some(p.clone());
         self.selected = Some(p);
         self.zoom = 1.0;
@@ -1443,6 +1454,9 @@ fn main() -> eframe::Result {
     let mut smoke_out: Option<PathBuf> = None;
     let mut smoke_scale = 1.0_f32;
     let mut smoke_zoom = 1.0_f32;
+    let mut smoke_rotate = 0u16;
+    let mut smoke_flip_h = false;
+    let mut smoke_flip_v = false;
     let mut smoke_single = false;
     let mut smoke_archive = false;
     let mut smoke_select_first = false;
@@ -1468,6 +1482,14 @@ fn main() -> eframe::Result {
                     i += 1;
                 }
             }
+            "--smoke-rotate" => {
+                if let Some(v) = args.get(i + 1) {
+                    smoke_rotate = v.parse().unwrap_or(0);
+                    i += 1;
+                }
+            }
+            "--smoke-flip-h" => smoke_flip_h = true,
+            "--smoke-flip-v" => smoke_flip_v = true,
             "--smoke-single" => smoke_single = true,
             "--smoke-archive" => smoke_archive = true,
             "--smoke-select-first" => smoke_select_first = true,
@@ -1530,6 +1552,9 @@ fn main() -> eframe::Result {
             }
             if let Some(path) = smoke_out {
                 app.zoom = smoke_zoom;
+                app.rotation = smoke_rotate % 4;
+                app.flip_h = smoke_flip_h;
+                app.flip_v = smoke_flip_v;
                 app.smoke = Some(Smoke {
                     path,
                     scale: smoke_scale,

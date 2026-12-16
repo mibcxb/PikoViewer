@@ -52,6 +52,21 @@ pub(crate) fn rotate_offset(x: f32, y: f32, rotation: u16) -> (f32, f32) {
     }
 }
 
+/// Map a source-image offset to its displayed offset after flip then rotation.
+/// Flipping happens in UV space first, so flipped axes negate the offset before
+/// the whole image is rotated around its center.
+pub(crate) fn tile_offset(
+    ox: f32,
+    oy: f32,
+    flip_h: bool,
+    flip_v: bool,
+    rotation: u16,
+) -> (f32, f32) {
+    let ox = if flip_h { -ox } else { ox };
+    let oy = if flip_v { -oy } else { oy };
+    rotate_offset(ox, oy, rotation)
+}
+
 pub(crate) fn overview_dims(w: u32, h: u32) -> (u32, u32) {
     let w = w.max(1);
     let h = h.max(1);
@@ -312,5 +327,19 @@ mod tests {
         assert_eq!(rotate_offset(0.0, -10.0, 1), (10.0, 0.0));
         assert_eq!(rotate_offset(10.0, 0.0, 2), (-10.0, 0.0));
         assert_eq!(rotate_offset(10.0, 0.0, 3), (0.0, -10.0));
+    }
+
+    #[test]
+    fn tile_offset_applies_flip_before_rotation() {
+        assert_eq!(tile_offset(10.0, 0.0, false, false, 0), (10.0, 0.0));
+        assert_eq!(tile_offset(10.0, 5.0, true, false, 0), (-10.0, 5.0));
+        assert_eq!(tile_offset(10.0, 5.0, false, true, 0), (10.0, -5.0));
+        assert_eq!(tile_offset(10.0, 0.0, false, false, 1), (0.0, 10.0));
+        // Horizontal flip first: (10,0) -> (-10,0), then 90° CW -> (0,-10).
+        assert_eq!(tile_offset(10.0, 0.0, true, false, 1), (0.0, -10.0));
+        // Vertical flip first: (0,10) -> (0,-10), then 180° -> (0,10).
+        assert_eq!(tile_offset(0.0, 10.0, false, true, 2), (0.0, 10.0));
+        // Both flips: (-10,-10) then 270° CW -> (-10,10).
+        assert_eq!(tile_offset(10.0, 10.0, true, true, 3), (-10.0, 10.0));
     }
 }

@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use crate::tile::{rotate_offset, tile_bounds, tile_count};
+use crate::tile::{tile_bounds, tile_count, tile_offset};
 use crate::*;
 use eframe::egui;
 use egui::{Align2, Color32, FontId, Sense, TextureOptions, Vec2};
@@ -905,20 +905,24 @@ impl ImageBrowser {
                         let th = (y1 - y0) as f32 * scale;
                         let ox = ((x0 + x1) as f32 * 0.5 - w as f32 * 0.5) * scale;
                         let oy = ((y0 + y1) as f32 * 0.5 - h as f32 * 0.5) * scale;
-                        let (rx, ry) = rotate_offset(ox, oy, self.rotation);
+                        let (rx, ry) = tile_offset(ox, oy, self.flip_h, self.flip_v, self.rotation);
                         let tile_center = center + Vec2::new(rx, ry);
+                        // Culling uses the rotated on-screen extents; painting uses the
+                        // unrotated tile rect because egui rotates the texture in-place.
                         let (half_w, half_h) = if rot_swap {
                             (th * 0.5, tw * 0.5)
                         } else {
                             (tw * 0.5, th * 0.5)
                         };
-                        let tile_rect = egui::Rect::from_min_max(
+                        let cull_rect = egui::Rect::from_min_max(
                             tile_center - Vec2::new(half_w, half_h),
                             tile_center + Vec2::new(half_w, half_h),
                         );
-                        if !tile_rect.intersects(hit_rect) {
+                        if !cull_rect.intersects(hit_rect) {
                             continue;
                         }
+                        let tile_rect =
+                            egui::Rect::from_center_size(tile_center, Vec2::new(tw, th));
                         if let Some((_, tile_tex)) = cached_tiles.iter().find(|(k, _)| *k == key) {
                             // The tile texture already contains only this crop; apply
                             // flips in tile-local UV space (full 0..1, reversed if flipped).

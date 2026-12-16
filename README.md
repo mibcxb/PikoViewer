@@ -49,6 +49,9 @@ rImageViewer.exe --smoke-screenshot out-single.png --smoke-single "D:\Pictures"
 # 指定放大倍数（用于大图分块加载回归，例如 6 倍适应缩放）
 rImageViewer.exe --smoke-screenshot out-large.png --smoke-single --smoke-zoom 6 "D:\Pictures"
 
+# 大图分块 + 旋转/翻转回归（旋转 0..3 个 90°，可组合 --smoke-flip-h / --smoke-flip-v）
+rImageViewer.exe --smoke-screenshot out-large-rot.png --smoke-single --smoke-zoom 6 --smoke-rotate 1 --smoke-flip-h "D:\Pictures"
+
 # 进入第一个压缩包
 rImageViewer.exe --smoke-screenshot out-archive.png --smoke-archive "D:\Pictures"
 ```
