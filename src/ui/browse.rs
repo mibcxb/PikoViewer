@@ -363,7 +363,7 @@ impl ImageBrowser {
                     ui.label(crate::i18n::t("浏览：树形目录、异步扫描、自然排序、递归搜索、缩略图缓存。"));
                     ui.label(crate::i18n::t("查看：缩放/平移、旋转/翻转、幻灯片、大图分块加载、顶部胶片条。"));
                     ui.label(
-                        crate::i18n::t("格式：JPG / PNG / APNG / GIF / BMP / WebP / TIFF / ICO / SVG、zip / 7z、FFmpeg 视频与音频。"),
+                        crate::i18n::t("格式：JPG / PNG / APNG / GIF / BMP / WebP / TIFF / ICO / SVG、zip / 7z / tar / tar.gz / tar.bz2 / tar.xz、FFmpeg 视频与音频。"),
                     );
                     ui.add_space(6.0);
                     ui.label(

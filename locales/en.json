@@ -146,7 +146,7 @@
   "更改会自动保存到本机配置文件": "Changes are saved automatically to the local config file",
   "查看器与视频": "Viewer & video",
   "查看：缩放/平移、旋转/翻转、幻灯片、大图分块加载、顶部胶片条。": "View: zoom/pan, rotate/flip, slideshow, tiled large images, top filmstrip.",
-  "格式：JPG / PNG / APNG / GIF / BMP / WebP / TIFF / ICO / SVG、zip / 7z、FFmpeg 视频与音频。": "Formats: JPG / PNG / APNG / GIF / BMP / WebP / TIFF / ICO / SVG, zip / 7z, FFmpeg video & audio.",
+  "格式：JPG / PNG / APNG / GIF / BMP / WebP / TIFF / ICO / SVG、zip / 7z / tar / tar.gz / tar.bz2 / tar.xz、FFmpeg 视频与音频。": "Formats: JPG / PNG / APNG / GIF / BMP / WebP / TIFF / ICO / SVG, zip / 7z / tar / tar.gz / tar.bz2 / tar.xz, FFmpeg video & audio.",
   "桌面": "Desktop",
   "正在加载…": "Loading…",
   "正在复制图片…": "Copying image…",

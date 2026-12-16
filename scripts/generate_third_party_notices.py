@@ -38,6 +38,10 @@ DIRECT_PURPOSES = {
     "opener": "Open files/URLs with default applications",
     "resvg": "SVG rendering and icon rasterization",
     "rusqlite": "SQLite thumbnail cache",
+    "tar": "tar archive reading",
+    "flate2": "Pure-Rust gzip decompression for tar.gz",
+    "bzip2": "Pure-Rust bzip2 decompression for tar.bz2",
+    "lzma-rust2": "Pure-Rust xz decompression for tar.xz",
     "serde": "Settings/JSON serialization",
     "serde_json": "Settings and ffprobe JSON parsing",
     "sevenz-rust": "7z archive reading",
@@ -204,6 +208,8 @@ def classify_text(name: str, text: str) -> set[str]:
         ids.add("OFL-1.1")
     if "ubuntu font licence" in t:
         ids.add("Ubuntu-font-1.0")
+    if "bzip2" in t and "libbzip2" in t and "redistribution and use in source and binary forms" in t:
+        ids.add("bzip2-1.0.6")
     if "this is free and unencumbered software" in t:
         ids.add("Unlicense")
     if "cc0 1.0 universal" in t:

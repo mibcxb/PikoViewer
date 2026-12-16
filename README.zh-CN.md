@@ -38,7 +38,7 @@
 - 格式：JPG、PNG、APNG（首帧提示）、GIF、BMP、WebP（动态提示）、TIFF（多页提示）、ICO、SVG（resvg），以及 FFmpeg 视频。
 - GIF 动画复用查看器画布，支持缩放/平移/旋转/翻转。
 - 视频：FFmpeg 视频帧 + cpal PCM 音频输出，播放/暂停、Seek、静音与音量持久化；音频时钟驱动视频节奏，无音频时回退墙钟。
-- ZIP / 7z 压缩包：浏览条目、嵌套压缩包、复制包内图片；ZIP 文件名支持 UTF-8 / GBK / CP437 解码；读取有大小上限；损坏/加密包给出明确错误。归档虚拟路径使用无歧义的内部编码（界面显示为 `archive!/inner`），文件名或包内条目含 `!/` 时不再误解析。
+- 压缩包：浏览 ZIP / 7z 与 tar 家族（`.tar`、`.tar.gz`/`.tgz`、`.tar.bz2`/`.tbz2`、`.tar.xz`/`.txz`）条目、嵌套压缩包、复制包内图片、压缩包内 GIF 播放；ZIP 文件名支持 UTF-8 / GBK / CP437 解码；读取有大小上限；损坏/加密包给出明确错误。归档虚拟路径使用无歧义的内部编码（界面显示为 `archive!/inner`），文件名或包内条目含 `!/` 时不再误解析。
 
 ### SMB / Samba
 
@@ -135,7 +135,7 @@ src/
   smb.rs         SMB/Samba 客户端（smb2）、连接/根路径管理与远程缓存
   secrets.rs     已保存 SMB 密码的系统凭据库封装
   model.rs       排序/网格类型与 worker 消息
-  archive.rs     zip/7z 读取与目录列举
+  archive.rs     zip / 7z / tar 家族读取与目录列举
   decode.rs      缩略图/预览/全图解码、尺寸限制、SVG 渲染、EXIF
   thumbnail.rs   SQLite 缩略图缓存与解码 worker
   tile.rs        大图分块服务（概览 + 1024px LRU 瓦片）
@@ -155,7 +155,8 @@ scripts/         三方许可声明生成脚本
 
 ## 已知限制
 
-- 压缩包内不支持视频/GIF 播放；加密压缩包会被拒绝。
+- 压缩包内暂不支持视频播放；加密压缩包会被拒绝。压缩包内 GIF 已支持播放。
+- 压缩后的 tar（`.tar.gz`、`.tar.bz2`、`.tar.xz`）不支持随机访问：列目录或读取条目需要从头流式解压扫描。
 - 7z 固实块目前仅缓存最近解码的一个条目，其他条目仍从块首解压。
 - 暂不支持 HEIC / AVIF / RAW。
 - SMB 暂不支持远程压缩包、远程递归搜索/自动监听；远程视频需先下载到缓存再播放。Linux 缺少 Secret Service 守护进程（如部分精简窗口管理器）时无法保存 SMB 密码。
@@ -173,8 +174,8 @@ PikoViewer 采用 **Apache License 2.0** 开源（见 [LICENSE](LICENSE) 与 [NO
 
 第三方 Rust crate 清单见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)，完整的许可与声明原文汇总在 [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt)。
 
-- `THIRD_PARTY_NOTICES.md` 覆盖 `Cargo.lock` 解析出的全部 **557** 个三方包（包括构建、开发及跨平台依赖），列出声明的许可与 PikoViewer 选择的许可。
-- 对于提供多个许可选项（`OR`）的 crate，PikoViewer 选择宽松许可（MIT / Apache-2.0 / BSD / BSL / ISC / Zlib），不选择 GPL/LGPL 选项。
+- `THIRD_PARTY_NOTICES.md` 覆盖 `Cargo.lock` 解析出的全部 **561** 个三方包（包括构建、开发及跨平台依赖），列出声明的许可与 PikoViewer 选择的许可。
+- 对于提供多个许可选项（`OR`）的 crate，PikoViewer 选择宽松许可（MIT / Apache-2.0 / BSD / BSL / ISC / Zlib / bzip2-1.0.6），不选择 GPL/LGPL 选项。
 - 内嵌的 `epaint_default_fonts` 字体保留 OFL-1.1 与 Ubuntu Font Licence 声明；其他额外 notice 文件（如 `cfg_aliases`、`crossbeam-channel`、`normpath`）均包含在许可文本汇总中。
 - **FFmpeg / ffprobe** 是可选外部程序，不随应用打包也不链接进二进制，由用户按自身许可单独安装。
 - SQLite（通过 `rusqlite` / `libsqlite3-sys` 的 bundled 特性）属于公有领域，Rust 绑定为 MIT 许可。

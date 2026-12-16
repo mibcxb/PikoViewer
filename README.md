@@ -38,7 +38,7 @@
 - Formats: JPG, PNG, APNG (first-frame hint), GIF, BMP, WebP (animated hint), TIFF (multi-page hint), ICO, SVG (resvg), plus FFmpeg video.
 - GIF animation plays on the same canvas with zoom/pan/rotate/flip.
 - Video: FFmpeg video frames + cpal PCM audio output, play/pause, seek, mute and volume (persisted); audio playback clock drives frame pacing and falls back to wall clock when unavailable.
-- ZIP / 7z archives: browse entries, nested archives, copy images out of archives, UTF-8 / GBK / CP437 ZIP filename decoding, read size limits, clear errors for encrypted/corrupt packages. Virtual archive paths use an unambiguous internal separator (displayed as `archive!/inner`), so file or entry names containing `!/` no longer confuse parsing.
+- Archives: browse ZIP / 7z and tar family (`.tar`, `.tar.gz`/`.tgz`, `.tar.bz2`/`.tbz2`, `.tar.xz`/`.txz`) entries, nested archives, copy images out of archives, GIF playback inside archives, UTF-8 / GBK / CP437 ZIP filename decoding, read size limits, clear errors for encrypted/corrupt packages. Virtual archive paths use an unambiguous internal separator (displayed as `archive!/inner`), so file or entry names containing `!/` no longer confuse parsing.
 
 ### SMB / Samba
 
@@ -135,7 +135,7 @@ src/
   smb.rs         Pure-Rust SMB/Samba client, connection/root management, remote caches
   secrets.rs     OS credential store wrapper for saved SMB passwords
   model.rs       Sort/grid types and worker messages
-  archive.rs     ZIP/7z reading and directory listing
+  archive.rs     ZIP / 7z / tar family reading and directory listing
   decode.rs      Thumbnail/preview/full decode, dimension limits, SVG rendering, EXIF
   thumbnail.rs   SQLite thumbnail cache + decode workers
   tile.rs        Large-image tile service (overview + 1024px LRU tiles)
@@ -155,7 +155,8 @@ scripts/         third-party notice generator
 
 ## Known Limitations
 
-- Images inside archives do not support video/GIF playback; encrypted archives are rejected.
+- Videos inside archives are not supported; encrypted archives are rejected. GIF entries in archives are supported.
+- Compressed tar archives (`.tar.gz`, `.tar.bz2`, `.tar.xz`) have no random access: listing or reading an entry scans from the beginning of the stream.
 - 7z solid blocks cache only the most recently decoded entry; other entries re-decode from the block start.
 - HEIC / AVIF / RAW are not supported yet.
 - SMB remote archives/recursive search/auto-watching are not implemented; remote video requires downloading to cache first. On Linux without a Secret Service daemon (e.g. minimal window managers), saving SMB passwords is unavailable.
@@ -173,8 +174,8 @@ PikoViewer is licensed under the **Apache License 2.0** (see [LICENSE](LICENSE) 
 
 Third-party Rust crates are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), with the complete license and notice texts collected in [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt).
 
-- `THIRD_PARTY_NOTICES.md` covers all **557** third-party packages resolved in `Cargo.lock` (including build, dev and platform-specific dependencies), with declared and elected licenses.
-- Where a crate offers multiple options (`OR`), PikoViewer elects permissive options (MIT / Apache-2.0 / BSD / BSL / ISC / Zlib); GPL/LGPL alternatives are not elected.
+- `THIRD_PARTY_NOTICES.md` covers all **561** third-party packages resolved in `Cargo.lock` (including build, dev and platform-specific dependencies), with declared and elected licenses.
+- Where a crate offers multiple options (`OR`), PikoViewer elects permissive options (MIT / Apache-2.0 / BSD / BSL / ISC / Zlib / bzip2-1.0.6); GPL/LGPL alternatives are not elected.
 - Bundled `epaint_default_fonts` fonts retain their OFL-1.1 and Ubuntu Font Licence notices; additional notice files (for example `cfg_aliases`, `crossbeam-channel`, `normpath`) are included in the bundle.
 - **FFmpeg / ffprobe** are optional external executables, not bundled or linked; users install them separately under their own license.
 - SQLite (via `rusqlite` / `libsqlite3-sys` bundled) is in the public domain; the Rust bindings are MIT licensed.
