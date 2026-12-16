@@ -42,23 +42,14 @@ impl GridSize {
     }
 }
 
-#[allow(dead_code)]
 pub(crate) enum DecodeError {
-    Unsupported,
-    Io,
     Decode,
-    TooLarge,
-    NotFound,
 }
 
 impl DecodeError {
     pub(crate) fn message(self) -> &'static str {
         match self {
-            DecodeError::Unsupported => "Unsupported format",
-            DecodeError::Io => "Cannot read file",
-            DecodeError::Decode => "Cannot decode image",
-            DecodeError::TooLarge => "Image too large",
-            DecodeError::NotFound => "File not found",
+            DecodeError::Decode => "无法解码该文件",
         }
     }
 }

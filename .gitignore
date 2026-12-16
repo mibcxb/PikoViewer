@@ -4,3 +4,4 @@
 .vscode/
 *.png
 !docs/**/*.png
+.metrics/
