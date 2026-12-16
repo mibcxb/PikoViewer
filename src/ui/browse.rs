@@ -72,6 +72,10 @@ impl ImageBrowser {
         if self.view_dirs.contains(p) {
             self.navigate(p);
         } else if is_archive_ext(p) {
+            if crate::smb::is_smb_path(p) {
+                self.toast = Some(("暂不支持直接浏览远程压缩包".into(), Instant::now()));
+                return;
+            }
             self.enter_archive(p);
         } else if is_media_ext(p) {
             self.open_viewer(p.to_path_buf());
@@ -79,7 +83,7 @@ impl ImageBrowser {
     }
 
     pub(crate) fn context_menu_for(&mut self, ui: &mut egui::Ui, f: &Path) {
-        let virtual_entry = is_archive_entry(f);
+        let virtual_entry = is_archive_entry(f) || crate::smb::is_smb_path(f);
         if ui.button("打开").clicked() {
             self.open_path(f);
             ui.close();
@@ -96,7 +100,7 @@ impl ImageBrowser {
         }
         ui.separator();
         if ui.button("复制路径").clicked() {
-            let _ = platform::copy_text(&f.to_string_lossy());
+            let _ = platform::copy_text(&crate::paths::display_path(f));
             self.toast = Some(("已复制路径".into(), Instant::now()));
             ui.close();
         }
@@ -154,7 +158,12 @@ impl ImageBrowser {
         let _ = std::thread::Builder::new()
             .name("copy-image".into())
             .spawn(move || {
-                let res = if virtual_entry {
+                let res = if crate::smb::is_smb_path(&path) {
+                    match crate::paths::file_bytes(&path) {
+                        Some(bytes) => platform::copy_image_bytes(bytes.as_slice()),
+                        None => Err("无法读取远程图片".into()),
+                    }
+                } else if virtual_entry {
                     match archive.read_entry_bytes_of_path(&path) {
                         Some(bytes) => platform::copy_image_bytes(&bytes),
                         None => Err("无法读取压缩包内文件".into()),
@@ -380,7 +389,9 @@ impl ImageBrowser {
                             ui.label(egui::RichText::new("/").color(pal().text_muted).size(13.0));
                         }
                         let is_sel = self.current_dir == *p;
-                        let label = {
+                        let label = if crate::smb::is_smb_path(p) {
+                            crate::smb::crumb_label(p)
+                        } else {
                             let s = p.to_string_lossy().to_string();
                             if s.ends_with("!/") {
                                 let name = s.trim_end_matches("!/");
@@ -522,7 +533,7 @@ impl ImageBrowser {
             self.refresh_all();
         }
         if copy_path {
-            let _ = platform::copy_text(&self.current_dir.to_string_lossy());
+            let _ = platform::copy_text(&crate::paths::display_path(&self.current_dir));
             self.toast = Some(("已复制路径".into(), Instant::now()));
         }
     }
@@ -806,7 +817,7 @@ impl ImageBrowser {
 
     pub(crate) fn preview_under_tree(&mut self, ui: &mut egui::Ui, img_h: f32) {
         let sel = self.selected.clone();
-        let meta_info = sel.as_ref().map(|s| self.file_meta(s));
+        let meta_info = sel.as_ref().map(|s| self.file_meta(s, ui.ctx()));
         let w = ui.available_width();
         let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, img_h), Sense::click());
         let painter = ui.painter_at(rect);

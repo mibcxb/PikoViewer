@@ -3,6 +3,10 @@
 //! Archive entries use `archive!/inner/path`; the separator is `!/`.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::SystemTime;
+
+use crate::smb;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum ArcFormat {
@@ -226,8 +230,63 @@ pub(crate) fn strip_verbatim(p: &Path) -> PathBuf {
     p.to_path_buf()
 }
 
-/// Breadcrumb components for a filesystem directory or an archive entry.
+#[derive(Clone, Debug)]
+pub(crate) struct FileStat {
+    pub(crate) len: u64,
+    pub(crate) modified: Option<SystemTime>,
+    pub(crate) created: Option<SystemTime>,
+    pub(crate) is_dir: bool,
+}
+
+/// Metadata for a local file or connected SMB path.
+pub(crate) fn file_stat(p: &Path) -> Option<FileStat> {
+    if smb::is_smb_path(p) {
+        let m = smb::cached_metadata(p)?;
+        return Some(FileStat {
+            len: m.len,
+            modified: m.modified,
+            created: m.created,
+            is_dir: m.is_dir,
+        });
+    }
+    let meta = std::fs::metadata(io_path(p)).ok()?;
+    Some(FileStat {
+        len: meta.len(),
+        modified: meta.modified().ok(),
+        created: meta.created().ok(),
+        is_dir: meta.is_dir(),
+    })
+}
+
+/// Read full file bytes for a local file or connected SMB path.
+pub(crate) fn file_bytes(p: &Path) -> Option<Arc<Vec<u8>>> {
+    if smb::is_smb_path(p) {
+        return smb::read_file(p);
+    }
+    std::fs::read(io_path(p)).ok().map(Arc::new)
+}
+
+pub(crate) fn is_dir(p: &Path) -> bool {
+    file_stat(p).is_some_and(|m| m.is_dir)
+}
+
+pub(crate) fn is_file(p: &Path) -> bool {
+    file_stat(p).is_some_and(|m| !m.is_dir)
+}
+
+pub(crate) fn display_path(p: &Path) -> String {
+    if smb::is_smb_path(p) {
+        smb::display_path(p)
+    } else {
+        p.to_string_lossy().to_string()
+    }
+}
+
+/// Breadcrumb components for a filesystem directory, SMB path or archive entry.
 pub(crate) fn path_components(current_dir: &Path) -> Vec<PathBuf> {
+    if smb::is_smb_path(current_dir) {
+        return smb::path_components(current_dir);
+    }
     if let Some((archive, inner)) = split_archive(current_dir) {
         let mut parts = path_components(&archive);
         if let Some(last) = parts.pop() {

@@ -1,7 +1,7 @@
 # Revamp 进度账本
 
 分支：`master`（`revamp/plan` 已合并并删除）
-设计：`docs/rImageViewer-revamp-plan.md`
+设计：`docs/pikoviewer-revamp-plan.md`
 
 - [x] M0 工程基线
 - [x] M1 稳定性与性能

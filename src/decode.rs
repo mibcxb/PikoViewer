@@ -1,6 +1,6 @@
 //! Image decoding: thumbnails, previews and full-resolution images.
 
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::{BufRead, BufReader, Cursor, Read, Seek, SeekFrom};
 use std::path::Path;
 use std::time::SystemTime;
@@ -13,7 +13,8 @@ use crate::archive::ArchiveService;
 use crate::media::is_video_ext;
 use crate::media::video::decode_video_thumb;
 use crate::model::FileMetaInfo;
-use crate::paths::{io_path, is_archive_entry};
+use crate::paths::{file_bytes, file_stat, io_path, is_archive_entry};
+use crate::smb;
 
 pub(crate) const THUMB_SIZE: u32 = 224;
 
@@ -107,12 +108,21 @@ pub(crate) fn apply_orientation(img: DynamicImage, orientation: u32) -> DynamicI
 
 /// Human-readable EXIF summary for files (archive entries are skipped).
 pub(crate) fn exif_summary(path: &Path) -> Option<String> {
-    use exif::{In, Reader, Tag};
     if is_archive_entry(path) {
         return None;
     }
+    if smb::is_smb_path(path) {
+        let bytes = file_bytes(path)?;
+        let mut reader = Cursor::new(bytes.as_slice());
+        return exif_summary_reader(&mut reader);
+    }
     let mut reader = BufReader::new(File::open(io_path(path)).ok()?);
-    let exif = Reader::new().read_from_container(&mut reader).ok()?;
+    exif_summary_reader(&mut reader)
+}
+
+fn exif_summary_reader<R: BufRead + Seek>(reader: &mut R) -> Option<String> {
+    use exif::{In, Reader, Tag};
+    let exif = Reader::new().read_from_container(reader).ok()?;
     let mut parts: Vec<String> = Vec::new();
     let text = |tag: Tag| -> Option<String> {
         exif.get_field(tag, In::PRIMARY)
@@ -186,11 +196,15 @@ pub(crate) fn load_image_from_path(path: &Path, archive: &ArchiveService) -> Opt
         .unwrap_or("")
         .to_lowercase();
     if ext == "svg" {
-        let bytes = if is_archive_entry(path) {
-            archive.read_entry_bytes_of_path(path)?
-        } else {
-            std::fs::read(io_path(path)).ok()?
-        };
+        if is_archive_entry(path) {
+            let bytes = archive.read_entry_bytes_of_path(path)?;
+            return render_svg(&bytes);
+        }
+        if smb::is_smb_path(path) {
+            let bytes = file_bytes(path)?;
+            return render_svg(bytes.as_slice());
+        }
+        let bytes = std::fs::read(io_path(path)).ok()?;
         return render_svg(&bytes);
     }
     let (img, orientation) = if is_archive_entry(path) {
@@ -198,6 +212,12 @@ pub(crate) fn load_image_from_path(path: &Path, archive: &ArchiveService) -> Opt
         let mut cur = Cursor::new(bytes.as_slice());
         let orientation = exif_orientation(&mut cur);
         let img = decode_bytes_limited(&bytes)?;
+        (img, orientation)
+    } else if smb::is_smb_path(path) {
+        let bytes = file_bytes(path)?;
+        let mut cur = Cursor::new(bytes.as_slice());
+        let orientation = exif_orientation(&mut cur);
+        let img = decode_bytes_limited(bytes.as_slice())?;
         (img, orientation)
     } else {
         let mut reader = BufReader::new(File::open(io_path(path)).ok()?);
@@ -268,27 +288,44 @@ fn tiff_page_count(path: &Path) -> Option<u32> {
     if ext != "tif" && ext != "tiff" {
         return None;
     }
+    if smb::is_smb_path(path) {
+        let bytes = file_bytes(path)?;
+        let mut cur = Cursor::new(bytes.as_slice());
+        return tiff_page_count_reader(&mut cur);
+    }
     let mut file = File::open(io_path(path)).ok()?;
     tiff_page_count_reader(&mut file)
+}
+
+fn bytes_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?
+        .into_dimensions()
+        .ok()
 }
 
 /// Collect non-preview file metadata once at the UI boundary.
 pub(crate) fn collect_file_meta(path: &Path) -> FileMetaInfo {
     let archive = is_archive_entry(path);
-    let is_dir = !archive && path.is_dir();
-    let meta = if archive {
-        None
-    } else {
-        fs::metadata(io_path(path)).ok()
-    };
+    let remote = smb::is_smb_path(path);
+    let is_dir = !archive
+        && if remote {
+            smb::is_dir(path)
+        } else {
+            path.is_dir()
+        };
+    let meta = if archive { None } else { file_stat(path) };
     let dims = if archive || is_dir || is_video_ext(path) {
         None
+    } else if remote {
+        file_bytes(path).and_then(|bytes| bytes_dimensions(bytes.as_slice()))
     } else {
         image::image_dimensions(io_path(path)).ok()
     };
     let modified_secs = meta
         .as_ref()
-        .and_then(|m| m.modified().ok())
+        .and_then(|m| m.modified)
         .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
         .map(|d| d.as_secs());
     let (exif, hint) = if archive || is_dir || is_video_ext(path) {
@@ -298,7 +335,7 @@ pub(crate) fn collect_file_meta(path: &Path) -> FileMetaInfo {
     };
     FileMetaInfo {
         dims,
-        size: meta.map(|m| m.len()),
+        size: meta.map(|m| m.len),
         modified_secs,
         exif,
         hint,
@@ -342,6 +379,10 @@ pub(crate) fn is_animated_webp_bytes(bytes: &[u8]) -> bool {
 fn read_prefix(path: &Path, max: usize) -> Option<Vec<u8>> {
     if is_archive_entry(path) {
         return None;
+    }
+    if smb::is_smb_path(path) {
+        let bytes = file_bytes(path)?;
+        return Some(bytes[..bytes.len().min(max)].to_vec());
     }
     let file = File::open(io_path(path)).ok()?;
     let mut buf = Vec::new();
@@ -450,6 +491,7 @@ pub(crate) fn decode_preview(path: &Path, archive: &ArchiveService) -> Option<Co
 mod tests {
     use super::*;
     use image::{Rgb, RgbImage};
+    use std::fs;
 
     #[test]
     fn thumb_target_never_upscales() {

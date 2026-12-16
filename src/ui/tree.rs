@@ -169,6 +169,7 @@ impl ImageBrowser {
         let mut toggle: Option<(PathBuf, bool)> = None;
         let mut quick_open = self.tree_quick_open;
         let mut computer_open = self.tree_computer_open;
+        let mut smb_open = self.tree_smb_open;
         let id_base = ui.scope_id();
 
         if self.tree_group_row(ui, id_base.with("grp_quick"), "快速访问", quick_open) {
@@ -201,6 +202,17 @@ impl ImageBrowser {
                 }
             }
         }
+        if !self.smb_roots.is_empty() {
+            if self.tree_group_row(ui, id_base.with("grp_smb"), "SMB 共享", smb_open) {
+                smb_open = !smb_open;
+            }
+            if smb_open {
+                let roots = self.smb_roots.clone();
+                for root in roots {
+                    self.tree_node(ui, &root, 1, &mut go, &mut toggle);
+                }
+            }
+        }
         if self.tree_group_row(ui, id_base.with("grp_pc"), "此电脑", computer_open) {
             computer_open = !computer_open;
         }
@@ -212,6 +224,7 @@ impl ImageBrowser {
         }
         self.tree_quick_open = quick_open;
         self.tree_computer_open = computer_open;
+        self.tree_smb_open = smb_open;
         if let Some((path, state)) = toggle {
             self.tree_state.insert(path, state);
         }
@@ -238,20 +251,36 @@ impl ImageBrowser {
         let subs = self.subdirs.get(path).cloned().unwrap_or_default();
         let loading = !loaded && self.subdirs_loading.contains(path);
         let has_children = !loaded || !subs.is_empty();
-        let name = path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .map(|s| s.to_string())
-            .unwrap_or_else(|| path.to_string_lossy().to_string());
+        let is_smb = crate::smb::is_smb_path(path);
+        let name = if is_smb {
+            crate::smb::display_path(path)
+        } else {
+            path.file_name()
+                .and_then(|s| s.to_str())
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| path.to_string_lossy().to_string())
+        };
         let selected = self.current_dir == path;
-        let default_expanded = self.current_dir.starts_with(path) && self.current_dir != path;
+        let default_expanded = if is_smb {
+            let cur = self.current_dir.to_string_lossy();
+            let p = path.to_string_lossy();
+            cur != p && cur.starts_with(&format!("{}/", p.trim_end_matches('/')))
+        } else {
+            self.current_dir.starts_with(path) && self.current_dir != path
+        };
         let expanded = self
             .tree_state
             .get(path)
             .copied()
             .unwrap_or(default_expanded);
         let id = ui.scope_id().with(("tree_node", path));
-        let icon = if path.parent().is_none() {
+        let icon = if is_smb {
+            if crate::smb::parent(path).is_none() {
+                "ic_server"
+            } else {
+                "ic_folder_tree"
+            }
+        } else if path.parent().is_none() {
             "ic_drive"
         } else {
             "ic_folder_tree"

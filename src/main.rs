@@ -42,6 +42,8 @@ use fs_scan::{
 
 mod platform;
 
+mod smb;
+
 mod decode;
 
 mod thumbnail;
@@ -98,6 +100,7 @@ struct Smoke {
     open_single: bool,
     open_archive: bool,
     select_first: bool,
+    settings_smb: bool,
     opened: bool,
     scale_applied: bool,
     idle_frames: u32,
@@ -190,6 +193,14 @@ struct ImageBrowser {
     tree_state: HashMap<PathBuf, bool>,
     tree_quick_open: bool,
     tree_computer_open: bool,
+    tree_smb_open: bool,
+    smb_roots: Vec<PathBuf>,
+    smb_form: ui::settings::SmbForm,
+    smb_connect_tx: XSender<smb::ConnectResult>,
+    smb_connect_rx: XReceiver<smb::ConnectResult>,
+    smb_meta_tx: XSender<(PathBuf, (u64, u64), FileMetaInfo)>,
+    smb_meta_rx: XReceiver<(PathBuf, (u64, u64), FileMetaInfo)>,
+    smb_meta_pending: HashSet<PathBuf>,
     tree_scroll_to: u8,
     tree_scroll_y: Option<f32>,
     tree_scroll_offset: Option<f32>,
@@ -245,6 +256,8 @@ impl ImageBrowser {
 
         let (tree_tx, tree_rx) = unbounded();
         let (copy_tx, copy_rx) = unbounded();
+        let (smb_connect_tx, smb_connect_rx) = unbounded();
+        let (smb_meta_tx, smb_meta_rx) = unbounded();
 
         let (video_cmd_tx, video_cmd_rx) = unbounded();
         let (video_ev_tx, video_ev_rx) = unbounded();
@@ -258,7 +271,12 @@ impl ImageBrowser {
         let fallback = if pics.is_dir() { pics } else { home };
         let start = settings
             .remember_last_dir
-            .then(|| settings.last_dir.clone().filter(|p| p.is_dir()))
+            .then(|| {
+                settings
+                    .last_dir
+                    .clone()
+                    .filter(|p| crate::paths::is_dir(p))
+            })
             .flatten()
             .unwrap_or(fallback);
         dbg_info!(
@@ -353,6 +371,14 @@ impl ImageBrowser {
             tree_state: HashMap::new(),
             tree_quick_open: true,
             tree_computer_open: true,
+            tree_smb_open: true,
+            smb_roots: Vec::new(),
+            smb_form: ui::settings::SmbForm::default(),
+            smb_connect_tx,
+            smb_connect_rx,
+            smb_meta_tx,
+            smb_meta_rx,
+            smb_meta_pending: HashSet::new(),
             tree_scroll_to: 2,
             tree_scroll_y: None,
             tree_scroll_offset: None,
@@ -369,6 +395,7 @@ impl ImageBrowser {
 
     fn rebuild_drives(&mut self) {
         self.drives = platform::filesystem_roots();
+        self.smb_roots = smb::connected_roots();
     }
 
     fn sort_files(&mut self) {
@@ -403,9 +430,13 @@ impl ImageBrowser {
         self.search_generation.fetch_add(1, Ordering::Relaxed);
         self.last_search_key = (PathBuf::new(), String::new());
         self.search_debounce = None;
-        self.watch_stamp = fs::metadata(io_path(&dir))
-            .ok()
-            .and_then(|m| m.modified().ok());
+        self.watch_stamp = if smb::is_smb_path(&dir) {
+            None
+        } else {
+            fs::metadata(io_path(&dir))
+                .ok()
+                .and_then(|m| m.modified().ok())
+        };
         let cur = dir.clone();
         self.subdirs.remove(&cur);
         self.subdirs_loading.remove(&cur);
@@ -442,7 +473,12 @@ impl ImageBrowser {
         self.current_dir = path.to_path_buf();
         self.settings.last_dir = Some(path.to_path_buf());
         self.settings_dirty = true;
-        for comp in crate::paths::fs_path_components(path) {
+        let comps = if smb::is_smb_path(path) {
+            smb::path_components(path)
+        } else {
+            crate::paths::fs_path_components(path)
+        };
+        for comp in comps {
             self.tree_state.insert(comp, true);
         }
         self.tree_scroll_to = 2;
@@ -457,6 +493,12 @@ impl ImageBrowser {
     }
 
     fn go_up(&mut self) {
+        if smb::is_smb_path(&self.current_dir) {
+            if let Some(parent) = smb::parent(&self.current_dir) {
+                self.navigate(&parent);
+            }
+            return;
+        }
         if let Some((archive, inner)) = split_archive(&self.current_dir) {
             if inner.is_empty() {
                 if let Some(parent) = archive_entry_parent(&archive) {
@@ -540,16 +582,15 @@ impl ImageBrowser {
     }
 
     fn thumb_stamp(path: &Path) -> (u64, u64) {
-        let Ok(meta) = fs::metadata(io_path(path)) else {
+        let Some(meta) = crate::paths::file_stat(path) else {
             return (0, 0);
         };
         let mtime = meta
-            .modified()
-            .ok()
+            .modified
             .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
             .map(|d| d.as_nanos() as u64)
             .unwrap_or(0);
-        (mtime, meta.len())
+        (mtime, meta.len)
     }
 
     fn thumb_stamp_cached(&mut self, path: &Path, now: Instant) -> (u64, u64) {
@@ -564,13 +605,39 @@ impl ImageBrowser {
         stamp
     }
 
-    fn file_meta(&mut self, path: &Path) -> FileMetaInfo {
+    fn file_meta(&mut self, path: &Path, ctx: &egui::Context) -> FileMetaInfo {
         let stamp = Self::thumb_stamp(path);
         if let Some((p, st, meta)) = &self.meta_cache
             && p == path
             && *st == stamp
         {
             return meta.clone();
+        }
+        if smb::is_smb_path(path) {
+            if !self.smb_meta_pending.contains(path) {
+                self.smb_meta_pending.insert(path.to_path_buf());
+                let p = path.to_path_buf();
+                let tx = self.smb_meta_tx.clone();
+                let ctx = ctx.clone();
+                let _ = thread::Builder::new()
+                    .name("smb-meta".into())
+                    .spawn(move || {
+                        let meta = decode::collect_file_meta(&p);
+                        let _ = tx.send((p, stamp, meta));
+                        ctx.request_repaint();
+                    });
+            }
+            let cached = smb::cached_metadata(path);
+            return FileMetaInfo {
+                dims: None,
+                size: cached.as_ref().map(|m| m.len),
+                modified_secs: cached
+                    .and_then(|m| m.modified)
+                    .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs()),
+                exif: None,
+                hint: None,
+            };
         }
         let meta = decode::collect_file_meta(path);
         self.meta_cache = Some((path.to_path_buf(), stamp, meta.clone()));
@@ -645,6 +712,9 @@ impl ImageBrowser {
     }
 
     fn parent_is_current(&self, path: &Path) -> bool {
+        if smb::is_smb_path(&self.current_dir) {
+            return smb::parent(path).as_deref() == Some(self.current_dir.as_path());
+        }
         if let Some((cur_arc, cur_inner)) = split_archive(&self.current_dir) {
             if let Some((p_arc, p_inner)) = split_archive(path) {
                 if cur_arc != p_arc {
@@ -789,6 +859,66 @@ impl ImageBrowser {
     }
 
     fn poll_worker(&mut self, ctx: &egui::Context) {
+        while let Ok((path, stamp, meta)) = self.smb_meta_rx.try_recv() {
+            self.smb_meta_pending.remove(&path);
+            if self.selected.as_ref() == Some(&path) || self.view_image.as_ref() == Some(&path) {
+                self.meta_cache = Some((path, stamp, meta));
+            }
+            ctx.request_repaint();
+        }
+        while let Ok(res) = self.smb_connect_rx.try_recv() {
+            self.smb_form.busy = false;
+            match res.result {
+                Ok(()) => {
+                    let mut conn = res.conn.normalized();
+                    if conn.guest {
+                        conn.username.clear();
+                        conn.password.clear();
+                        conn.domain.clear();
+                    }
+                    if res.save {
+                        let key = conn.key();
+                        if let Some(slot) = self
+                            .settings
+                            .smb_connections
+                            .iter_mut()
+                            .find(|c| c.key() == key)
+                        {
+                            *slot = conn.clone();
+                        } else {
+                            self.settings.smb_connections.push(conn.clone());
+                        }
+                        config::save(&self.settings);
+                    }
+                    self.settings_dirty = true;
+                    self.smb_form.error = None;
+                    self.smb_form.busy = false;
+                    let form_key = crate::smb::SmbConnection {
+                        host: self.smb_form.host.clone(),
+                        share: self.smb_form.share.clone(),
+                        ..Default::default()
+                    }
+                    .key();
+                    if form_key == conn.key() {
+                        self.smb_form.host.clear();
+                        self.smb_form.share.clear();
+                        self.smb_form.domain.clear();
+                        self.smb_form.username.clear();
+                        self.smb_form.password.clear();
+                    }
+                    self.rebuild_drives();
+                    self.subdirs_clear();
+                    self.toast = Some((
+                        format!("已连接 SMB {}", conn.display_path()),
+                        Instant::now(),
+                    ));
+                }
+                Err(e) => {
+                    self.smb_form.error = Some(e);
+                }
+            }
+            ctx.request_repaint();
+        }
         while let Ok(res) = self.copy_rx.try_recv() {
             self.toast = Some(match res {
                 Ok(()) => ("已复制图片".into(), Instant::now()),
@@ -1060,7 +1190,8 @@ impl ImageBrowser {
 
     fn update_search_and_watcher(&mut self, ctx: &egui::Context) {
         // Recursive search: 250 ms debounce, results replace the grid.
-        if self.settings.recursive_search {
+        let smb_dir = smb::is_smb_path(&self.current_dir);
+        if self.settings.recursive_search && !smb_dir {
             let q = self.filter.trim().to_string();
             let key = (self.current_dir.clone(), q.to_lowercase());
             if q.is_empty() {
@@ -1102,7 +1233,8 @@ impl ImageBrowser {
         }
 
         // Lightweight directory watcher (mtime polling) for external changes.
-        if !self.scanning
+        if !smb_dir
+            && !self.scanning
             && self.last_search_key.1.is_empty()
             && self.search_debounce.is_none()
             && self.view_image.is_none()
@@ -1135,9 +1267,9 @@ impl ImageBrowser {
                 .collect()
         });
         for p in dropped {
-            if p.is_dir() {
+            if crate::paths::is_dir(&p) {
                 self.navigate(&p);
-            } else if p.is_file() {
+            } else if crate::paths::is_file(&p) {
                 if let Some(parent) = p.parent()
                     && parent != self.current_dir
                 {
@@ -1230,7 +1362,7 @@ impl ImageBrowser {
             let paths: Vec<PathBuf> = self
                 .selected_paths()
                 .into_iter()
-                .filter(|p| !is_archive_entry(p))
+                .filter(|p| !is_archive_entry(p) && !smb::is_smb_path(p))
                 .collect();
             if !paths.is_empty() {
                 if self.settings.confirm_delete {
@@ -1243,6 +1375,7 @@ impl ImageBrowser {
         if pressed(Key::F2)
             && let Some(p) = self.selected.clone()
             && !is_archive_entry(&p)
+            && !smb::is_smb_path(&p)
         {
             let name = p
                 .file_name()
@@ -1637,6 +1770,7 @@ fn main() -> eframe::Result {
     let mut smoke_archive = false;
     let mut smoke_select_first = false;
     let mut smoke_settings = false;
+    let mut smoke_settings_smb = false;
     let mut smoke_help = false;
     let mut smoke_about = false;
     let mut i = 1;
@@ -1673,6 +1807,10 @@ fn main() -> eframe::Result {
             "--smoke-archive" => smoke_archive = true,
             "--smoke-select-first" => smoke_select_first = true,
             "--smoke-settings" => smoke_settings = true,
+            "--smoke-settings-smb" => {
+                smoke_settings = true;
+                smoke_settings_smb = true;
+            }
             "--smoke-help" => smoke_help = true,
             "--smoke-about" => smoke_about = true,
             a if !a.starts_with('-') => start_path = Some(PathBuf::from(a)),
@@ -1680,8 +1818,14 @@ fn main() -> eframe::Result {
         }
         i += 1;
     }
-    let start_dir = start_path.as_ref().filter(|p| p.is_dir()).cloned();
-    let start_file = start_path.as_ref().filter(|p| p.is_file()).cloned();
+    let start_dir = start_path
+        .as_ref()
+        .filter(|p| crate::paths::is_dir(p))
+        .cloned();
+    let start_file = start_path
+        .as_ref()
+        .filter(|p| crate::paths::is_file(p))
+        .cloned();
 
     dbg_info!(
         "app start (debug={}), start_dir={:?}, start_file={:?}",
@@ -1746,6 +1890,7 @@ fn main() -> eframe::Result {
                     open_single: smoke_single,
                     open_archive: smoke_archive,
                     select_first: smoke_select_first,
+                    settings_smb: smoke_settings_smb,
                     opened: false,
                     scale_applied: false,
                     idle_frames: 0,

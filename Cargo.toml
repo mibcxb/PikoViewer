@@ -29,6 +29,8 @@ sha2 = "0.10"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "bmp", "webp", "tiff", "ico"] }
 zip = "2"
 sevenz-rust = "0.6.1"
+smb2 = "0.44"
+tokio = { version = "1", features = ["rt-multi-thread", "time"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = ["Win32_UI_WindowsAndMessaging"] }

@@ -1,6 +1,6 @@
 # 微图 PikoViewer
 
-基于 Rust + egui 的桌面图片浏览器，支持目录/缩略图浏览、单图查看、GIF、视频（FFmpeg）以及 zip/7z 压缩包内浏览。
+微图 PikoViewer：基于 Rust + egui 的极简跨平台图片浏览器，支持目录/缩略图浏览、单图查看、GIF、视频（FFmpeg）、zip/7z 压缩包内浏览以及 SMB/Samba 远程共享浏览。
 
 ## 构建与运行
 
@@ -54,6 +54,9 @@ PikoViewer.exe --smoke-screenshot out-large-rot.png --smoke-single --smoke-zoom 
 
 # 进入第一个压缩包
 PikoViewer.exe --smoke-screenshot out-archive.png --smoke-archive "D:\Pictures"
+
+# 设置页（滚动到 SMB 共享区域）
+PikoViewer.exe --smoke-screenshot out-settings-smb.png --smoke-settings-smb "D:\Pictures"
 ```
 
 ## 视频支持
@@ -70,17 +73,18 @@ PikoViewer.exe --smoke-screenshot out-archive.png --smoke-archive "D:\Pictures"
 ```
 src/
   main.rs        入口与 UI 编排
-  paths.rs       压缩包虚拟路径（archive!/inner）
+  paths.rs       压缩包虚拟路径（archive!/inner）、本地/SMB 统一文件接口、应用数据目录迁移
+  smb.rs         SMB/Samba 客户端（smb2 纯 Rust）、连接管理、远程目录/读取/元数据缓存
   model.rs       排序/网格/worker 消息
   archive.rs     zip/7z 读取与目录列举
   decode.rs      缩略图/预览/全图解码（解压前尺寸校验、解码限制、SVG 渲染）
   thumbnail.rs   SQLite 缩略图缓存与 worker
   tile.rs        大图分块加载：概览纹理 + 1024px 按需瓦片 + LRU 纹理解码服务
-  config.rs      设置持久化（窗口尺寸/位置）
+  config.rs      设置持久化（窗口尺寸/位置、主题、视频、SMB 已保存连接）
   platform.rs    回收站、剪贴板、壁纸、虚拟桌面范围
   fs_scan.rs     异步扫描、搜索、排序
   media/         扩展名识别、GIF、FFmpeg 视频与 cpal 音频输出
-  ui/            字体、主题、图标；viewer.rs 查看器、browse.rs 浏览/工具栏/网格、tree.rs 目录树
+  ui/            字体、主题、图标；viewer.rs 查看器、browse.rs 浏览/工具栏/网格、tree.rs 目录树、settings.rs 设置页
 ```
 
 ## 功能概览
@@ -89,11 +93,12 @@ src/
 - 查看：深色画布、顶部固定胶片条、底部固定工具栏、光标锚点缩放、拖拽平移、旋转/翻转、全屏、幻灯片、EXIF 信息、大图分块按需加载（概览纹理 + 1024px tiles）；GIF 与视频支持同样的缩放/平移并复用纹理；视频支持音频输出（cpal + FFmpeg PCM）、静音与音量调节；解码失败可重试；多页 TIFF、动态 WebP/APNG 会提示当前仅显示首帧（APNG 扩展名可直接打开）。
 - 压缩包：zip/7z 浏览、嵌套压缩包、包内图片复制；损坏/加密包明确报错；7z 固实块目前仅缓存最近一个条目，不同条目仍从块首解压；zip 文件名优先 UTF-8（带标志或未带标志但内容为合法 UTF-8），旧式中文包在 Windows 下按 GBK 解码，其余回退 CP437；重名条目按目录项去重并读取首个匹配条目。
 - 格式：支持 JPG/PNG/APNG/GIF/BMP/WebP/TIFF/ICO/SVG（SVG 用 resvg 栅格化），以及 FFmpeg 视频。
+- SMB/Samba：设置页管理已连接/已保存连接（主机、共享、访客或域/账号/密码），左侧“SMB 共享”目录树浏览；支持远程缩略图、预览、全图查看、旋转/翻转、信息/EXIF、GIF 播放、复制图片/路径，以及下载缓存后播放远程视频。
 - 状态：窗口尺寸/位置持久化并在启动时 clamp 到虚拟桌面范围内，设置每 2 秒有变更时落盘，正常退出也会保存。
 
 ## 当前阶段
 
-已完成 M0–M4 与 P0 清单 T-01..T-15，后续体验项见 `docs/revamp-todo.md` 和 `docs/PikoViewer-revamp-plan.md`。
+已完成 M0–M4、P0 清单 T-01..T-15 以及 SMB/Samba 远程浏览；后续体验项见 `docs/revamp-todo.md` 和 `docs/pikoviewer-revamp-plan.md`。
 
 ## 调试
 

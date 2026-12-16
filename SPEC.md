@@ -8,22 +8,23 @@
 
 ## 1. 概述
 
-PikoViewer 是一个基于 **Rust + egui/eframe** 开发的跨平台图片浏览器,采用**类 FastStone** 布局(左侧快速访问与目录树 + 中间缩略图网格 + 右侧预览与信息栏)。除图片浏览外,还支持 **GIF 动画、视频播放、zip/7z 压缩包浏览** 等扩展能力。
+PikoViewer（微图）是一个基于 **Rust + egui/eframe** 开发的极简跨平台图片浏览器,采用**类 FastStone** 布局(左侧快速访问与目录树 + 中间缩略图网格 + 右侧预览与信息栏)。除图片浏览外,还支持 **GIF 动画、视频播放、zip/7z 压缩包浏览、SMB/Samba 远程共享浏览** 等扩展能力。
 
-- **技术栈**:Rust(edition 2024)、egui/eframe 0.38(glow 渲染)、image 0.25(图像编解码)、rusqlite(SQLite 缩略图缓存)、zip / sevenz-rust(压缩包)、resvg(SVG/图标栅格化)、kamadak-exif(EXIF)、encoding_rs(旧式 ZIP 文件名)、cpal(音频输出)、FFmpeg CLI(视频/音频解码)。
+- **技术栈**:Rust(edition 2024)、egui/eframe 0.38(glow 渲染)、image 0.25(图像编解码)、rusqlite(SQLite 缩略图缓存)、zip / sevenz-rust(压缩包)、resvg(SVG/图标栅格化)、kamadak-exif(EXIF)、encoding_rs(旧式 ZIP 文件名)、cpal(音频输出)、smb2(纯 Rust SMB2/3 客户端)、tokio(SMB 运行时)、FFmpeg CLI(视频/音频解码)。
 - **跨平台**:Windows / macOS / Linux 均可编译运行;无 JVM 等运行时依赖,单可执行文件分发。
 
 ### 1.1 当前工程状态（M0–M4 + P0/P1，2026-12-16）
 
-- 模块：`paths` / `model` / `fs_scan` / `archive` / `decode` / `thumbnail` / `media` / `tile` / `ui` / `config` / `platform`；UI 按 `ui/viewer.rs`、`ui/browse.rs`、`ui/tree.rs` 拆分，`main.rs` 负责生命周期与 worker 调度。
-- 测试：63+ 单元测试覆盖虚拟路径、嵌套 zip、ZIP 文件名编码（UTF-8/GBK/CP437）、归档读写大小上限、缩略图 DPI 分档与 SQLite 淘汰、隐藏文件与排序、面包屑、EXIF/SVG/TIFF 元数据、tile 几何、ffprobe JSON、PCM 解码、设置往返与平台目录。
-- 后台：异步目录扫描（有界线程池）、多 worker ArchiveService（各自句柄缓存，读取有大小上限）、4 缩略图 worker + 预览 worker + 视频/音频 worker + 大图 tile worker；worker panic 仍返回失败结果，缩略图/预览有负缓存。
+- 模块：`paths` / `model` / `fs_scan` / `archive` / `decode` / `thumbnail` / `media` / `tile` / `smb` / `ui` / `config` / `platform`；UI 按 `ui/viewer.rs`、`ui/browse.rs`、`ui/tree.rs`、`ui/settings.rs` 拆分，`main.rs` 负责生命周期与 worker 调度。
+- 测试：69 个单元测试覆盖虚拟路径、SMB 虚拟路径与连接配置、嵌套 zip、ZIP 文件名编码（UTF-8/GBK/CP437）、归档读写大小上限、缩略图 DPI 分档与 SQLite 淘汰、隐藏文件与排序、面包屑、EXIF/SVG/TIFF 元数据、tile 几何、ffprobe JSON、PCM 解码、设置往返（含 SMB 连接）与平台目录。
+- 后台：异步目录扫描（有界线程池）、多 worker ArchiveService（各自句柄缓存，读取有大小上限）、4 缩略图 worker + 预览 worker + 视频/音频 worker + 大图 tile worker、SMB 连接/元数据后台线程；worker panic 仍返回失败结果，缩略图/预览有负缓存。
 - 查看器：EXIF 方向、光标锚点缩放、拖拽平移、双击 Fit/1:1、旋转/翻转（含 GIF/视频画布与分块大图）、全屏、深色画布、顶部固定胶片条、底部固定工具栏、幻灯片、信息/EXIF 面板；大图按需分块加载。
 - 浏览与文件操作：中文界面、单行工具栏、浅色/深色/跟随系统主题、快速访问 + 异步目录树 + 树下 4:3 预览、去卡片化网格、多选、右键菜单、删除到回收站、重命名、异步复制图片/路径、定位、设为桌面背景尝试、拖入文件/文件夹、递归搜索防抖与取消、目录 mtime 监听、设置持久化（Windows `%APPDATA%/PikoViewer`、macOS `Application Support`、Linux XDG，2 秒去抖保存）。
 - 视频/音频：FFmpeg 视频帧 + cpal PCM 音频输出、暂停/Seek/静音/音量、音频时钟驱动视频节奏；大图 tiling（概览 + 1024px 瓦片 LRU）。
+- SMB/Samba：设置页独立“SMB / Samba 共享”区域，支持访客或域/用户名/密码连接，后台连接不阻塞 UI，已连接/已保存连接管理（连接、断开、删除，保存凭据于本机 settings.json），左侧目录树“SMB 共享”分组异步浏览远程目录；远程图片支持缩略图、预览、全图/分块查看、GIF、信息/EXIF、复制图片/路径；远程视频按需下载到缓存目录后播放；元数据与文件字节有内存缓存。
 - 格式：JPG/PNG/APNG(首帧)/GIF/BMP/WebP(含动图提示)/TIFF(多页提示)/ICO/SVG/zip/7z/嵌套压缩包/FFmpeg 视频。
-- 跨平台：代码与依赖已按 Windows/macOS/Linux 整理，Windows 实机验证；macOS/Linux 需真实机器或 CI 验证（见 `docs/CROSS_PLATFORM.md`）。
-- 已知限制：Windows 长路径已统一清理但虚拟路径仍为字符串约定（尚未重构为 Location 类型）；归档虚拟路径在 Unix 含 `!/` 文件名时存在歧义；HEIC/AVIF/RAW、包内视频/GIF、音频不可用设备提示、T22 拖出/文件关联/安装包仍待做。
+- 跨平台：代码与依赖（含纯 Rust smb2）已按 Windows/macOS/Linux 整理，Windows 实机验证；macOS/Linux 需真实机器或 CI 验证（见 `docs/CROSS_PLATFORM.md`）。
+- 已知限制：Windows 长路径已统一清理但虚拟路径仍为字符串约定（尚未重构为 Location 类型）；归档虚拟路径在 Unix 含 `!/` 文件名时存在歧义；SMB 暂不支持直接浏览远程压缩包，远程目录暂不支持递归搜索与 mtime 自动监听，远程视频需完整下载到缓存后播放；HEIC/AVIF/RAW、包内视频/GIF、音频不可用设备提示、T22 拖出/文件关联/安装包仍待做。
 
 ---
 
@@ -254,8 +255,9 @@ cargo run --release -- <目录>  # 发布运行指定目录
 1. 视频依赖外部 FFmpeg,需在目标机器配置。
 2. 压缩包内不支持视频、GIF 与加密包。
 3. 大压缩包(数 GB)列目录需读中央目录,内存占用较高。
-4. 目录树仅浏览文件系统;压缩包内用网格中的目录项导航。
-5. Windows 上需注意系统"应用控制策略"(Device Guard)可能拦截新编译的未签名可执行文件。
+4. 目录树支持本地文件系统与已连接的 SMB 共享;压缩包内用网格中的目录项导航。
+5. SMB 已保存连接的密码以明文写入本机 settings.json；远程压缩包、远程递归搜索/自动监听暂不支持，远程视频需下载到缓存目录后播放。
+6. Windows 上需注意系统"应用控制策略"(Device Guard)可能拦截新编译的未签名可执行文件。
 
 ---
 

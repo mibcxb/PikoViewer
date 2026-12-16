@@ -16,7 +16,6 @@ use sha2::{Digest, Sha256};
 use crate::archive::ArchiveService;
 use crate::decode::{decode_preview, decode_thumb};
 use crate::model::{DecodeError, Work, WorkResult};
-use crate::paths::io_path;
 
 pub(crate) const MAX_THUMB_CACHE: usize = 300;
 pub(crate) const MAX_DB_ROWS: i64 = 20_000;
@@ -188,7 +187,12 @@ impl ThumbDb {
         };
         let missing: Vec<String> = rows
             .into_iter()
-            .filter(|(_, path)| !matches!(Path::new(path).try_exists(), Ok(true)))
+            .filter(|(_, path)| {
+                // Remote thumbnails cannot be checked without an active SMB
+                // session; keep them and let the size quota evict old entries.
+                let p = Path::new(path);
+                !crate::smb::is_smb_path(p) && !matches!(p.try_exists(), Ok(true))
+            })
             .map(|(hash, _)| hash)
             .collect();
         if missing.is_empty() {
@@ -309,14 +313,13 @@ pub(crate) fn cache_or_decode_thumb(
     if crate::paths::is_archive_entry(path) {
         return decode_thumb(path, archive, target);
     }
-    let meta = fs::metadata(io_path(path)).ok()?;
+    let meta = crate::paths::file_stat(path)?;
     let mtime = meta
-        .modified()
-        .ok()?
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .ok()?
-        .as_nanos() as i64;
-    let size = meta.len() as i64;
+        .modified
+        .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos() as i64)
+        .unwrap_or(0);
+    let size = meta.len as i64;
     let hash = path_hash_for(path, target);
 
     if let Some((data, cm, cs, cts)) = db.lookup(&hash)

@@ -84,6 +84,11 @@ pub(crate) fn decode_video_thumb(path: &Path) -> Option<ColorImage> {
     if !ffmpeg_available() {
         return None;
     }
+    let local = if crate::smb::is_smb_path(path) {
+        crate::smb::materialize(path)?
+    } else {
+        path.to_path_buf()
+    };
     let out = Command::new(ffmpeg_exe())
         .args([
             "-loglevel",
@@ -92,7 +97,7 @@ pub(crate) fn decode_video_thumb(path: &Path) -> Option<ColorImage> {
             "-ss",
             "0.5",
             "-i",
-            path.to_string_lossy().as_ref(),
+            local.to_string_lossy().as_ref(),
             "-vf",
             "scale='min(224,iw)':-2",
             "-frames:v",
@@ -335,7 +340,6 @@ pub(crate) fn video_worker(cmd_rx: XReceiver<VideoCmd>, ev_tx: XSender<VideoEven
                     audio = None;
                     playing = false;
                     current_seq = seq;
-                    current_path = Some(path.clone());
                     crate::dbg_fmt(format_args!("video worker open {:?}", path));
                     if !ffmpeg_available() {
                         let _ = ev_tx.send(VideoEvent::Error {
@@ -344,7 +348,22 @@ pub(crate) fn video_worker(cmd_rx: XReceiver<VideoCmd>, ev_tx: XSender<VideoEven
                         });
                         continue;
                     }
-                    match probe_video(&path) {
+                    let local_path = if crate::smb::is_smb_path(&path) {
+                        match crate::smb::materialize(&path) {
+                            Some(p) => p,
+                            None => {
+                                let _ = ev_tx.send(VideoEvent::Error {
+                                    seq,
+                                    msg: "无法下载远程视频".into(),
+                                });
+                                continue;
+                            }
+                        }
+                    } else {
+                        path
+                    };
+                    current_path = Some(local_path.clone());
+                    match probe_video(&local_path) {
                         Some((pw, ph, pdur, pfps)) => {
                             let maxdim = 1280u32;
                             let scale = if pw.max(ph) > maxdim {
@@ -359,13 +378,13 @@ pub(crate) fn video_worker(cmd_rx: XReceiver<VideoCmd>, ev_tx: XSender<VideoEven
                             frame_idx = 0;
                             playing = false;
                             pos_ms = 0.0;
-                            if let Some((c, rx)) = spawn_ffmpeg(&path, 0.0, w, h) {
+                            if let Some((c, rx)) = spawn_ffmpeg(&local_path, 0.0, w, h) {
                                 child = Some(c);
                                 frames_rx = Some(rx);
                             }
                             if ffmpeg_available() {
                                 let mut engine = AudioEngine::new();
-                                engine.open(&path);
+                                engine.open(&local_path);
                                 audio = Some(engine);
                             }
                             let _ = ev_tx.send(VideoEvent::Opened {

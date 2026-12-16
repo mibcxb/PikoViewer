@@ -9,7 +9,7 @@
 | 项目 | 原问题 | 修复 |
 |---|---|---|
 | `Cargo.toml` 依赖分组 | `crossbeam-channel`、`rusqlite`、`sha2`、`image`、`zip`、`sevenz-rust` 被误放在 `[target.'cfg(windows)'.dependencies]` 下，macOS/Linux 根本无法编译 | 移回通用 `[dependencies]`，Windows 专属只剩 `windows-sys` |
-| 图标资源 | 运行时从 `env!("CARGO_MANIFEST_DIR")/assets/icons` 读 SVG，打包后的二进制换目录就丢图标 | `include_bytes!` 编译期嵌入 18 个 SVG |
+| 图标资源 | 运行时从 `env!("CARGO_MANIFEST_DIR")/assets/icons` 读 SVG，打包后的二进制换目录就丢图标 | `include_bytes!` 编译期嵌入 23 个 SVG |
 | 配置/缓存目录 | 只认 `%APPDATA%` 或 `~/.PikoViewer` | Windows `%APPDATA%\PikoViewer`；macOS `~/Library/Application Support/PikoViewer` + `~/Library/Caches/PikoViewer`；Linux `$XDG_CONFIG_HOME/PikoViewer`（默认 `~/.config`）+ `$XDG_CACHE_HOME/PikoViewer`（默认 `~/.cache`） |
 | ZIP 旧式文件名 | GBK 解码只支持 Windows（`MultiByteToWideChar`） | 改用纯 Rust `encoding_rs`，三大平台都能正确解码 UTF-8 / GBK，失败回退 CP437 |
 | 字体 | Linux 只列了少量路径，缺少 CJK 字体时中文会变方块 | 增加 Linux 常见发行版字体路径；Linux 额外用 `fc-match` 动态查找中文字体 |
@@ -28,6 +28,7 @@
 - **壁纸**：Linux 支持 GNOME 风格 `gsettings` 或 `feh`；KDE/XFCE 等桌面可能返回“当前桌面环境暂不支持设置壁纸”。
 - **文件系统监听**：目前基于目录 `mtime` 轮询，三平台一致，不依赖平台 API。
 - **中文文件名/路径**：macOS/Linux 使用 UTF-8 系统路径；ZIP 旧式文件名已用 `encoding_rs` 统一解码。
+- **SMB/Samba**：使用纯 Rust `smb2` + `tokio`，无系统 SMB 库/FFI 依赖，三平台一致；需要目标主机 TCP 445（或主机字段显式指定端口）可达。SMB 远程视频播放需系统 FFmpeg，并将视频下载到应用缓存目录（Windows `%LOCALAPPDATA%` 不在使用，统一为 `%APPDATA%\PikoViewer` 缓存；macOS `~/Library/Caches/PikoViewer`；Linux `$XDG_CACHE_HOME/PikoViewer`）。已保存连接凭据以明文写入本机 `settings.json`。
 
 ## 3. 各平台构建依赖
 
@@ -85,6 +86,7 @@ cargo build --release
 - `src/fs_scan.rs`：`home_dir`、隐藏/系统文件判断（Windows 属性 / Unix 点文件）
 - `src/media/video.rs`：FFmpeg 发现与视频解码；`src/media/audio.rs`：cpal 音频
 - `src/archive.rs`：ZIP 文件名 UTF-8/GBK/CP437 解码（`encoding_rs` 跨平台）
+- `src/smb.rs`：SMB/Samba 连接、远程路径/目录/读取/元数据缓存（纯 Rust `smb2`）
 - `.github/workflows/ci.yml`：Windows/macOS/Ubuntu 三平台 fmt + clippy + test 矩阵
 
 ## 5. 验证命令

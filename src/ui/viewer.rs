@@ -746,7 +746,7 @@ impl ImageBrowser {
     }
 
     pub(crate) fn viewer_info(&mut self, ctx: &egui::Context, path: &Path) {
-        let meta_info = self.file_meta(path);
+        let meta_info = self.file_meta(path, ctx);
         let meta = meta_info.dims;
         let size = meta_info.size;
         let exif_text = meta_info.exif;

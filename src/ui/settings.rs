@@ -6,10 +6,41 @@ use crate::ImageBrowser;
 use crate::config;
 use crate::model::{GridSize, SortType, ThemePref};
 use crate::platform;
+use crate::smb::{self, SmbConnection};
 use crate::thumbnail;
 use crate::ui::tokens::pal;
 use eframe::egui;
 use egui::RichText;
+
+pub(crate) struct SmbForm {
+    pub(crate) host: String,
+    pub(crate) share: String,
+    pub(crate) domain: String,
+    pub(crate) username: String,
+    pub(crate) password: String,
+    pub(crate) guest: bool,
+    pub(crate) save: bool,
+    pub(crate) show_password: bool,
+    pub(crate) error: Option<String>,
+    pub(crate) busy: bool,
+}
+
+impl Default for SmbForm {
+    fn default() -> Self {
+        Self {
+            host: String::new(),
+            share: String::new(),
+            domain: String::new(),
+            username: String::new(),
+            password: String::new(),
+            guest: true,
+            save: true,
+            show_password: false,
+            error: None,
+            busy: false,
+        }
+    }
+}
 
 fn section(ui: &mut egui::Ui, id: &str, title: &str, add: impl FnOnce(&mut egui::Ui)) {
     egui::Frame::default()
@@ -29,6 +60,31 @@ fn section(ui: &mut egui::Ui, id: &str, title: &str, add: impl FnOnce(&mut egui:
     ui.add_space(12.0);
 }
 
+fn section_plain(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui)) {
+    egui::Frame::default()
+        .fill(pal().surface)
+        .stroke(egui::Stroke::new(1.0, pal().border))
+        .corner_radius(12)
+        .inner_margin(egui::Margin::same(16))
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.label(RichText::new(title).size(14.0).strong().color(pal().text));
+            ui.add_space(8.0);
+            add(ui);
+        });
+    ui.add_space(12.0);
+}
+
+fn field_label(ui: &mut egui::Ui, text: &str) {
+    ui.allocate_ui_with_layout(
+        egui::vec2(76.0, 22.0),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.label(RichText::new(text).size(13.0).color(pal().text));
+        },
+    );
+}
+
 fn label(ui: &mut egui::Ui, text: &str) {
     ui.label(RichText::new(text).size(13.0).color(pal().text));
 }
@@ -44,280 +100,448 @@ impl ImageBrowser {
         let mut open_config_dir = false;
         let mut help_clicked = false;
         let mut about_clicked = false;
+        let mut connect_request: Option<(SmbConnection, bool)> = None;
+        let mut disconnect_request: Option<(String, String)> = None;
+        let mut delete_saved: Option<String> = None;
+        let ctx = ui.ctx().clone();
 
-        egui::ScrollArea::vertical()
+        let mut scroll = egui::ScrollArea::vertical()
             .id_salt("settings_scroll")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                // Give unchecked checkboxes a visible outline on the white cards.
-                ui.visuals_mut().widgets.inactive.bg_stroke =
-                    egui::Stroke::new(1.0, pal().border_strong);
-                let avail = ui.available_width();
-                let side = ((avail - 760.0) / 2.0).max(16.0);
-                ui.add_space(18.0);
-                ui.horizontal(|ui| {
-                    ui.add_space(side);
-                    ui.vertical(|ui| {
-                        ui.set_width((avail - side * 2.0).min(760.0));
-                        ui.label(RichText::new("设置").size(22.0).strong().color(pal().text));
-                        ui.label(
-                            RichText::new("更改会自动保存到本机配置文件")
-                                .size(12.0)
-                                .color(pal().text_2),
-                        );
-                        ui.add_space(14.0);
+            .auto_shrink([false, false]);
+        if self.smoke.as_ref().is_some_and(|s| s.settings_smb) {
+            scroll = scroll.vertical_scroll_offset(700.0);
+        }
+        scroll.show(ui, |ui| {
+            // Give unchecked checkboxes a visible outline on the white cards.
+            ui.visuals_mut().widgets.inactive.bg_stroke =
+                egui::Stroke::new(1.0, pal().border_strong);
+            let avail = ui.available_width();
+            let side = ((avail - 760.0) / 2.0).max(16.0);
+            ui.add_space(18.0);
+            ui.horizontal(|ui| {
+                ui.add_space(side);
+                ui.vertical(|ui| {
+                    ui.set_width((avail - side * 2.0).min(760.0));
+                    ui.label(RichText::new("设置").size(22.0).strong().color(pal().text));
+                    ui.label(
+                        RichText::new("更改会自动保存到本机配置文件")
+                            .size(12.0)
+                            .color(pal().text_2),
+                    );
+                    ui.add_space(14.0);
 
-                        section(ui, "settings_appearance", "外观与浏览", |ui| {
-                            label(ui, "主题");
-                            ui.horizontal(|ui| {
-                                for (text, t) in [
-                                    ("浅色", ThemePref::Light),
-                                    ("深色", ThemePref::Dark),
-                                    ("跟随系统", ThemePref::System),
-                                ] {
-                                    if ui
-                                        .selectable_label(self.settings.theme == t, text)
-                                        .clicked()
-                                    {
-                                        self.settings.theme = t;
-                                        self.settings_dirty = true;
-                                        ui.ctx().request_repaint();
-                                    }
-                                }
-                            });
-                            ui.end_row();
-
-                            label(ui, "缩略图网格尺寸");
-                            ui.horizontal(|ui| {
-                                for (text, gs) in [
-                                    ("小", GridSize::Small),
-                                    ("中", GridSize::Middle),
-                                    ("大", GridSize::Large),
-                                ] {
-                                    if ui.selectable_label(self.grid_size == gs, text).clicked() {
-                                        self.grid_size = gs;
-                                        self.settings.grid_size = gs;
-                                        self.settings_dirty = true;
-                                    }
-                                }
-                            });
-                            ui.end_row();
-
-                            label(ui, "预览面板");
-                            if ui
-                                .checkbox(
-                                    &mut self.settings.preview_bar,
-                                    "在目录树下方显示预览与信息",
-                                )
-                                .changed()
-                            {
-                                self.settings_dirty = true;
-                            }
-                            ui.end_row();
-
-                            label(ui, "不支持的文件");
-                            let resp = ui.checkbox(
-                                &mut self.settings.show_unsupported,
-                                "在网格中显示不支持的文件",
-                            );
-                            if resp.changed() {
-                                self.settings_dirty = true;
-                                unsupported_changed = true;
-                            }
-                            ui.end_row();
-                        });
-
-                        section(ui, "settings_browsing", "排序与搜索", |ui| {
-                            label(ui, "默认排序");
-                            ui.horizontal(|ui| {
-                                for (text, t) in [
-                                    ("名称", SortType::FileName),
-                                    ("大小", SortType::FileLength),
-                                    ("类型", SortType::FileType),
-                                    ("创建时间", SortType::CreateTime),
-                                    ("修改时间", SortType::LastModified),
-                                ] {
-                                    if ui.selectable_label(self.sort_type == t, text).clicked() {
-                                        self.sort_type = t;
-                                        self.settings.sort_type = t;
-                                        self.settings_dirty = true;
-                                        self.sort_files();
-                                    }
-                                }
-                            });
-                            ui.end_row();
-
-                            label(ui, "排序方向");
-                            if ui
-                                .checkbox(&mut self.settings.sort_desc, "降序排列")
-                                .changed()
-                            {
-                                self.settings_dirty = true;
-                                self.sort_files();
-                            }
-                            ui.end_row();
-
-                            label(ui, "递归搜索");
-                            if ui
-                                .checkbox(
-                                    &mut self.settings.recursive_search,
-                                    "搜索文件名时包含子文件夹",
-                                )
-                                .changed()
-                            {
-                                self.settings_dirty = true;
-                                ui.ctx().request_repaint();
-                            }
-                            ui.end_row();
-
-                            label(ui, "启动行为");
-                            ui.vertical(|ui| {
+                    section(ui, "settings_appearance", "外观与浏览", |ui| {
+                        label(ui, "主题");
+                        ui.horizontal(|ui| {
+                            for (text, t) in [
+                                ("浅色", ThemePref::Light),
+                                ("深色", ThemePref::Dark),
+                                ("跟随系统", ThemePref::System),
+                            ] {
                                 if ui
-                                    .checkbox(
-                                        &mut self.settings.remember_last_dir,
-                                        "启动时恢复上次打开的文件夹",
-                                    )
-                                    .changed()
+                                    .selectable_label(self.settings.theme == t, text)
+                                    .clicked()
                                 {
+                                    self.settings.theme = t;
+                                    self.settings_dirty = true;
+                                    ui.ctx().request_repaint();
+                                }
+                            }
+                        });
+                        ui.end_row();
+
+                        label(ui, "缩略图网格尺寸");
+                        ui.horizontal(|ui| {
+                            for (text, gs) in [
+                                ("小", GridSize::Small),
+                                ("中", GridSize::Middle),
+                                ("大", GridSize::Large),
+                            ] {
+                                if ui.selectable_label(self.grid_size == gs, text).clicked() {
+                                    self.grid_size = gs;
+                                    self.settings.grid_size = gs;
                                     self.settings_dirty = true;
                                 }
-                                hint(ui, "取消勾选后每次启动回到默认图片目录");
-                            });
-                            ui.end_row();
-
-                            label(ui, "文件操作");
-                            if ui
-                                .checkbox(&mut self.settings.confirm_delete, "删除前弹出确认")
-                                .changed()
-                            {
-                                self.settings_dirty = true;
                             }
-                            ui.end_row();
                         });
+                        ui.end_row();
 
-                        section(ui, "settings_viewer", "查看器与视频", |ui| {
-                            label(ui, "胶片条");
+                        label(ui, "预览面板");
+                        if ui
+                            .checkbox(&mut self.settings.preview_bar, "在目录树下方显示预览与信息")
+                            .changed()
+                        {
+                            self.settings_dirty = true;
+                        }
+                        ui.end_row();
+
+                        label(ui, "不支持的文件");
+                        let resp = ui.checkbox(
+                            &mut self.settings.show_unsupported,
+                            "在网格中显示不支持的文件",
+                        );
+                        if resp.changed() {
+                            self.settings_dirty = true;
+                            unsupported_changed = true;
+                        }
+                        ui.end_row();
+                    });
+
+                    section(ui, "settings_browsing", "排序与搜索", |ui| {
+                        label(ui, "默认排序");
+                        ui.horizontal(|ui| {
+                            for (text, t) in [
+                                ("名称", SortType::FileName),
+                                ("大小", SortType::FileLength),
+                                ("类型", SortType::FileType),
+                                ("创建时间", SortType::CreateTime),
+                                ("修改时间", SortType::LastModified),
+                            ] {
+                                if ui.selectable_label(self.sort_type == t, text).clicked() {
+                                    self.sort_type = t;
+                                    self.settings.sort_type = t;
+                                    self.settings_dirty = true;
+                                    self.sort_files();
+                                }
+                            }
+                        });
+                        ui.end_row();
+
+                        label(ui, "排序方向");
+                        if ui
+                            .checkbox(&mut self.settings.sort_desc, "降序排列")
+                            .changed()
+                        {
+                            self.settings_dirty = true;
+                            self.sort_files();
+                        }
+                        ui.end_row();
+
+                        label(ui, "递归搜索");
+                        if ui
+                            .checkbox(
+                                &mut self.settings.recursive_search,
+                                "搜索文件名时包含子文件夹",
+                            )
+                            .changed()
+                        {
+                            self.settings_dirty = true;
+                            ui.ctx().request_repaint();
+                        }
+                        ui.end_row();
+
+                        label(ui, "启动行为");
+                        ui.vertical(|ui| {
                             if ui
                                 .checkbox(
-                                    &mut self.settings.filmstrip,
-                                    "在查看器顶部显示缩略图胶片条",
+                                    &mut self.settings.remember_last_dir,
+                                    "启动时恢复上次打开的文件夹",
                                 )
                                 .changed()
                             {
                                 self.settings_dirty = true;
                             }
-                            ui.end_row();
+                            hint(ui, "取消勾选后每次启动回到默认图片目录");
+                        });
+                        ui.end_row();
 
-                            label(ui, "幻灯片间隔");
-                            let mut interval_changed = false;
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().slider_width = 240.0;
-                                ui.visuals_mut().widgets.inactive.bg_fill = pal().border_strong;
-                                interval_changed = ui
-                                    .add(
-                                        egui::Slider::new(
-                                            &mut self.settings.slide_interval_ms,
-                                            500..=15000,
-                                        )
-                                        .suffix(" ms"),
+                        label(ui, "文件操作");
+                        if ui
+                            .checkbox(&mut self.settings.confirm_delete, "删除前弹出确认")
+                            .changed()
+                        {
+                            self.settings_dirty = true;
+                        }
+                        ui.end_row();
+                    });
+
+                    section(ui, "settings_viewer", "查看器与视频", |ui| {
+                        label(ui, "胶片条");
+                        if ui
+                            .checkbox(&mut self.settings.filmstrip, "在查看器顶部显示缩略图胶片条")
+                            .changed()
+                        {
+                            self.settings_dirty = true;
+                        }
+                        ui.end_row();
+
+                        label(ui, "幻灯片间隔");
+                        let mut interval_changed = false;
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().slider_width = 240.0;
+                            ui.visuals_mut().widgets.inactive.bg_fill = pal().border_strong;
+                            interval_changed = ui
+                                .add(
+                                    egui::Slider::new(
+                                        &mut self.settings.slide_interval_ms,
+                                        500..=15000,
                                     )
-                                    .changed();
-                            });
-                            if interval_changed {
-                                self.settings_dirty = true;
-                            }
-                            ui.end_row();
+                                    .suffix(" ms"),
+                                )
+                                .changed();
+                        });
+                        if interval_changed {
+                            self.settings_dirty = true;
+                        }
+                        ui.end_row();
 
-                            label(ui, "视频音量");
-                            let mut volume_changed = false;
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().slider_width = 240.0;
-                                ui.visuals_mut().widgets.inactive.bg_fill = pal().border_strong;
-                                volume_changed = ui
-                                    .add(
-                                        egui::Slider::new(
-                                            &mut self.settings.video_volume,
-                                            0.0..=1.0,
-                                        )
+                        label(ui, "视频音量");
+                        let mut volume_changed = false;
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().slider_width = 240.0;
+                            ui.visuals_mut().widgets.inactive.bg_fill = pal().border_strong;
+                            volume_changed = ui
+                                .add(
+                                    egui::Slider::new(&mut self.settings.video_volume, 0.0..=1.0)
                                         .custom_formatter(|x, _| format!("{:.0}%", x * 100.0)),
-                                    )
-                                    .changed();
-                            });
-                            if volume_changed {
-                                self.settings_dirty = true;
-                                if let Some(v) = &mut self.video {
-                                    v.volume = self.settings.video_volume;
-                                }
-                                let _ = self.video_cmd_tx.send(
-                                    crate::media::video::VideoCmd::SetVolume(
+                                )
+                                .changed();
+                        });
+                        if volume_changed {
+                            self.settings_dirty = true;
+                            if let Some(v) = &mut self.video {
+                                v.volume = self.settings.video_volume;
+                            }
+                            let _ =
+                                self.video_cmd_tx
+                                    .send(crate::media::video::VideoCmd::SetVolume(
                                         self.settings.video_volume,
-                                    ),
-                                );
-                            }
-                            ui.end_row();
+                                    ));
+                        }
+                        ui.end_row();
 
-                            label(ui, "视频静音");
-                            if ui
-                                .checkbox(&mut self.settings.video_muted, "默认静音播放")
-                                .changed()
-                            {
-                                self.settings_dirty = true;
-                                if let Some(v) = &mut self.video {
-                                    v.muted = self.settings.video_muted;
-                                }
-                                let _ = self.video_cmd_tx.send(
-                                    crate::media::video::VideoCmd::SetMuted(
-                                        self.settings.video_muted,
-                                    ),
-                                );
+                        label(ui, "视频静音");
+                        if ui
+                            .checkbox(&mut self.settings.video_muted, "默认静音播放")
+                            .changed()
+                        {
+                            self.settings_dirty = true;
+                            if let Some(v) = &mut self.video {
+                                v.muted = self.settings.video_muted;
                             }
-                            ui.end_row();
+                            let _ =
+                                self.video_cmd_tx
+                                    .send(crate::media::video::VideoCmd::SetMuted(
+                                        self.settings.video_muted,
+                                    ));
+                        }
+                        ui.end_row();
+                    });
+
+                    section_plain(ui, "SMB / Samba 共享", |ui| {
+                        let connected = smb::connected_shares();
+                        ui.horizontal(|ui| {
+                            field_label(ui, "已连接");
+                            if connected.is_empty() {
+                                hint(ui, "尚未连接 SMB 共享");
+                            } else {
+                                ui.vertical(|ui| {
+                                    for (host, share) in &connected {
+                                        ui.horizontal(|ui| {
+                                            ui.label(format!("//{host}/{share}"));
+                                            ui.label(
+                                                RichText::new("已连接")
+                                                    .size(11.5)
+                                                    .color(pal().accent_text),
+                                            );
+                                            if ui.button("断开").clicked() {
+                                                disconnect_request =
+                                                    Some((host.clone(), share.clone()));
+                                            }
+                                        });
+                                    }
+                                });
+                            }
                         });
 
-                        section(ui, "settings_storage", "缓存与数据", |ui| {
-                            label(ui, "缩略图缓存");
+                        let saved = self.settings.smb_connections.clone();
+                        if !saved.is_empty() {
+                            ui.add_space(4.0);
                             ui.horizontal(|ui| {
-                                if ui.button("清空缩略图缓存").clicked() {
-                                    clear_cache = true;
-                                }
-                                hint(ui, "同时清理内存与磁盘缓存");
+                                field_label(ui, "已保存连接");
+                                ui.vertical(|ui| {
+                                    for c in &saved {
+                                        let is_connected = smb::is_connected(&c.host, &c.share);
+                                        ui.horizontal(|ui| {
+                                            let who = if c.guest {
+                                                "访客".to_string()
+                                            } else if c.domain.is_empty() {
+                                                c.username.clone()
+                                            } else {
+                                                format!("{}\\{}", c.domain, c.username)
+                                            };
+                                            ui.label(format!("{}  ·  {}", c.display_path(), who));
+                                            if is_connected {
+                                                if ui.button("断开").clicked() {
+                                                    disconnect_request =
+                                                        Some((c.host.clone(), c.share.clone()));
+                                                }
+                                            } else if ui
+                                                .add_enabled(
+                                                    !self.smb_form.busy,
+                                                    egui::Button::new("连接"),
+                                                )
+                                                .clicked()
+                                            {
+                                                connect_request = Some((c.clone(), false));
+                                            }
+                                            if ui.button("删除").clicked() {
+                                                delete_saved = Some(c.key());
+                                            }
+                                        });
+                                    }
+                                });
                             });
-                            ui.end_row();
+                        }
 
-                            label(ui, "配置文件");
-                            ui.horizontal(|ui| {
-                                if ui.button("打开配置目录").clicked() {
-                                    open_config_dir = true;
-                                }
-                                ui.label(
-                                    RichText::new(config::settings_path().display().to_string())
-                                        .size(11.5)
-                                        .color(pal().text_muted),
-                                );
-                            });
-                            ui.end_row();
-
-                            label(ui, "缓存位置");
+                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            field_label(ui, "添加连接");
                             ui.label(
-                                RichText::new(thumbnail::db_path().display().to_string())
+                                RichText::new("填写主机与共享名称后连接")
                                     .size(11.5)
                                     .color(pal().text_muted),
                             );
-                            ui.end_row();
                         });
+                        ui.add_space(2.0);
 
                         ui.horizontal(|ui| {
-                            if ui.button("帮助与快捷键").clicked() {
-                                help_clicked = true;
-                            }
-                            if ui.button("关于微图 PikoViewer").clicked() {
-                                about_clicked = true;
-                            }
+                            field_label(ui, "主机");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.smb_form.host)
+                                    .hint_text("192.168.1.10 或 nas.local")
+                                    .desired_width(300.0),
+                            );
                         });
-                        ui.add_space(20.0);
+                        ui.horizontal(|ui| {
+                            field_label(ui, "共享");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.smb_form.share)
+                                    .hint_text("photos")
+                                    .desired_width(300.0),
+                            );
+                        });
+                        ui.horizontal(|ui| {
+                            field_label(ui, "认证");
+                            ui.checkbox(&mut self.smb_form.guest, "访客 / 匿名访问");
+                        });
+                        if !self.smb_form.guest {
+                            ui.horizontal(|ui| {
+                                field_label(ui, "域（可选）");
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.smb_form.domain)
+                                        .hint_text("WORKGROUP")
+                                        .desired_width(300.0),
+                                );
+                            });
+                            ui.horizontal(|ui| {
+                                field_label(ui, "用户名");
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.smb_form.username)
+                                        .desired_width(300.0),
+                                );
+                            });
+                            ui.horizontal(|ui| {
+                                field_label(ui, "密码");
+                                ui.vertical(|ui| {
+                                    ui.add(
+                                        egui::TextEdit::singleline(&mut self.smb_form.password)
+                                            .password(!self.smb_form.show_password)
+                                            .desired_width(300.0),
+                                    );
+                                    ui.checkbox(&mut self.smb_form.show_password, "显示密码");
+                                });
+                            });
+                        }
+                        ui.horizontal(|ui| {
+                            field_label(ui, "选项");
+                            ui.checkbox(
+                                &mut self.smb_form.save,
+                                "保存连接（凭据以明文写入本机配置文件）",
+                            );
+                        });
+
+                        if let Some(err) = &self.smb_form.error {
+                            ui.label(RichText::new(err).size(12.0).color(pal().danger));
+                        }
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            field_label(ui, "");
+                            let text = if self.smb_form.busy {
+                                "连接中…"
+                            } else {
+                                "连接"
+                            };
+                            if ui
+                                .add_enabled(!self.smb_form.busy, egui::Button::new(text))
+                                .clicked()
+                            {
+                                let conn = SmbConnection {
+                                    host: self.smb_form.host.clone(),
+                                    share: self.smb_form.share.clone(),
+                                    domain: self.smb_form.domain.clone(),
+                                    username: self.smb_form.username.clone(),
+                                    password: self.smb_form.password.clone(),
+                                    guest: self.smb_form.guest,
+                                }
+                                .normalized();
+                                match conn.validate() {
+                                    Ok(()) => {
+                                        self.smb_form.busy = true;
+                                        self.smb_form.error = None;
+                                        connect_request = Some((conn, self.smb_form.save));
+                                    }
+                                    Err(e) => self.smb_form.error = Some(e),
+                                }
+                            }
+                            hint(ui, "连接后在左侧目录树的“SMB 共享”中浏览");
+                        });
                     });
+
+                    section(ui, "settings_storage", "缓存与数据", |ui| {
+                        label(ui, "缩略图缓存");
+                        ui.horizontal(|ui| {
+                            if ui.button("清空缩略图缓存").clicked() {
+                                clear_cache = true;
+                            }
+                            hint(ui, "同时清理内存与磁盘缓存");
+                        });
+                        ui.end_row();
+
+                        label(ui, "配置文件");
+                        ui.horizontal(|ui| {
+                            if ui.button("打开配置目录").clicked() {
+                                open_config_dir = true;
+                            }
+                            ui.label(
+                                RichText::new(config::settings_path().display().to_string())
+                                    .size(11.5)
+                                    .color(pal().text_muted),
+                            );
+                        });
+                        ui.end_row();
+
+                        label(ui, "缓存位置");
+                        ui.label(
+                            RichText::new(thumbnail::db_path().display().to_string())
+                                .size(11.5)
+                                .color(pal().text_muted),
+                        );
+                        ui.end_row();
+                    });
+
+                    ui.horizontal(|ui| {
+                        if ui.button("帮助与快捷键").clicked() {
+                            help_clicked = true;
+                        }
+                        if ui.button("关于微图 PikoViewer").clicked() {
+                            about_clicked = true;
+                        }
+                    });
+                    ui.add_space(20.0);
                 });
             });
+        });
 
         if unsupported_changed {
             self.refresh_dir();
@@ -335,6 +559,7 @@ impl ImageBrowser {
             if let Some(db) = &self._db {
                 db.clear();
             }
+            smb::clear_caches();
             self.refresh_dir();
             self.toast = Some(("已清空缩略图缓存".into(), Instant::now()));
         }
@@ -344,11 +569,56 @@ impl ImageBrowser {
                 let _ = platform::open_with_default(parent);
             }
         }
+        if let Some((conn, save)) = connect_request {
+            self.spawn_smb_connect(conn, save, &ctx);
+        }
+        if let Some(key) = delete_saved {
+            self.settings.smb_connections.retain(|c| c.key() != key);
+            self.settings_dirty = true;
+            config::save(&self.settings);
+        }
+        if let Some((host, share)) = disconnect_request {
+            smb::disconnect(&host, &share);
+            self.rebuild_drives();
+            self.subdirs_clear();
+            let current_gone = smb::parse_path(&self.current_dir).is_some_and(|p| {
+                p.host.eq_ignore_ascii_case(&host) && p.share.eq_ignore_ascii_case(&share)
+            });
+            if current_gone {
+                let pics = platform::pictures_dir();
+                let fallback = if pics.is_dir() {
+                    pics
+                } else {
+                    crate::fs_scan::home_dir()
+                };
+                self.navigate(&fallback);
+            }
+            self.toast = Some((format!("已断开 SMB //{host}/{share}"), Instant::now()));
+            ctx.request_repaint();
+        }
         if help_clicked {
             self.show_help = true;
         }
         if about_clicked {
             self.show_about = true;
+        }
+    }
+
+    fn spawn_smb_connect(&mut self, conn: SmbConnection, save: bool, ctx: &egui::Context) {
+        let tx = self.smb_connect_tx.clone();
+        let ctx = ctx.clone();
+        self.smb_form.busy = true;
+        self.smb_form.error = None;
+        let spawned = std::thread::Builder::new()
+            .name("smb-connect".into())
+            .spawn(move || {
+                let result = smb::connect(&conn);
+                let _ = tx.send(smb::ConnectResult { conn, save, result });
+                ctx.request_repaint();
+            });
+        if spawned.is_err() {
+            self.smb_form.busy = false;
+            self.smb_form.error = Some("无法启动 SMB 连接线程".into());
         }
     }
 }

@@ -1,4 +1,4 @@
-# rImageViewer 改版方案
+# PikoViewer 改版方案
 
 > 版本：v1.1 / 2026-12-14  
 > 状态：**已确认（2026-12-14）**，进入阶段 0 实施  
@@ -144,7 +144,7 @@
 src/
   main.rs                入口：CLI 参数、eframe 启动、日志初始化
   app.rs                 ImageBrowser 状态、update 编排、跨模块事件
-  config.rs              Settings 读写（%APPDATA%/rImageViewer/settings.json）
+  config.rs              Settings 读写（%APPDATA%/PikoViewer/settings.json）
   paths.rs               虚拟路径 !/、archive 路径、盘符、路径显示
   model.rs               SortType/GridSize/ThemeMode/FileEntry/Selection/Work*
   fs_scan.rs             目录列举、系统文件过滤、自然排序、递归搜索、文件监听
@@ -360,7 +360,7 @@ pub struct Settings {
 
 - 画布：深色 `#0B0C0E`，图片 1px 浅描边 + 柔和阴影，四周留白 ≥ 32px。
 - 顶栏/控制条 1.5s 无操作自动淡出，鼠标移动或按键恢复；全屏时始终自动隐藏。
-- 标题栏同步显示 `文件名 — rImageViewer`。
+- 标题栏同步显示 `文件名 — PikoViewer`。
 - 胶片条可折叠；当前项用强调色描边 + 下方小圆点。
 - 旋转/翻转状态作用于显示，不写回文件（"另存"时可选）。
 

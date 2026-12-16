@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::model::{GridSize, SortType, ThemePref};
 use crate::paths::{AppDirKind, app_data_dir};
+use crate::smb::SmbConnection;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub(crate) struct Settings {
@@ -36,6 +37,8 @@ pub(crate) struct Settings {
     pub(crate) video_volume: f32,
     #[serde(default)]
     pub(crate) video_muted: bool,
+    #[serde(default)]
+    pub(crate) smb_connections: Vec<SmbConnection>,
     #[serde(default)]
     pub(crate) window: Option<[f32; 2]>,
     #[serde(default)]
@@ -72,6 +75,7 @@ impl Default for Settings {
             remember_last_dir: true,
             video_volume: default_volume(),
             video_muted: false,
+            smb_connections: Vec::new(),
             window: None,
             window_pos: None,
             slide_interval_ms: default_interval(),
@@ -146,7 +150,27 @@ mod tests {
         assert!(back.remember_last_dir);
         assert_eq!(back.video_volume, 1.0);
         assert!(!back.video_muted);
+        assert!(back.smb_connections.is_empty());
         assert_eq!(back.slide_interval_ms, 3000);
+    }
+
+    #[test]
+    fn smb_connections_roundtrip_and_legacy_settings_default() {
+        let mut s = Settings::default();
+        s.smb_connections.push(SmbConnection {
+            host: "nas".into(),
+            share: "photos".into(),
+            domain: "WORKGROUP".into(),
+            username: "alice".into(),
+            password: "secret".into(),
+            guest: false,
+        });
+        let json = serde_json::to_string(&s).unwrap();
+        let back: Settings = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.smb_connections, s.smb_connections);
+
+        let legacy: Settings = serde_json::from_str("{}").unwrap();
+        assert!(legacy.smb_connections.is_empty());
     }
 
     #[test]

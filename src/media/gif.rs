@@ -1,16 +1,23 @@
 //! GIF frame decoding.
 
-use std::fs;
-use std::io::BufReader;
+use std::io::{BufReader, Cursor, Read, Seek};
 use std::path::Path;
 use std::time::Duration;
 
 use egui::ColorImage;
 
 pub(crate) fn decode_gif(path: &Path) -> Option<Vec<(Duration, ColorImage)>> {
+    if crate::smb::is_smb_path(path) {
+        let bytes = crate::paths::file_bytes(path)?;
+        return decode_gif_reader(Cursor::new(bytes.as_slice()));
+    }
+    let file = std::fs::File::open(crate::paths::io_path(path)).ok()?;
+    decode_gif_reader(BufReader::new(file))
+}
+
+fn decode_gif_reader<R: Read + Seek>(reader: R) -> Option<Vec<(Duration, ColorImage)>> {
     use image::AnimationDecoder;
-    let file = fs::File::open(crate::paths::io_path(path)).ok()?;
-    let dec = image::codecs::gif::GifDecoder::new(BufReader::new(file)).ok()?;
+    let dec = image::codecs::gif::GifDecoder::new(BufReader::new(reader)).ok()?;
     let mut frames: Vec<(Duration, ColorImage)> = Vec::new();
     let mut total_bytes = 0usize;
     for fr in dec.into_frames() {

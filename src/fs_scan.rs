@@ -11,7 +11,8 @@ use std::time::SystemTime;
 use crate::archive::ArchiveService;
 use crate::media::{ext_lower, is_media_ext};
 use crate::model::SortType;
-use crate::paths::{io_path, is_archive_ext, split_archive, strip_verbatim};
+use crate::paths::{FileStat, file_stat, io_path, is_archive_ext, split_archive, strip_verbatim};
+use crate::smb;
 
 use crossbeam_channel::{Receiver as XReceiver, Sender as XSender, unbounded};
 
@@ -181,7 +182,7 @@ fn has_hidden_or_system_attr(_p: &Path) -> bool {
 }
 
 pub(crate) fn hidden_or_system(p: &Path) -> bool {
-    if has_hidden_or_system_attr(p) {
+    if !smb::is_smb_path(p) && has_hidden_or_system_attr(p) {
         return true;
     }
     let name = p
@@ -244,6 +245,9 @@ pub(crate) fn list_fs_dir(
     dir: &Path,
     show_unsupported: bool,
 ) -> Result<(Vec<PathBuf>, HashSet<PathBuf>, usize), String> {
+    if smb::is_smb_path(dir) {
+        return smb::list_dir(dir, show_unsupported);
+    }
     let mut files: Vec<PathBuf> = Vec::new();
     let mut dirs: HashSet<PathBuf> = HashSet::new();
     let mut hidden_unsupported = 0usize;
@@ -267,6 +271,9 @@ pub(crate) fn list_fs_dir(
 
 /// List child directories of `path` for the navigation tree (runs off the UI thread).
 pub(crate) fn list_subdirs(path: &Path) -> Vec<PathBuf> {
+    if smb::is_smb_path(path) {
+        return smb::list_subdirs(path);
+    }
     let mut v: Vec<PathBuf> = fs::read_dir(io_path(path))
         .ok()
         .map(|rd| {
@@ -287,9 +294,8 @@ pub(crate) fn name_key(p: &Path) -> String {
         .to_lowercase()
 }
 
-pub(crate) fn time_key<F: Fn(&fs::Metadata) -> Option<SystemTime>>(p: &Path, f: F) -> u128 {
-    fs::metadata(io_path(p))
-        .ok()
+pub(crate) fn time_key<F: Fn(&FileStat) -> Option<SystemTime>>(p: &Path, f: F) -> u128 {
+    file_stat(p)
         .and_then(|m| f(&m))
         .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
         .map(|d| d.as_nanos())
@@ -339,11 +345,9 @@ pub(crate) fn natural_cmp(a: &str, b: &str) -> Ordering {
 
 fn fs_sort_key(path: &Path, sort: SortType) -> u128 {
     match sort {
-        SortType::FileLength => fs::metadata(io_path(path))
-            .map(|m| m.len() as u128)
-            .unwrap_or(0),
-        SortType::CreateTime => time_key(path, |m| m.created().ok()),
-        SortType::LastModified => time_key(path, |m| m.modified().ok()),
+        SortType::FileLength => file_stat(path).map(|m| m.len as u128).unwrap_or(0),
+        SortType::CreateTime => time_key(path, |m| m.created),
+        SortType::LastModified => time_key(path, |m| m.modified),
         _ => 0,
     }
 }
