@@ -1,8 +1,12 @@
 [package]
-name = "rImageViewer"
+name = "pikoviewer"
 version = "0.3.0-dev"
 edition = "2024"
 rust-version = "1.95"
+
+[[bin]]
+name = "PikoViewer"
+path = "src/main.rs"
 
 [dependencies]
 eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "wayland", "x11"] }

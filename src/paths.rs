@@ -115,40 +115,71 @@ pub(crate) enum AppDirKind {
 }
 
 #[cfg(windows)]
-fn app_dir(_kind: AppDirKind) -> PathBuf {
+fn app_dir_named(_kind: AppDirKind, name: &str) -> PathBuf {
     env_dir("APPDATA")
-        .map(|base| base.join("rImageViewer"))
-        .unwrap_or_else(|| crate::fs_scan::home_dir().join(".rImageViewer"))
+        .map(|base| base.join(name))
+        .unwrap_or_else(|| crate::fs_scan::home_dir().join(format!(".{name}")))
 }
 
 #[cfg(target_os = "macos")]
-fn app_dir(kind: AppDirKind) -> PathBuf {
+fn app_dir_named(kind: AppDirKind, name: &str) -> PathBuf {
     let base = match kind {
         AppDirKind::Config => "Library/Application Support",
         AppDirKind::Cache => "Library/Caches",
     };
-    crate::fs_scan::home_dir().join(base).join("rImageViewer")
+    crate::fs_scan::home_dir().join(base).join(name)
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
-fn app_dir(kind: AppDirKind) -> PathBuf {
+fn app_dir_named(kind: AppDirKind, name: &str) -> PathBuf {
     let (env_name, fallback) = match kind {
         AppDirKind::Config => ("XDG_CONFIG_HOME", ".config"),
         AppDirKind::Cache => ("XDG_CACHE_HOME", ".cache"),
     };
     env_dir(env_name)
         .unwrap_or_else(|| crate::fs_scan::home_dir().join(fallback))
-        .join("rImageViewer")
+        .join(name)
 }
 
 #[cfg(not(any(windows, unix)))]
-fn app_dir(_kind: AppDirKind) -> PathBuf {
-    crate::fs_scan::home_dir().join(".rImageViewer")
+fn app_dir_named(_kind: AppDirKind, _name: &str) -> PathBuf {
+    crate::fs_scan::home_dir().join(".PikoViewer")
+}
+
+const APP_DIR_NAME: &str = "PikoViewer";
+const LEGACY_APP_DIR_NAME: &str = "rImageViewer";
+
+fn app_dir(kind: AppDirKind) -> PathBuf {
+    app_dir_named(kind, APP_DIR_NAME)
 }
 
 /// Per-user application data directory (settings or thumbnail cache).
 pub(crate) fn app_data_dir(kind: AppDirKind) -> PathBuf {
     app_dir(kind)
+}
+
+/// Move settings/cache from the old working name on first launch after rename.
+pub(crate) fn migrate_legacy_data() {
+    for kind in [AppDirKind::Config, AppDirKind::Cache] {
+        let new = app_dir(kind);
+        if new.exists() {
+            continue;
+        }
+        let old = app_dir_named(kind, LEGACY_APP_DIR_NAME);
+        if old.exists() {
+            if let Some(parent) = new.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            if std::fs::rename(&old, &new).is_err() {
+                let _ = std::fs::create_dir_all(&new);
+                if let Ok(entries) = std::fs::read_dir(&old) {
+                    for entry in entries.flatten() {
+                        let _ = std::fs::copy(entry.path(), new.join(entry.file_name()));
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// Normalize a path for cache keys: resolve when possible and strip Windows `\\?\`.
@@ -350,11 +381,7 @@ mod tests {
     #[test]
     fn app_dirs_end_with_app_folder() {
         for kind in [AppDirKind::Config, AppDirKind::Cache] {
-            assert!(
-                app_data_dir(kind)
-                    .to_string_lossy()
-                    .ends_with("rImageViewer")
-            );
+            assert!(app_data_dir(kind).to_string_lossy().ends_with("PikoViewer"));
         }
     }
 

@@ -1,4 +1,4 @@
-# rImageViewer 软件规格说明书
+# 微图 PikoViewer 软件规格说明书
 
 > 版本:0.3.0-dev  
 > 文档状态:改版完成，待验收  
@@ -8,7 +8,7 @@
 
 ## 1. 概述
 
-rImageViewer 是一个基于 **Rust + egui/eframe** 开发的跨平台图片浏览器,采用**类 FastStone** 布局(左侧快速访问与目录树 + 中间缩略图网格 + 右侧预览与信息栏)。除图片浏览外,还支持 **GIF 动画、视频播放、zip/7z 压缩包浏览** 等扩展能力。
+PikoViewer 是一个基于 **Rust + egui/eframe** 开发的跨平台图片浏览器,采用**类 FastStone** 布局(左侧快速访问与目录树 + 中间缩略图网格 + 右侧预览与信息栏)。除图片浏览外,还支持 **GIF 动画、视频播放、zip/7z 压缩包浏览** 等扩展能力。
 
 - **技术栈**:Rust(edition 2024)、egui/eframe 0.38(glow 渲染)、image 0.25(图像编解码)、rusqlite(SQLite 缩略图缓存)、zip / sevenz-rust(压缩包)、resvg(SVG/图标栅格化)、kamadak-exif(EXIF)、encoding_rs(旧式 ZIP 文件名)、cpal(音频输出)、FFmpeg CLI(视频/音频解码)。
 - **跨平台**:Windows / macOS / Linux 均可编译运行;无 JVM 等运行时依赖,单可执行文件分发。
@@ -19,7 +19,7 @@ rImageViewer 是一个基于 **Rust + egui/eframe** 开发的跨平台图片浏�
 - 测试：63+ 单元测试覆盖虚拟路径、嵌套 zip、ZIP 文件名编码（UTF-8/GBK/CP437）、归档读写大小上限、缩略图 DPI 分档与 SQLite 淘汰、隐藏文件与排序、面包屑、EXIF/SVG/TIFF 元数据、tile 几何、ffprobe JSON、PCM 解码、设置往返与平台目录。
 - 后台：异步目录扫描（有界线程池）、多 worker ArchiveService（各自句柄缓存，读取有大小上限）、4 缩略图 worker + 预览 worker + 视频/音频 worker + 大图 tile worker；worker panic 仍返回失败结果，缩略图/预览有负缓存。
 - 查看器：EXIF 方向、光标锚点缩放、拖拽平移、双击 Fit/1:1、旋转/翻转（含 GIF/视频画布与分块大图）、全屏、深色画布、顶部固定胶片条、底部固定工具栏、幻灯片、信息/EXIF 面板；大图按需分块加载。
-- 浏览与文件操作：中文界面、单行工具栏、浅色/深色/跟随系统主题、快速访问 + 异步目录树 + 树下 4:3 预览、去卡片化网格、多选、右键菜单、删除到回收站、重命名、异步复制图片/路径、定位、设为桌面背景尝试、拖入文件/文件夹、递归搜索防抖与取消、目录 mtime 监听、设置持久化（Windows `%APPDATA%/rImageViewer`、macOS `Application Support`、Linux XDG，2 秒去抖保存）。
+- 浏览与文件操作：中文界面、单行工具栏、浅色/深色/跟随系统主题、快速访问 + 异步目录树 + 树下 4:3 预览、去卡片化网格、多选、右键菜单、删除到回收站、重命名、异步复制图片/路径、定位、设为桌面背景尝试、拖入文件/文件夹、递归搜索防抖与取消、目录 mtime 监听、设置持久化（Windows `%APPDATA%/PikoViewer`、macOS `Application Support`、Linux XDG，2 秒去抖保存）。
 - 视频/音频：FFmpeg 视频帧 + cpal PCM 音频输出、暂停/Seek/静音/音量、音频时钟驱动视频节奏；大图 tiling（概览 + 1024px 瓦片 LRU）。
 - 格式：JPG/PNG/APNG(首帧)/GIF/BMP/WebP(含动图提示)/TIFF(多页提示)/ICO/SVG/zip/7z/嵌套压缩包/FFmpeg 视频。
 - 跨平台：代码与依赖已按 Windows/macOS/Linux 整理，Windows 实机验证；macOS/Linux 需真实机器或 CI 验证（见 `docs/CROSS_PLATFORM.md`）。
@@ -153,7 +153,7 @@ rImageViewer 是一个基于 **Rust + egui/eframe** 开发的跨平台图片浏�
 
 ### 5.2 缩略图缓存(SQLite)
 
-- 位置:`%APPDATA%/rImageViewer/thumb_cache.db`(Windows)。
+- 位置:`%APPDATA%/PikoViewer/thumb_cache.db`(Windows)。
 - 表结构:
 
 ```sql
@@ -236,13 +236,13 @@ cargo run --release -- <目录>  # 发布运行指定目录
 | 参数 | 说明 |
 |---|---|
 | `[path]` | 起始浏览目录(缺省为 `~/Pictures`) |
-| `--debug` | 启用调试日志,写入 `%TEMP%/rImageViewer_debug.log` |
+| `--debug` | 启用调试日志,写入 `%TEMP%/PikoViewer_debug.log` |
 
 ---
 
 ## 7. 调试日志
 
-- 日志文件:`%TEMP%/rImageViewer_debug.log`(跨平台为系统临时目录)。
+- 日志文件:`%TEMP%/PikoViewer_debug.log`(跨平台为系统临时目录)。
 - 开启方式:`--debug` 命令行参数。
 - 记录内容(带时间戳):应用启动/初始化、目录刷新、导航、压缩包进入、GIF/视频打开、后台解码 worker 异常。
 - **worker 线程 panic 始终记录**(不受 `--debug` 控制),便于定位后台崩溃。
@@ -261,7 +261,7 @@ cargo run --release -- <目录>  # 发布运行指定目录
 
 ## 9. 未来扩展(建议)
 
-> 改版实施计划见 `docs/rImageViewer-revamp-plan.md`；以下为已立项项，当前版本尚未全部实现。
+> 改版实施计划见 `docs/PikoViewer-revamp-plan.md`；以下为已立项项，当前版本尚未全部实现。
 
 1. 阶段 1：缩略图负缓存/调度、压缩包服务线程、解码上限、视频/GIF 修复；GIF 内存上限计划调整为 128MB。
 2. 阶段 2：EXIF 方向与元数据、光标锚点缩放/拖拽平移、沉浸式看图、全屏、胶片条虚拟化、设置持久化。

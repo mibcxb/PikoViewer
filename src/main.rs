@@ -72,7 +72,7 @@ fn dbg_log(msg: &str) {
     if let Ok(mut f) = fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(std::env::temp_dir().join("rImageViewer_debug.log"))
+        .open(std::env::temp_dir().join("PikoViewer_debug.log"))
     {
         let _ = writeln!(f, "[{}] {}", log_time(), msg);
     }
@@ -1501,7 +1501,7 @@ impl eframe::App for ImageBrowser {
                                 .color(pal().text),
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if self.icon_button(ui, "ic_about", "关于 rImageViewer") {
+                            if self.icon_button(ui, "ic_about", "关于微图 PikoViewer") {
                                 self.show_about = true;
                             }
                             if self.icon_button(ui, "ic_help", "帮助 / 快捷键 (?)") {
@@ -1622,6 +1622,7 @@ pub(crate) fn format_epoch(secs: u64) -> String {
 
 fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().collect();
+    crate::paths::migrate_legacy_data();
     let debug = args.iter().any(|a| a == "--debug");
     DEBUG_ENABLED.store(debug, Ordering::Relaxed);
 
@@ -1705,7 +1706,7 @@ fn main() -> eframe::Result {
         } else {
             default_size
         })
-        .with_title("rImageViewer");
+        .with_title("微图 PikoViewer");
     if let Some(pos) = saved_pos {
         viewport = viewport.with_position([pos[0], pos[1]]);
     }
@@ -1714,7 +1715,7 @@ fn main() -> eframe::Result {
         ..Default::default()
     };
     eframe::run_native(
-        "rImageViewer",
+        "PikoViewer",
         options,
         Box::new(move |cc| {
             let mut app = ImageBrowser::new(cc, settings);

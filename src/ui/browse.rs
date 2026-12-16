@@ -319,17 +319,17 @@ impl ImageBrowser {
         if self.show_about {
             let mut open = true;
             let mut close_clicked = false;
-            egui::Window::new("关于 rImageViewer")
+            egui::Window::new("关于微图 PikoViewer")
                 .collapsible(false)
                 .resizable(false)
                 .open(&mut open)
                 .anchor(Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
                 .show(ctx, |ui| {
                     ui.set_min_width(360.0);
-                    ui.heading("rImageViewer");
+                    ui.heading("微图 PikoViewer");
                     ui.label(format!("版本 {}", env!("CARGO_PKG_VERSION")));
                     ui.add_space(4.0);
-                    ui.label("基于 Rust + egui/eframe 的跨平台图片浏览器。");
+                    ui.label("基于 Rust + egui/eframe 的极简跨平台图片浏览器。");
                     ui.separator();
                     ui.label("浏览：树形目录、异步扫描、自然排序、递归搜索、缩略图缓存。");
                     ui.label("查看：缩放/平移、旋转/翻转、幻灯片、大图分块加载、顶部胶片条。");
@@ -422,7 +422,7 @@ impl ImageBrowser {
                         if self.icon_button(ui, "ic_help", "帮助 / 快捷键 (?)") {
                             self.show_help = true;
                         }
-                        if self.icon_button(ui, "ic_about", "关于 rImageViewer") {
+                        if self.icon_button(ui, "ic_about", "关于微图 PikoViewer") {
                             self.show_about = true;
                         }
                         ui.separator();

@@ -1,4 +1,4 @@
-# rImageViewer
+# 微图 PikoViewer
 
 基于 Rust + egui 的桌面图片浏览器，支持目录/缩略图浏览、单图查看、GIF、视频（FFmpeg）以及 zip/7z 压缩包内浏览。
 
@@ -14,7 +14,7 @@ cargo build --release
 # 运行，指定起始目录
 cargo run --release -- "D:\Pictures"
 
-# 启用调试日志（%TEMP%/rImageViewer_debug.log）
+# 启用调试日志（%TEMP%/PikoViewer_debug.log）
 cargo run --release -- --debug "D:\Pictures"
 ```
 
@@ -38,22 +38,22 @@ cargo test
 
 ```powershell
 # 浏览页，100%
-rImageViewer.exe --smoke-screenshot out-browse.png "D:\Pictures"
+PikoViewer.exe --smoke-screenshot out-browse.png "D:\Pictures"
 
 # 150% 缩放（窗口同比放大，模拟 150% DPI）
-rImageViewer.exe --smoke-screenshot out-150.png --smoke-scale 1.5 "D:\Pictures"
+PikoViewer.exe --smoke-screenshot out-150.png --smoke-scale 1.5 "D:\Pictures"
 
 # 打开目录中第一张图
-rImageViewer.exe --smoke-screenshot out-single.png --smoke-single "D:\Pictures"
+PikoViewer.exe --smoke-screenshot out-single.png --smoke-single "D:\Pictures"
 
 # 指定放大倍数（用于大图分块加载回归，例如 6 倍适应缩放）
-rImageViewer.exe --smoke-screenshot out-large.png --smoke-single --smoke-zoom 6 "D:\Pictures"
+PikoViewer.exe --smoke-screenshot out-large.png --smoke-single --smoke-zoom 6 "D:\Pictures"
 
 # 大图分块 + 旋转/翻转回归（旋转 0..3 个 90°，可组合 --smoke-flip-h / --smoke-flip-v）
-rImageViewer.exe --smoke-screenshot out-large-rot.png --smoke-single --smoke-zoom 6 --smoke-rotate 1 --smoke-flip-h "D:\Pictures"
+PikoViewer.exe --smoke-screenshot out-large-rot.png --smoke-single --smoke-zoom 6 --smoke-rotate 1 --smoke-flip-h "D:\Pictures"
 
 # 进入第一个压缩包
-rImageViewer.exe --smoke-screenshot out-archive.png --smoke-archive "D:\Pictures"
+PikoViewer.exe --smoke-screenshot out-archive.png --smoke-archive "D:\Pictures"
 ```
 
 ## 视频支持
@@ -93,9 +93,9 @@ src/
 
 ## 当前阶段
 
-已完成 M0–M4 与 P0 清单 T-01..T-15，后续体验项见 `docs/revamp-todo.md` 和 `docs/rImageViewer-revamp-plan.md`。
+已完成 M0–M4 与 P0 清单 T-01..T-15，后续体验项见 `docs/revamp-todo.md` 和 `docs/PikoViewer-revamp-plan.md`。
 
 ## 调试
 
-- `--debug` 写入 `%TEMP%/rImageViewer_debug.log`。
+- `--debug` 写入 `%TEMP%/PikoViewer_debug.log`。
 - worker 线程 panic 始终记录。

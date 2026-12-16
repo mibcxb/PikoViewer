@@ -310,7 +310,7 @@ impl ImageBrowser {
                             if ui.button("帮助与快捷键").clicked() {
                                 help_clicked = true;
                             }
-                            if ui.button("关于 rImageViewer").clicked() {
+                            if ui.button("关于微图 PikoViewer").clicked() {
                                 about_clicked = true;
                             }
                         });

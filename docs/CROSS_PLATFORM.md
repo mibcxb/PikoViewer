@@ -10,7 +10,7 @@
 |---|---|---|
 | `Cargo.toml` 依赖分组 | `crossbeam-channel`、`rusqlite`、`sha2`、`image`、`zip`、`sevenz-rust` 被误放在 `[target.'cfg(windows)'.dependencies]` 下，macOS/Linux 根本无法编译 | 移回通用 `[dependencies]`，Windows 专属只剩 `windows-sys` |
 | 图标资源 | 运行时从 `env!("CARGO_MANIFEST_DIR")/assets/icons` 读 SVG，打包后的二进制换目录就丢图标 | `include_bytes!` 编译期嵌入 18 个 SVG |
-| 配置/缓存目录 | 只认 `%APPDATA%` 或 `~/.rImageViewer` | Windows `%APPDATA%\rImageViewer`；macOS `~/Library/Application Support/rImageViewer` + `~/Library/Caches/rImageViewer`；Linux `$XDG_CONFIG_HOME/rImageViewer`（默认 `~/.config`）+ `$XDG_CACHE_HOME/rImageViewer`（默认 `~/.cache`） |
+| 配置/缓存目录 | 只认 `%APPDATA%` 或 `~/.PikoViewer` | Windows `%APPDATA%\PikoViewer`；macOS `~/Library/Application Support/PikoViewer` + `~/Library/Caches/PikoViewer`；Linux `$XDG_CONFIG_HOME/PikoViewer`（默认 `~/.config`）+ `$XDG_CACHE_HOME/PikoViewer`（默认 `~/.cache`） |
 | ZIP 旧式文件名 | GBK 解码只支持 Windows（`MultiByteToWideChar`） | 改用纯 Rust `encoding_rs`，三大平台都能正确解码 UTF-8 / GBK，失败回退 CP437 |
 | 字体 | Linux 只列了少量路径，缺少 CJK 字体时中文会变方块 | 增加 Linux 常见发行版字体路径；Linux 额外用 `fc-match` 动态查找中文字体 |
 | FFmpeg 查找 | 只认 `FFMPEG_DIR` 和 Windows 固定路径 | macOS 增加 `/opt/homebrew/bin`、`/usr/local/bin`；Linux 增加 `/usr/bin`、`/usr/local/bin`、`/snap/bin`；最终回退 PATH |
