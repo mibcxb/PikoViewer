@@ -142,6 +142,8 @@ struct ImageBrowser {
     preview_pending: HashMap<PathBuf, u64>,
     preview_failed: HashMap<PathBuf, (u64, u64)>,
     meta_cache: Option<(PathBuf, (u64, u64), FileMetaInfo)>,
+    copy_tx: XSender<Result<(), String>>,
+    copy_rx: XReceiver<Result<(), String>>,
     gif: Option<GifAnim>,
     gif_path: Option<PathBuf>,
     gif_pending: HashMap<PathBuf, u64>,
@@ -241,6 +243,7 @@ impl ImageBrowser {
         spawn_search_worker(search_req_rx, search_res_tx, search_generation.clone());
 
         let (tree_tx, tree_rx) = unbounded();
+        let (copy_tx, copy_rx) = unbounded();
 
         let (video_cmd_tx, video_cmd_rx) = unbounded();
         let (video_ev_tx, video_ev_rx) = unbounded();
@@ -301,6 +304,8 @@ impl ImageBrowser {
             preview_pending: HashMap::new(),
             preview_failed: HashMap::new(),
             meta_cache: None,
+            copy_tx,
+            copy_rx,
             gif: None,
             gif_path: None,
             gif_pending: HashMap::new(),
@@ -763,6 +768,13 @@ impl ImageBrowser {
     }
 
     fn poll_worker(&mut self, ctx: &egui::Context) {
+        while let Ok(res) = self.copy_rx.try_recv() {
+            self.toast = Some(match res {
+                Ok(()) => ("已复制图片".into(), Instant::now()),
+                Err(e) => (format!("复制失败: {}", e), Instant::now()),
+            });
+            ctx.request_repaint();
+        }
         while let Ok((generation, path, subs)) = self.tree_rx.try_recv() {
             if generation == self.tree_gen {
                 self.subdirs_loading.remove(&path);

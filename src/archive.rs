@@ -7,6 +7,8 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, File};
 use std::io::{Cursor, Read, Seek};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 use std::sync::mpsc::{Sender as StdSender, channel};
 use std::thread;
 use std::time::{Duration, SystemTime};
@@ -33,50 +35,64 @@ enum ArchiveReq {
     },
 }
 
+const ARCHIVE_WORKERS: usize = 3;
+
 #[derive(Clone)]
 pub(crate) struct ArchiveService {
-    tx: Sender<ArchiveReq>,
+    txs: Arc<Vec<Sender<ArchiveReq>>>,
+    next: Arc<AtomicUsize>,
 }
 
 impl ArchiveService {
     pub(crate) fn new() -> Self {
-        let (tx, rx) = unbounded::<ArchiveReq>();
-        thread::Builder::new()
-            .name("archive-service".into())
-            .spawn(move || {
-                let mut store = Store::default();
-                while let Ok(req) = rx.recv() {
-                    match req {
-                        ArchiveReq::List {
-                            archive,
-                            inner,
-                            reply,
-                        } => {
-                            let r = store.list_archive_dir(&archive, &inner);
-                            let _ = reply.send(r);
-                        }
-                        ArchiveReq::ReadPath { path, reply } => {
-                            let r = store.read_entry_bytes_of_path(&path);
-                            let _ = reply.send(r);
+        let mut txs = Vec::with_capacity(ARCHIVE_WORKERS);
+        for i in 0..ARCHIVE_WORKERS {
+            let (tx, rx) = unbounded::<ArchiveReq>();
+            let _ = thread::Builder::new()
+                .name(format!("archive-service-{i}"))
+                .spawn(move || {
+                    let mut store = Store::default();
+                    while let Ok(req) = rx.recv() {
+                        match req {
+                            ArchiveReq::List {
+                                archive,
+                                inner,
+                                reply,
+                            } => {
+                                let r = store.list_archive_dir(&archive, &inner);
+                                let _ = reply.send(r);
+                            }
+                            ArchiveReq::ReadPath { path, reply } => {
+                                let r = store.read_entry_bytes_of_path(&path);
+                                let _ = reply.send(r);
+                            }
                         }
                     }
-                }
-            })
-            .ok();
-        Self { tx }
+                });
+            txs.push(tx);
+        }
+        Self {
+            txs: Arc::new(txs),
+            next: Arc::new(AtomicUsize::new(0)),
+        }
+    }
+
+    fn send(&self, req: ArchiveReq) -> bool {
+        let len = self.txs.len();
+        if len == 0 {
+            return false;
+        }
+        let idx = self.next.fetch_add(1, AtomicOrdering::Relaxed) % len;
+        self.txs[idx].send(req).is_ok()
     }
 
     pub(crate) fn list_archive_dir(&self, archive: &Path, inner: &str) -> ListResult {
         let (tx, rx) = channel();
-        if self
-            .tx
-            .send(ArchiveReq::List {
-                archive: archive.to_path_buf(),
-                inner: inner.to_string(),
-                reply: tx,
-            })
-            .is_ok()
-            && let Ok(r) = rx.recv_timeout(Duration::from_secs(20))
+        if self.send(ArchiveReq::List {
+            archive: archive.to_path_buf(),
+            inner: inner.to_string(),
+            reply: tx,
+        }) && let Ok(r) = rx.recv_timeout(Duration::from_secs(20))
         {
             return r;
         }
@@ -89,14 +105,10 @@ impl ArchiveService {
 
     pub(crate) fn read_entry_bytes_of_path(&self, path: &Path) -> Option<Vec<u8>> {
         let (tx, rx) = channel();
-        if self
-            .tx
-            .send(ArchiveReq::ReadPath {
-                path: path.to_path_buf(),
-                reply: tx,
-            })
-            .is_ok()
-        {
+        if self.send(ArchiveReq::ReadPath {
+            path: path.to_path_buf(),
+            reply: tx,
+        }) {
             return rx.recv_timeout(Duration::from_secs(20)).ok().flatten();
         }
         None

@@ -90,18 +90,7 @@ impl ImageBrowser {
             ui.close();
         }
         if ui.button("复制图片").clicked() {
-            let res = if virtual_entry {
-                match self.archive.read_entry_bytes_of_path(f) {
-                    Some(bytes) => platform::copy_image_bytes(&bytes),
-                    None => Err("无法读取压缩包内文件".into()),
-                }
-            } else {
-                platform::copy_image(f)
-            };
-            match res {
-                Ok(()) => self.toast = Some(("已复制图片".into(), Instant::now())),
-                Err(e) => self.toast = Some((format!("复制失败: {}", e), Instant::now())),
-            }
+            self.start_copy_image(f, ui.ctx());
             ui.close();
         }
         if !virtual_entry {
@@ -138,6 +127,29 @@ impl ImageBrowser {
             self.show_info = true;
             ui.close();
         }
+    }
+
+    fn start_copy_image(&mut self, f: &Path, ctx: &egui::Context) {
+        let virtual_entry = is_archive_entry(f);
+        let archive = self.archive.clone();
+        let path = f.to_path_buf();
+        let tx = self.copy_tx.clone();
+        let ctx = ctx.clone();
+        self.toast = Some(("正在复制图片…".into(), Instant::now()));
+        let _ = std::thread::Builder::new()
+            .name("copy-image".into())
+            .spawn(move || {
+                let res = if virtual_entry {
+                    match archive.read_entry_bytes_of_path(&path) {
+                        Some(bytes) => platform::copy_image_bytes(&bytes),
+                        None => Err("无法读取压缩包内文件".into()),
+                    }
+                } else {
+                    platform::copy_image(&path)
+                };
+                let _ = tx.send(res);
+                ctx.request_repaint();
+            });
     }
 
     pub(crate) fn apply_rename(&mut self, old: &Path, new_name: &str) {
