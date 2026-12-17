@@ -2,7 +2,7 @@
 
 > 更新时间：2026-12-17  
 > 结论：**可以跨平台运行**，核心依赖（egui/eframe glow、image、rusqlite bundled、resvg、Encoding_rs、cpal、trash、arboard、opener）都支持三大桌面平台。  
-> 当前状态：**Windows 与 macOS（Apple Silicon，macOS 27.2.1）已实机构建、测试、clippy 与截图冒烟验证**；Linux 已完成代码审计、依赖解析和修复，需要在对应系统或 CI 上做一次真实构建与运行验证。
+> 当前状态：**Windows 与 macOS（Apple Silicon，macOS 27.2.1）及 Ubuntu 24.04 x86_64 均已实机构建、测试、clippy 与截图冒烟验证**（Linux 在 Xvfb + 软件 OpenGL 下完成）；真实桌面剪贴板/壁纸/输入法与 SMB NAS 仍待手动验证。
 
 ## 1. 已修复的跨平台阻塞项
 
@@ -52,7 +52,7 @@ cargo build --release
 - FFmpeg 可选：`brew install ffmpeg`
 - 中文字体：系统自带 PingFang / Hiragino；无需额外安装
 
-### Ubuntu / Debian
+### Ubuntu / Debian（Ubuntu 24.04 x86_64 已实机验证，2026-12-17）
 ```bash
 sudo apt-get update
 sudo apt-get install -y \
@@ -62,6 +62,8 @@ sudo apt-get install -y \
   ffmpeg fontconfig fonts-noto-cjk
 cargo build --release
 ```
+- 实测环境：Ubuntu 24.04.3 LTS x86_64、Rust stable 1.100.1；`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`（85 passed）、`cargo build --release`（约 26MB）全部通过；无头环境下使用 `Xvfb` + `LIBGL_ALWAYS_SOFTWARE=1` 运行 `scripts/smoke_screenshots.py`，四个 GUI 冒烟场景（1280×820）通过。
+- 无头冒烟需额外运行库：`xvfb`、`libgl1-mesa-dri`、`libegl1`、`libxcursor1`、`libxrandr2`、`libxi6`、`libxinerama1`、`libxkbcommon-x11-0`、`libxrender1`、`libxfixes3`。
 - `libasound2-dev`：`cpal` 的 ALSA 后端
 - `libx11-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev`：eframe/glutin 的 X11/Wayland/OpenGL 构建依赖
 - `fonts-noto-cjk`：中文界面字体；如果缺失，应用会尝试 `fc-match`，仍找不到时中文会显示为方块（日志会记录 `fonts: no CJK font found`）
