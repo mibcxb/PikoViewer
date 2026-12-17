@@ -204,3 +204,9 @@ python scripts/subset_sarasa_font.py assets/fonts/SarasaGothicSC-Regular.ttf ass
 ```
 
 发布二进制版本时，请随可执行文件一并附带 `LICENSE`、`NOTICE`、`THIRD_PARTY_NOTICES.md` 与 `THIRD_PARTY_LICENSES.txt`。
+
+## 支持项目
+
+如果这个工具帮到了你，可以自愿通过微信、支付宝或 PayPal 支持维护。捐赠不会解锁功能，也不影响使用。
+
+<https://apps.mibcxb.org/download/donate/>

@@ -204,3 +204,9 @@ python scripts/subset_sarasa_font.py assets/fonts/SarasaGothicSC-Regular.ttf ass
 ```
 
 When distributing binary releases, include `LICENSE`, `NOTICE`, `THIRD_PARTY_NOTICES.md`, and `THIRD_PARTY_LICENSES.txt` alongside the executable.
+
+## Support
+
+If this tool saves you time, you can voluntarily support maintenance via WeChat Pay, Alipay or PayPal. Donations do not unlock features or affect usage.
+
+<https://apps.mibcxb.org/download/donate/>
