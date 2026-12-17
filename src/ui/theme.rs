@@ -152,8 +152,20 @@ impl Icons {
     }
 }
 
+const BUNDLED_UI_FONT_NAME: &str = "sarasa_gothic_sc";
+const BUNDLED_UI_FONT: &[u8] = include_bytes!("../../assets/fonts/SarasaGothicSC-Regular.ttf");
+
 pub(crate) fn install_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
+    fonts.font_data.insert(
+        BUNDLED_UI_FONT_NAME.into(),
+        egui::FontData::from_static(BUNDLED_UI_FONT).into(),
+    );
+    fonts
+        .families
+        .entry(FontFamily::Proportional)
+        .or_default()
+        .insert(0, BUNDLED_UI_FONT_NAME.into());
     #[allow(unused_mut)]
     let mut candidates: Vec<PathBuf> = [
         "C:\\Windows\\Fonts\\msyh.ttc",

@@ -1,11 +1,11 @@
 # Third-Party Notices
 
-PikoViewer (微图) is licensed under the **Apache License 2.0**. This file lists third-party Rust crates used by PikoViewer and the license texts that apply to them.
+PikoViewer (微图) is licensed under the **Apache License 2.0**. This file lists third-party Rust crates and bundled assets used by PikoViewer and the license texts that apply to them.
 
 The inventory is generated from `Cargo.lock` (including build, development and cross-platform dependencies). For crates that offer a choice of licenses (`OR`), PikoViewer uses the permissive option(s) listed under **Selected licenses** below; GPL/LGPL alternatives are not elected. All full license and notice texts are bundled in [`THIRD_PARTY_LICENSES.txt`](THIRD_PARTY_LICENSES.txt).
 
 - Third-party packages: **542**
-- Unique license/notice texts: **266**
+- Unique license/notice texts: **267**
 - Packages with generated canonical fallback text: **67** (published crates that omit license files)
 
 Selected license summary:
@@ -64,6 +64,7 @@ Selected license summary:
 - **FFmpeg / ffprobe** are optional external executables invoked at runtime for video/audio decoding; they are not bundled or linked into PikoViewer. Users install FFmpeg separately under its own license (LGPL/GPL depending on the build).
 - **SQLite** is embedded through `rusqlite` / `libsqlite3-sys` (`bundled` feature). SQLite is in the public domain; the Rust bindings are MIT licensed (see inventory).
 - **Bundled fonts in `epaint_default_fonts`** (Hack, Ubuntu Light, and optional icon/emoji fonts) retain their OFL-1.1 / Ubuntu Font Licence texts, included below and in `THIRD_PARTY_LICENSES.txt`.
+- **Sarasa Gothic SC Regular** is bundled at `assets/fonts/SarasaGothicSC-Regular.ttf` under `OFL-1.1`; see [L0261] in `THIRD_PARTY_LICENSES.txt`.
 
 ## All third-party packages
 
@@ -206,7 +207,7 @@ Selected license summary:
 | enumflags2 | 0.7.12 | `MIT OR Apache-2.0` | MIT | L0106 |
 | enumflags2_derive | 0.7.12 | `MIT OR Apache-2.0` | MIT | L0107 |
 | epaint | 0.38.0 | `MIT OR Apache-2.0` | MIT | L0103 |
-| epaint_default_fonts | 0.38.0 | `(MIT OR Apache-2.0) AND OFL-1.1 AND Ubuntu-font-1.0` | MIT, OFL-1.1, Ubuntu-font-1.0 | L0030, L0109, L0108, L0260, L0261 |
+| epaint_default_fonts | 0.38.0 | `(MIT OR Apache-2.0) AND OFL-1.1 AND Ubuntu-font-1.0` | MIT, OFL-1.1, Ubuntu-font-1.0 | L0030, L0109, L0108, L0260, L0262 |
 | equivalent | 1.0.2 | `Apache-2.0 OR MIT` | MIT | L0110 |
 | errno | 0.3.14 | `MIT OR Apache-2.0` | MIT | L0111 |
 | error-code | 3.4.0 | `BSL-1.0` | BSL-1.0 | L0027 |
@@ -226,8 +227,8 @@ Selected license summary:
 | fixedbitset | 0.5.9 | `MIT OR Apache-2.0` | MIT | L0118 |
 | flate2 | 1.1.9 | `MIT OR Apache-2.0` | MIT | L0119 |
 | float-cmp | 0.9.0 | `MIT` | MIT | L0120 |
-| foldhash | 0.1.5 | `Zlib` | Zlib | L0265 |
-| foldhash | 0.2.0 | `Zlib` | Zlib | L0265 |
+| foldhash | 0.1.5 | `Zlib` | Zlib | L0266 |
+| foldhash | 0.2.0 | `Zlib` | Zlib | L0266 |
 | font-types | 0.12.7 | `MIT OR Apache-2.0` | MIT | L0121 |
 | foreign-types | 0.5.0 | `MIT/Apache-2.0` | MIT | L0122 |
 | foreign-types-macros | 0.2.4 | `MIT/Apache-2.0` | MIT | L0122 |
@@ -457,7 +458,7 @@ Selected license summary:
 | siphasher | 1.0.3 | `MIT/Apache-2.0` | MIT | L0213 |
 | skrifa | 0.49.0 | `MIT OR Apache-2.0` | MIT | L0121 |
 | slab | 0.4.12 | `MIT` | MIT | L0214 |
-| slotmap | 1.1.1 | `Zlib` | Zlib | L0266 |
+| slotmap | 1.1.1 | `Zlib` | Zlib | L0267 |
 | smallvec | 1.16.6 | `MIT OR Apache-2.0` | MIT | L0215 |
 | smb2 | 0.44.0 | `MIT OR Apache-2.0` | MIT | L0216 |
 | smithay-client-toolkit | 0.19.2 | `MIT` | MIT | L0064 |
@@ -500,8 +501,8 @@ Selected license summary:
 | typenum | 1.20.1 | `MIT OR Apache-2.0` | MIT | L0032, L0232 |
 | uds_windows | 1.2.1 | `MIT` | MIT | L0233 |
 | unicode-general-category | 1.1.0 | `Apache-2.0` | Apache-2.0 | L0004 |
-| unicode-ident | 1.0.24 | `(MIT OR Apache-2.0) AND Unicode-3.0` | MIT, Unicode-3.0 | L0034, L0262 |
-| unicode-properties | 0.1.5 | `(MIT OR Apache-2.0) AND Unicode-3.0` | MIT, Unicode-3.0 | L0234, L0263 |
+| unicode-ident | 1.0.24 | `(MIT OR Apache-2.0) AND Unicode-3.0` | MIT, Unicode-3.0 | L0034, L0263 |
+| unicode-properties | 0.1.5 | `(MIT OR Apache-2.0) AND Unicode-3.0` | MIT, Unicode-3.0 | L0234, L0264 |
 | unicode-segmentation | 1.13.3 | `MIT OR Apache-2.0` | MIT | L0234 |
 | unicode-width | 0.1.14 | `MIT OR Apache-2.0` | MIT | L0234 |
 | universal-hash | 0.6.1 | `MIT OR Apache-2.0` | MIT | L0235 |
@@ -589,8 +590,8 @@ Selected license summary:
 | xkbcommon-dl | 0.4.2 | `MIT` | MIT | L0251 |
 | xkeysym | 0.2.1 | `MIT OR Apache-2.0 OR Zlib` | MIT | L0252 |
 | xml-rs | 0.8.29 | `MIT` | MIT | L0253 |
-| yoke | 0.8.3 | `Unicode-3.0` | Unicode-3.0 | L0264 |
-| yoke-derive | 0.8.2 | `Unicode-3.0` | Unicode-3.0 | L0264 |
+| yoke | 0.8.3 | `Unicode-3.0` | Unicode-3.0 | L0265 |
+| yoke-derive | 0.8.2 | `Unicode-3.0` | Unicode-3.0 | L0265 |
 | zbus | 5.19.0 | `MIT` | MIT | L0254 |
 | zbus-lockstep | 0.5.2 | `MIT` | MIT | L0034 |
 | zbus-lockstep-macros | 0.5.2 | `MIT` | MIT | L0034 |
@@ -601,8 +602,8 @@ Selected license summary:
 | zcheapstr | 1.4.0 | `MIT` | MIT | L0255 |
 | zerocopy | 0.8.56 | `BSD-2-Clause OR Apache-2.0 OR MIT` | MIT | L0256 |
 | zerocopy-derive | 0.8.56 | `BSD-2-Clause OR Apache-2.0 OR MIT` | MIT | L0256 |
-| zerofrom | 0.1.8 | `Unicode-3.0` | Unicode-3.0 | L0264 |
-| zerofrom-derive | 0.1.7 | `Unicode-3.0` | Unicode-3.0 | L0264 |
+| zerofrom | 0.1.8 | `Unicode-3.0` | Unicode-3.0 | L0265 |
+| zerofrom-derive | 0.1.7 | `Unicode-3.0` | Unicode-3.0 | L0265 |
 | zeroize | 1.9.0 | `Apache-2.0 OR MIT` | MIT | L0257 |
 | zip | 2.4.2 | `MIT` | MIT | L0258 |
 | zmij | 1.0.23 | `MIT` | MIT | L0034 |
@@ -888,13 +889,14 @@ The following packages ship additional notice/attribution files (full text in `T
 | L0258 | MIT | zip 2.4.2 | LICENSE |
 | L0259 | MIT | zune-core 0.5.3, zune-jpeg 0.5.15 | LICENSE-MIT |
 | L0260 | OFL-1.1 | epaint_default_fonts 0.38.0 | OFL.txt |
-| L0261 | Ubuntu-font-1.0 | epaint_default_fonts 0.38.0 | UFL.txt |
-| L0262 | Unicode-3.0 | unicode-ident 1.0.24 | LICENSE-UNICODE |
-| L0263 | Unicode-3.0 | unicode-properties 0.1.5 | LICENSE-UNICODE |
-| L0264 | Unicode-3.0 | yoke 0.8.3, yoke-derive 0.8.2, zerofrom 0.1.8, zerofrom-derive 0.1.7 | LICENSE |
-| L0265 | Zlib | foldhash 0.1.5, foldhash 0.2.0 | LICENSE |
-| L0266 | Zlib | slotmap 1.1.1 | LICENSE |
+| L0261 | OFL-1.1 | Sarasa Gothic SC Regular bundled | SarasaGothicSC-LICENSE.txt |
+| L0262 | Ubuntu-font-1.0 | epaint_default_fonts 0.38.0 | UFL.txt |
+| L0263 | Unicode-3.0 | unicode-ident 1.0.24 | LICENSE-UNICODE |
+| L0264 | Unicode-3.0 | unicode-properties 0.1.5 | LICENSE-UNICODE |
+| L0265 | Unicode-3.0 | yoke 0.8.3, yoke-derive 0.8.2, zerofrom 0.1.8, zerofrom-derive 0.1.7 | LICENSE |
+| L0266 | Zlib | foldhash 0.1.5, foldhash 0.2.0 | LICENSE |
+| L0267 | Zlib | slotmap 1.1.1 | LICENSE |
 
 ---
 
-Generated by `scripts/generate_third_party_notices.py` from `Cargo.lock`. Re-run after updating dependencies.
+Generated by `scripts/generate_third_party_notices.py` from `Cargo.lock` and bundled asset metadata. Re-run after updating dependencies or bundled assets.
