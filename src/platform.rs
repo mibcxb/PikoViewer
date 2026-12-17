@@ -287,12 +287,12 @@ pub(crate) fn set_wallpaper(path: &Path) -> Result<(), String> {
         if matches!(feh, Ok(s) if s.success()) {
             return Ok(());
         }
-        Err(crate::i18n::t("当前桌面环境暂不支持设置壁纸").into())
+        Err(crate::i18n::t("当前桌面环境暂不支持设置壁纸"))
     }
     #[cfg(not(any(windows, unix)))]
     {
         let _ = path;
-        Err(crate::i18n::t("当前平台暂不支持设置壁纸").into())
+        Err(crate::i18n::t("当前平台暂不支持设置壁纸"))
     }
 }
 
