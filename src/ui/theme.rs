@@ -1,10 +1,8 @@
 //! Fonts, theme and icon loading.
 
 use std::collections::HashMap;
-use std::fs;
-use std::path::PathBuf;
 
-use egui::{Color32, FontFamily, TextureHandle, Vec2};
+use egui::{Color32, TextureHandle, Vec2};
 
 use crate::ui::tokens::{RADIUS_CONTROL, SPACE_2, SPACE_3, is_dark, pal};
 
@@ -152,88 +150,6 @@ impl Icons {
     }
 }
 
-const BUNDLED_UI_FONT_NAME: &str = "sarasa_gothic_sc";
-const BUNDLED_UI_FONT: &[u8] =
-    include_bytes!("../../assets/fonts/SarasaGothicSC-Regular-Subset.ttf");
-
-pub(crate) fn install_fonts(ctx: &egui::Context) {
-    let mut fonts = egui::FontDefinitions::default();
-    fonts.font_data.insert(
-        BUNDLED_UI_FONT_NAME.into(),
-        egui::FontData::from_static(BUNDLED_UI_FONT).into(),
-    );
-    fonts
-        .families
-        .entry(FontFamily::Proportional)
-        .or_default()
-        .insert(0, BUNDLED_UI_FONT_NAME.into());
-    #[allow(unused_mut)]
-    let mut candidates: Vec<PathBuf> = [
-        "C:\\Windows\\Fonts\\msyh.ttc",
-        "C:\\Windows\\Fonts\\simhei.ttf",
-        "C:\\Windows\\Fonts\\simsun.ttc",
-        "C:\\Windows\\Fonts\\simfang.ttf",
-        "C:\\Windows\\Fonts\\simkai.ttf",
-        "/System/Library/Fonts/PingFang.ttc",
-        "/System/Library/Fonts/STHeiti Light.ttc",
-        "/System/Library/Fonts/STHeiti Medium.ttc",
-        "/System/Library/Fonts/Hiragino Sans GB.ttc",
-        "/System/Library/Fonts/Supplemental/Songti.ttc",
-        "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
-        "/Library/Fonts/Arial Unicode.ttf",
-        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/opentype/noto/NotoSansCJKsc-Regular.otf",
-        "/usr/share/fonts/opentype/source-han-sans/SourceHanSansCN-Regular.otf",
-        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
-        "/usr/share/fonts/wenquanyi/wqy-microhei/wqy-microhei.ttc",
-        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
-        "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
-        "/usr/share/fonts/truetype/arphic/uming.ttc",
-    ]
-    .into_iter()
-    .map(PathBuf::from)
-    .collect();
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        for query in ["sans-serif:lang=zh", "Noto Sans CJK SC"] {
-            if let Ok(out) = std::process::Command::new("fc-match")
-                .args(["-f", "%{file}", query])
-                .output()
-            {
-                let p = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                if !p.is_empty() {
-                    candidates.insert(0, PathBuf::from(p));
-                }
-            }
-        }
-    }
-    let mut loaded = false;
-    for c in candidates {
-        if let Ok(bytes) = fs::read(&c)
-            && ab_glyph::FontArc::try_from_vec(bytes.clone()).is_ok()
-        {
-            fonts
-                .font_data
-                .insert("cjk".into(), egui::FontData::from_owned(bytes).into());
-            for family in [FontFamily::Proportional, FontFamily::Monospace] {
-                fonts.families.entry(family).or_default().push("cjk".into());
-            }
-            crate::dbg_fmt(format_args!("fonts: loaded CJK font {}", c.display()));
-            loaded = true;
-            break;
-        }
-    }
-    if !loaded {
-        crate::dbg_fmt(format_args!(
-            "fonts: no CJK font found; Chinese may render as boxes"
-        ));
-    }
-    ctx.set_fonts(fonts);
-}
-
 pub(crate) fn install_theme(ctx: &egui::Context) {
     let p = pal();
     let accent = p.accent;
@@ -346,26 +262,4 @@ pub(crate) fn install_icons(ctx: &egui::Context) -> Icons {
         );
     }
     Icons { map }
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn bundled_subset_font_loads_and_covers_locale_characters() {
-        use ab_glyph::{Font, FontArc, GlyphId};
-        let font = FontArc::try_from_slice(crate::ui::theme::BUNDLED_UI_FONT).unwrap();
-        let locale = include_str!("../../locales/en.json");
-        for c in locale.chars().filter(|c| !c.is_control()) {
-            assert_ne!(
-                font.glyph_id(c),
-                GlyphId(0),
-                "bundled subset font is missing UI character {c:?}"
-            );
-        }
-        for c in [
-            '微', '图', '界', '面', '字', '体', 'P', '…', '→', '（', '）',
-        ] {
-            assert_ne!(font.glyph_id(c), GlyphId(0), "missing {c:?}");
-        }
-    }
 }

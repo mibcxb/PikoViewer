@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use crate::ImageBrowser;
 use crate::config;
-use crate::model::{GridSize, SortType, ThemePref};
+use crate::model::{GridSize, SortType, ThemePref, UiFontPref};
 use crate::platform;
 use crate::smb::{self, SmbConnection};
 use crate::thumbnail;
@@ -120,12 +120,21 @@ fn hint(ui: &mut egui::Ui, text: impl Into<String>) {
     );
 }
 
+fn font_pref_label(pref: &UiFontPref) -> String {
+    match pref {
+        UiFontPref::Bundled => crate::i18n::t("内置字体（Sarasa 子集）"),
+        UiFontPref::System => crate::i18n::t("系统默认字体"),
+        UiFontPref::Custom(name) => name.clone(),
+    }
+}
+
 #[derive(Default)]
 struct SettingsActions {
     unsupported_changed: bool,
     clear_cache: bool,
     open_config_dir: bool,
     open_lang_dir: bool,
+    open_font_dir: bool,
     help_clicked: bool,
     about_clicked: bool,
     connect_request: Option<(SmbConnection, bool)>,
@@ -257,6 +266,75 @@ impl ImageBrowser {
                             self.settings_dirty = true;
                             ui.ctx().request_repaint();
                         }
+                    }
+                });
+                ui.end_row();
+
+                label(ui, crate::i18n::t("界面字体"));
+                ui.vertical(|ui| {
+                    let custom_fonts = crate::ui::fonts::list_custom_fonts();
+                    let mut next = self.settings.ui_font.clone();
+                    egui::ComboBox::from_id_salt("settings_ui_font")
+                        .width(260.0)
+                        .selected_text(font_pref_label(&next))
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(
+                                &mut next,
+                                UiFontPref::Bundled,
+                                crate::i18n::t("内置字体（Sarasa 子集）"),
+                            );
+                            ui.selectable_value(
+                                &mut next,
+                                UiFontPref::System,
+                                crate::i18n::t("系统默认字体"),
+                            );
+                            for file in &custom_fonts {
+                                ui.selectable_value(
+                                    &mut next,
+                                    UiFontPref::Custom(file.clone()),
+                                    file.as_str(),
+                                );
+                            }
+                            if let UiFontPref::Custom(current) = &self.settings.ui_font
+                                && !custom_fonts.iter().any(|file| file == current)
+                            {
+                                ui.selectable_value(
+                                    &mut next,
+                                    self.settings.ui_font.clone(),
+                                    crate::i18n::tf("{}（不可用）", &[current]),
+                                );
+                            }
+                        });
+                    if next != self.settings.ui_font {
+                        self.settings.ui_font = crate::ui::fonts::normalize_ui_font_pref(next);
+                        self.settings_dirty = true;
+                        self.font_warning =
+                            crate::ui::fonts::install_fonts(ui.ctx(), &self.settings.ui_font);
+                        ui.ctx().request_repaint();
+                    }
+                    ui.horizontal(|ui| {
+                        hint(
+                            ui,
+                            crate::i18n::t("将 .ttf / .otf 字体文件放入该目录后在此选择"),
+                        );
+                        if ui.button(crate::i18n::t("打开字体目录")).clicked() {
+                            actions.open_font_dir = true;
+                        }
+                    });
+                    if let Some(warning) = &self.font_warning {
+                        let msg = match warning {
+                            crate::ui::fonts::FontWarning::SystemMissing => {
+                                crate::i18n::t("未找到系统字体，已使用内置字体")
+                            }
+                            crate::ui::fonts::FontWarning::CustomLoadFailed(name) => {
+                                crate::i18n::tf("无法加载字体 {}，已使用内置字体", &[name])
+                            }
+                        };
+                        ui.label(
+                            RichText::new(msg)
+                                .size(crate::ui::tokens::font_px(12.0))
+                                .color(pal().danger),
+                        );
                     }
                 });
                 ui.end_row();
@@ -761,6 +839,16 @@ impl ImageBrowser {
         if actions.open_lang_dir {
             let _ = self.save_settings_with_feedback();
             let dir = crate::paths::app_data_dir(crate::paths::AppDirKind::Config).join("lang");
+            let result = std::fs::create_dir_all(&dir)
+                .map_err(|e| e.to_string())
+                .and_then(|()| platform::open_with_default(&dir));
+            if let Err(e) = result {
+                self.toast = Some((crate::i18n::tf("打开失败：{}", &[&e]), Instant::now()));
+            }
+        }
+        if actions.open_font_dir {
+            let _ = self.save_settings_with_feedback();
+            let dir = crate::ui::fonts::fonts_dir();
             let result = std::fs::create_dir_all(&dir)
                 .map_err(|e| e.to_string())
                 .and_then(|()| platform::open_with_default(&dir));

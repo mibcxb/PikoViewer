@@ -173,6 +173,7 @@ struct ImageBrowser {
     preview_order: VecDeque<PathBuf>,
     toast: Option<(String, Instant)>,
     settings: Settings,
+    font_warning: Option<ui::fonts::FontWarning>,
     pan: Vec2,
     rotation: u16,
     flip_h: bool,
@@ -225,7 +226,7 @@ impl ImageBrowser {
         };
         ui::tokens::set_dark(theme_dark);
         ui::tokens::set_font_scale(settings.font_scale);
-        ui::theme::install_fonts(ctx);
+        let font_warning = ui::fonts::install_fonts(ctx, &settings.ui_font);
         ui::theme::install_theme(ctx);
         let icons = ui::theme::install_icons(ctx);
         let logo_tex = ui::theme::install_logo(ctx);
@@ -353,6 +354,7 @@ impl ImageBrowser {
             preview_order: VecDeque::new(),
             toast: None,
             settings,
+            font_warning,
             pan: Vec2::ZERO,
             rotation: 0,
             flip_h: false,

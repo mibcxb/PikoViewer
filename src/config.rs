@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::{GridSize, SortType, ThemePref};
+use crate::model::{GridSize, SortType, ThemePref, UiFontPref};
 use crate::paths::{AppDirKind, app_data_dir};
 use crate::smb::SmbConnection;
 
@@ -46,6 +46,8 @@ pub(crate) struct Settings {
     /// UI font size multiplier (1.0 = original design baseline).
     #[serde(default = "default_font_scale")]
     pub(crate) font_scale: f32,
+    #[serde(default)]
+    pub(crate) ui_font: UiFontPref,
     #[serde(default)]
     pub(crate) window: Option<[f32; 2]>,
     #[serde(default)]
@@ -89,6 +91,7 @@ impl Default for Settings {
             smb_connections: Vec::new(),
             locale: String::new(),
             font_scale: default_font_scale(),
+            ui_font: UiFontPref::Bundled,
             window: None,
             window_pos: None,
             slide_interval_ms: default_interval(),
@@ -107,6 +110,7 @@ pub(crate) fn load() -> Settings {
     };
     let mut settings: Settings = serde_json::from_str(&text).unwrap_or_default();
     settings.font_scale = crate::ui::tokens::clamp_font_scale(settings.font_scale);
+    settings.ui_font = crate::ui::fonts::normalize_ui_font_pref(settings.ui_font);
     if migrate_legacy_smb_passwords(&mut settings)
         && let Err(e) = save(&settings)
     {
@@ -235,6 +239,25 @@ mod tests {
         assert!(empty.smb_connections.is_empty());
         assert_eq!(legacy.font_scale, crate::ui::tokens::DEFAULT_FONT_SCALE);
         assert_eq!(empty.font_scale, crate::ui::tokens::DEFAULT_FONT_SCALE);
+        assert_eq!(legacy.ui_font, UiFontPref::Bundled);
+        assert_eq!(empty.ui_font, UiFontPref::Bundled);
+    }
+
+    #[test]
+    fn ui_font_pref_defaults_and_roundtrips() {
+        let s = Settings::default();
+        assert_eq!(s.ui_font, UiFontPref::Bundled);
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back.ui_font, UiFontPref::Bundled);
+        let custom = Settings {
+            ui_font: UiFontPref::Custom("MyFont.otf".into()),
+            ..Default::default()
+        };
+        let back: Settings =
+            serde_json::from_str(&serde_json::to_string(&custom).unwrap()).unwrap();
+        assert_eq!(back.ui_font, UiFontPref::Custom("MyFont.otf".into()));
+        let legacy: Settings = serde_json::from_str(r#"{"locale":"en"}"#).unwrap();
+        assert_eq!(legacy.ui_font, UiFontPref::Bundled);
     }
 
     #[test]

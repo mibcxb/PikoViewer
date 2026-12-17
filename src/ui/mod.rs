@@ -1,4 +1,5 @@
 pub(crate) mod browse;
+pub(crate) mod fonts;
 pub(crate) mod settings;
 pub(crate) mod theme;
 pub(crate) mod tokens;

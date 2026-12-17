@@ -42,6 +42,15 @@ impl GridSize {
     }
 }
 
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum UiFontPref {
+    #[default]
+    Bundled,
+    System,
+    Custom(String),
+}
+
 pub(crate) enum DecodeError {
     Decode,
 }
