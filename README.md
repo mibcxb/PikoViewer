@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://apps.mibcxb.org/PikoViewer/">Website</a> · <a href="https://github.com/mibcxb/PikoViewer">GitHub</a> · <a href="https://github.com/mibcxb/PikoViewer/releases">Releases</a>
+  <a href="https://apps.mibcxb.org/PikoViewer/">Website</a> · <a href="https://apps.mibcxb.org/">Apps</a> · <a href="https://apps.mibcxb.org/donate/">Support</a> · <a href="https://github.com/mibcxb/PikoViewer">GitHub</a> · <a href="https://github.com/mibcxb/PikoViewer/releases">Releases</a>
 </p>
 
 <p align="center">A minimal, cross-platform image browser and viewer built with Rust + egui. Browse local folders, archives and SMB/Samba shares; inspect images, GIFs and videos in a focused dark canvas.</p>
@@ -111,6 +111,16 @@ Platform prerequisites at a glance:
 
 Release output is a single executable (`target\release\PikoViewer.exe` on Windows, `target/release/PikoViewer` on macOS/Linux). FFmpeg is runtime-only and optional.
 
+### Publishing Downloads
+
+Web pages are maintained in the `apps.mibcxb.org` project; this repository only uploads release binaries and notices:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\deploy-download.ps1
+```
+
+The script uploads the release executable, `THIRD_PARTY_NOTICES.md`, `THIRD_PARTY_LICENSES.txt`, `LICENSE` and `NOTICE` to `/opt/winapp-updater/build/public/PikoViewer/download/` (`https://apps.mibcxb.org/PikoViewer/download/`). Pass `-PortableZipPath` to upload a portable archive too, or `-DryRun` to print sizes and SHA-256 without uploading. It never uploads HTML pages.
+
 ### Video Support
 
 Put `ffmpeg` / `ffprobe` (`ffmpeg.exe` / `ffprobe.exe` on Windows) on `PATH`, or set `FFMPEG_DIR` to a folder containing `bin/ffmpeg[.exe]` and `bin/ffprobe[.exe]`. Without FFmpeg, image/archive features are unaffected and the video area reports that FFmpeg is unavailable. With FFmpeg but no audio output device, video still plays silently.
@@ -166,8 +176,7 @@ assets/
   branding/      PikoViewer logo source, PNG exports, ICO, preview sheet
 locales/         Built-in UI locale data (en.json)
 docs/            Cross-platform notes and historical design notes
-scripts/         third-party notice generator
-site/            static homepage source (deployed at apps.mibcxb.org/PikoViewer/)
+scripts/         notice/font tools and download deployment script
 ```
 
 ## Known Limitations

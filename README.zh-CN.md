@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://apps.mibcxb.org/PikoViewer/">主页</a> · <a href="https://github.com/mibcxb/PikoViewer">GitHub</a> · <a href="https://github.com/mibcxb/PikoViewer/releases">发布版</a>
+  <a href="https://apps.mibcxb.org/PikoViewer/">主页</a> · <a href="https://apps.mibcxb.org/">应用站</a> · <a href="https://apps.mibcxb.org/donate/">支持项目</a> · <a href="https://github.com/mibcxb/PikoViewer">GitHub</a> · <a href="https://github.com/mibcxb/PikoViewer/releases">发布版</a>
 </p>
 
 <p align="center">基于 Rust + egui 的极简跨平台图片浏览器：支持本地目录、压缩包与 SMB/Samba 共享浏览，在专注的深色画布中查看图片、GIF 与视频。</p>
@@ -111,6 +111,16 @@ cargo run --release -- --debug "D:/Pictures"
 
 发布产物为单个可执行文件（Windows `target\release\PikoViewer.exe`，macOS/Linux `target/release/PikoViewer`）。FFmpeg 仅在运行视频/音频时可选使用。
 
+### 发布下载文件
+
+网页统一放在 `apps.mibcxb.org` 项目维护；本仓库只负责上传发布程序和许可/声明文件：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\deploy-download.ps1
+```
+
+脚本会把发布可执行文件、`THIRD_PARTY_NOTICES.md`、`THIRD_PARTY_LICENSES.txt`、`LICENSE` 与 `NOTICE` 上传到 `/opt/winapp-updater/build/public/PikoViewer/download/`（线上路径 `https://apps.mibcxb.org/PikoViewer/download/`）。可传 `-PortableZipPath` 同时上传便携压缩包，或传 `-DryRun` 只打印文件大小与 SHA-256 而不上传。脚本不会上传 HTML 页面。
+
 ### 视频支持
 
 将 `ffmpeg` / `ffprobe`（Windows 为 `ffmpeg.exe` / `ffprobe.exe`）放入 `PATH`，或设置环境变量 `FFMPEG_DIR` 指向包含 `bin/ffmpeg[.exe]` 与 `bin/ffprobe[.exe]` 的目录。没有 FFmpeg 时图片与压缩包功能不受影响，视频区域会提示不可用；有 FFmpeg 但无可用音频输出设备时视频仍可静音播放。
@@ -166,8 +176,7 @@ assets/
   branding/      PikoViewer logo 源文件、PNG 导出、ICO 与预览图
 locales/         内置界面语言数据（en.json）
 docs/            跨平台说明与历史设计文档
-scripts/         三方许可声明生成脚本
-site/            静态主页源文件（部署于 apps.mibcxb.org/PikoViewer/）
+scripts/         许可/字体工具与下载文件部署脚本
 ```
 
 ## 已知限制
