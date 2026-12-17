@@ -25,7 +25,10 @@ pub(crate) mod dark {
     pub(crate) const CANVAS: Color32 = Color32::from_rgb(0x0B, 0x0C, 0x0E);
     pub(crate) const PANEL: Color32 = Color32::from_rgb(0x15, 0x17, 0x1A);
     pub(crate) const PANEL_2: Color32 = Color32::from_rgb(0x1D, 0x20, 0x24);
+    pub(crate) const HOVER: Color32 = Color32::from_rgb(0x22, 0x27, 0x2E);
     pub(crate) const BORDER: Color32 = Color32::from_rgb(0x2A, 0x2E, 0x34);
+    pub(crate) const BORDER_STRONG: Color32 = Color32::from_rgb(0x3A, 0x40, 0x48);
+    pub(crate) const SELECTION_BG: Color32 = Color32::from_rgb(0x1E, 0x3A, 0x5F);
     pub(crate) const TEXT: Color32 = Color32::from_rgb(0xED, 0xEE, 0xF0);
     pub(crate) const TEXT_2: Color32 = Color32::from_rgb(0x9A, 0xA1, 0xAA);
     pub(crate) const TEXT_MUTED: Color32 = Color32::from_rgb(0x7D, 0x84, 0x8D);
@@ -73,16 +76,16 @@ const DARK_PALETTE: Palette = Palette {
     bg: dark::CANVAS,
     surface: dark::PANEL,
     surface_2: egui::Color32::from_rgb(0x11, 0x13, 0x16),
-    hover: egui::Color32::from_rgb(0x22, 0x27, 0x2E),
+    hover: dark::HOVER,
     border: dark::BORDER,
-    border_strong: egui::Color32::from_rgb(0x3A, 0x40, 0x48),
+    border_strong: dark::BORDER_STRONG,
     text: dark::TEXT,
     text_2: dark::TEXT_2,
     text_muted: dark::TEXT_MUTED,
     accent: dark::ACCENT,
     accent_text: dark::ACCENT_TEXT,
     accent_hover: egui::Color32::from_rgb(0x38, 0x9B, 0xFF),
-    selection_bg: egui::Color32::from_rgb(0x1E, 0x3A, 0x5F),
+    selection_bg: dark::SELECTION_BG,
     danger: egui::Color32::from_rgb(0xF8, 0x71, 0x71),
 };
 

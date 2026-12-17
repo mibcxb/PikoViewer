@@ -1884,6 +1884,7 @@ fn main() -> eframe::Result {
     let mut smoke_single = false;
     let mut smoke_archive = false;
     let mut smoke_select_first = false;
+    let mut smoke_info = false;
     let mut smoke_settings = false;
     let mut smoke_settings_smb = false;
     let mut smoke_help = false;
@@ -1933,6 +1934,7 @@ fn main() -> eframe::Result {
             "--smoke-single" => smoke_single = true,
             "--smoke-archive" => smoke_archive = true,
             "--smoke-select-first" => smoke_select_first = true,
+            "--smoke-info" => smoke_info = true,
             "--smoke-settings" => smoke_settings = true,
             "--smoke-settings-smb" => {
                 smoke_settings = true;
@@ -2023,6 +2025,7 @@ fn main() -> eframe::Result {
                 app.show_settings = smoke_settings;
                 app.show_help = smoke_help;
                 app.show_about = smoke_about;
+                app.show_info = smoke_info;
                 app.smoke = Some(Smoke {
                     path,
                     scale: smoke_scale,

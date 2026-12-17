@@ -9,9 +9,87 @@ use crate::media::video::{VideoCmd, VideoEvent, VideoUiState, format_ts};
 use crate::media::{is_gif, is_media_ext, is_video_ext};
 use crate::model::Work;
 use crate::tile::{TileEvent, ViewerImage, tile_bounds, tile_count, tile_offset};
-use crate::ui::tokens::{dark, pal};
+use crate::ui::tokens::dark;
 use eframe::egui;
 use egui::{Align2, Color32, FontId, Sense, TextureOptions, Vec2};
+
+const STRIP_HEIGHT: f32 = 108.0;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ViewerToolbarLayout {
+    compact: bool,
+    show_dimensions: bool,
+    max_filename_width: f32,
+}
+
+fn viewer_toolbar_layout(available_width: f32) -> ViewerToolbarLayout {
+    let compact = available_width < 760.0;
+    let show_dimensions = available_width >= 620.0;
+    let max_filename_width = if compact {
+        (available_width - 460.0 - if show_dimensions { 70.0 } else { 0.0 }).clamp(56.0, 200.0)
+    } else {
+        (available_width - 720.0).clamp(80.0, 280.0)
+    };
+    ViewerToolbarLayout {
+        compact,
+        show_dimensions,
+        max_filename_width,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct VideoControlsLayout {
+    play_w: f32,
+    time_w: f32,
+    mute_w: f32,
+    volume_w: f32,
+    timeline_w: f32,
+}
+
+fn video_controls_layout(row_width: f32, scale: f32, gap: f32) -> VideoControlsLayout {
+    let play_w = 56.0 * scale;
+    let time_w = 84.0 * scale;
+    let mute_w = 62.0 * scale;
+    let volume_w = 68.0 * scale;
+    let fixed = play_w + time_w + mute_w + volume_w + gap * 4.0;
+    let timeline_w = (row_width - fixed).max(40.0);
+    VideoControlsLayout {
+        play_w,
+        time_w,
+        mute_w,
+        volume_w,
+        timeline_w,
+    }
+}
+
+fn apply_dark_visuals(ui: &mut egui::Ui) {
+    let v = ui.visuals_mut();
+    *v = egui::Visuals::dark();
+    v.window_fill = dark::PANEL;
+    v.panel_fill = dark::PANEL;
+    v.faint_bg_color = dark::PANEL_2;
+    v.extreme_bg_color = dark::CANVAS;
+    v.selection.bg_fill = dark::SELECTION_BG;
+    v.selection.stroke = egui::Stroke::new(1.0, Color32::WHITE);
+    v.hyperlink_color = dark::ACCENT_TEXT;
+    v.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, dark::TEXT_2);
+    v.widgets.inactive.weak_bg_fill = dark::PANEL_2;
+    v.widgets.inactive.bg_fill = dark::PANEL_2;
+    v.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, dark::TEXT);
+    v.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, dark::BORDER);
+    v.widgets.hovered.weak_bg_fill = dark::HOVER;
+    v.widgets.hovered.bg_fill = dark::HOVER;
+    v.widgets.hovered.fg_stroke = egui::Stroke::new(1.0, Color32::WHITE);
+    v.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, dark::BORDER_STRONG);
+    v.widgets.active.weak_bg_fill = dark::SELECTION_BG;
+    v.widgets.active.bg_fill = dark::SELECTION_BG;
+    v.widgets.active.fg_stroke = egui::Stroke::new(1.0, Color32::WHITE);
+    v.widgets.active.bg_stroke = egui::Stroke::new(1.0, dark::ACCENT);
+    v.widgets.open.weak_bg_fill = dark::PANEL_2;
+    v.widgets.open.bg_fill = dark::PANEL_2;
+    v.widgets.open.fg_stroke = egui::Stroke::new(1.0, dark::TEXT);
+    v.widgets.open.bg_stroke = egui::Stroke::new(1.0, dark::BORDER_STRONG);
+}
 
 struct SingleViewTiles<'a> {
     path: &'a Path,
@@ -332,7 +410,7 @@ impl ImageBrowser {
             });
             return;
         }
-        let (tex_id, next_delay, n, frame_size) = {
+        let (tex_id, next_delay, _n, frame_size) = {
             let anim = self.gif.as_mut().unwrap();
             let now = Instant::now();
             let dt = now.duration_since(anim.last_tick);
@@ -379,26 +457,6 @@ impl ImageBrowser {
             next_delay.clamp(Duration::from_millis(30), Duration::from_secs(1)),
         );
         let (w, h) = (frame_size.x as usize, frame_size.y as usize);
-        egui::Panel::bottom("gif_status")
-            .frame(
-                egui::Frame::default()
-                    .fill(dark::PANEL)
-                    .inner_margin(egui::Margin::symmetric(12, 5)),
-            )
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(
-                        egui::RichText::new(crate::i18n::tf(
-                            "GIF {} 帧 · 缩放 {:.0}%",
-                            &[
-                                &n.to_string(),
-                                &format!("{:.0}", (self.last_fit * self.zoom * 100.0).max(1.0)),
-                            ],
-                        ))
-                        .color(dark::TEXT_2),
-                    );
-                });
-            });
         let avail = ui.available_rect_before_wrap();
         let resp = ui.allocate_rect(avail, Sense::click_and_drag());
         ui.painter_at(avail).rect_filled(avail, 0.0, dark::CANVAS);
@@ -512,104 +570,121 @@ impl ImageBrowser {
                         )
                     };
                     let mut slider_val = self.video_scrub.unwrap_or(pos);
-                    let row_w = ui.available_width();
-                    let time_w = 80.0;
-                    let mute_w = 68.0;
-                    let vol_w = 70.0;
-                    let slider_w = (row_w - 56.0 - time_w - mute_w - vol_w - 40.0).max(40.0);
-                    ui.horizontal(|ui| {
-                        let btn = ui.add_sized(
-                            [56.0, 24.0],
-                            egui::Button::new(if playing {
-                                crate::i18n::t("暂停")
-                            } else {
-                                crate::i18n::t("播放")
-                            }),
-                        );
-                        if btn.clicked() {
-                            let v = self.video.as_mut().unwrap();
-                            v.playing = !v.playing;
-                            let _ = self.video_cmd_tx.send(if v.playing {
-                                VideoCmd::Play
-                            } else {
-                                VideoCmd::Pause
-                            });
-                            ui.ctx().request_repaint();
-                        }
-                        let time = format!("{} / {}", format_ts(pos), format_ts(dur));
-                        let (rect, _) =
-                            ui.allocate_exact_size(Vec2::new(slider_w, 24.0), Sense::hover());
-                        let resp = ui
-                            .scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
-                                ui.spacing_mut().slider_width = slider_w;
-                                ui.visuals_mut().widgets.inactive.bg_fill =
-                                    crate::ui::tokens::pal().border_strong;
-                                ui.add(
-                                    egui::Slider::new(&mut slider_val, 0.0..=dur)
-                                        .show_value(false)
-                                        .custom_formatter(|x, _| format_ts(x))
-                                        .custom_parser(|s| s.parse().ok()),
-                                )
-                            })
-                            .inner;
-                        if resp.dragged() {
-                            self.video_scrub = Some(slider_val);
-                        } else if resp.drag_stopped() {
-                            self.video_scrub = None;
-                            let _ = self.video_cmd_tx.send(VideoCmd::Seek(slider_val));
-                            if let Some(v) = &mut self.video {
-                                v.pos_ms = slider_val;
+                    let metrics = video_controls_layout(
+                        ui.available_width(),
+                        crate::ui::tokens::font_scale(),
+                        ui.spacing().item_spacing.x,
+                    );
+                    let time = format!("{} / {}", format_ts(pos), format_ts(dur));
+                    ui.scope(|ui| {
+                        apply_dark_visuals(ui);
+                        ui.horizontal(|ui| {
+                            if Self::dark_button_sized(
+                                ui,
+                                if playing {
+                                    crate::i18n::t("暂停")
+                                } else {
+                                    crate::i18n::t("播放")
+                                },
+                                crate::i18n::t("播放 / 暂停"),
+                                false,
+                                Vec2::new(metrics.play_w, 28.0),
+                            )
+                            .clicked()
+                            {
+                                let v = self.video.as_mut().unwrap();
+                                v.playing = !v.playing;
+                                let _ = self.video_cmd_tx.send(if v.playing {
+                                    VideoCmd::Play
+                                } else {
+                                    VideoCmd::Pause
+                                });
+                                ui.ctx().request_repaint();
                             }
-                            ui.ctx().request_repaint();
-                        }
-                        if ui
-                            .add_sized(
-                                [mute_w, 24.0],
-                                egui::Button::new(if muted {
+                            ui.allocate_ui_with_layout(
+                                Vec2::new(metrics.time_w, 28.0),
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(time)
+                                                .size(crate::ui::tokens::font_px(11.5))
+                                                .color(dark::TEXT_2),
+                                        )
+                                        .truncate(),
+                                    );
+                                },
+                            );
+                            let (rect, _) = ui.allocate_exact_size(
+                                Vec2::new(metrics.timeline_w, 28.0),
+                                Sense::hover(),
+                            );
+                            let resp = ui
+                                .scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+                                    apply_dark_visuals(ui);
+                                    ui.spacing_mut().slider_width = metrics.timeline_w;
+                                    ui.add(
+                                        egui::Slider::new(&mut slider_val, 0.0..=dur)
+                                            .show_value(false)
+                                            .custom_formatter(|x, _| format_ts(x))
+                                            .custom_parser(|s| s.parse().ok()),
+                                    )
+                                })
+                                .inner;
+                            if resp.dragged() {
+                                self.video_scrub = Some(slider_val);
+                            } else if resp.drag_stopped() {
+                                self.video_scrub = None;
+                                let _ = self.video_cmd_tx.send(VideoCmd::Seek(slider_val));
+                                if let Some(v) = &mut self.video {
+                                    v.pos_ms = slider_val;
+                                }
+                                ui.ctx().request_repaint();
+                            }
+                            if Self::dark_button_sized(
+                                ui,
+                                if muted {
                                     crate::i18n::t("取消静音")
                                 } else {
                                     crate::i18n::t("静音")
-                                }),
+                                },
+                                crate::i18n::t("静音"),
+                                muted,
+                                Vec2::new(metrics.mute_w, 28.0),
                             )
                             .clicked()
-                        {
-                            let new_muted = {
-                                let v = self.video.as_mut().unwrap();
-                                v.muted = !v.muted;
-                                v.muted
-                            };
-                            let _ = self.video_cmd_tx.send(VideoCmd::SetMuted(new_muted));
-                            self.settings.video_muted = new_muted;
-                            self.settings_dirty = true;
-                        }
-                        let (vol_rect, _) =
-                            ui.allocate_exact_size(Vec2::new(vol_w, 24.0), Sense::hover());
-                        let vol_resp = ui
-                            .scope_builder(egui::UiBuilder::new().max_rect(vol_rect), |ui| {
-                                ui.spacing_mut().slider_width = vol_w;
-                                ui.visuals_mut().widgets.inactive.bg_fill =
-                                    crate::ui::tokens::pal().border_strong;
-                                ui.add(egui::Slider::new(&mut volume, 0.0..=1.0).show_value(false))
-                            })
-                            .inner;
-                        if vol_resp.changed() {
-                            if let Some(v) = &mut self.video {
-                                v.volume = volume;
+                            {
+                                let new_muted = {
+                                    let v = self.video.as_mut().unwrap();
+                                    v.muted = !v.muted;
+                                    v.muted
+                                };
+                                let _ = self.video_cmd_tx.send(VideoCmd::SetMuted(new_muted));
+                                self.settings.video_muted = new_muted;
+                                self.settings_dirty = true;
                             }
-                            let _ = self.video_cmd_tx.send(VideoCmd::SetVolume(volume));
-                            self.settings.video_volume = volume;
-                            self.settings_dirty = true;
-                        }
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.set_width(time_w);
-                            ui.add(
-                                egui::Label::new(
-                                    egui::RichText::new(time)
-                                        .size(crate::ui::tokens::font_px(11.0))
-                                        .color(Color32::from_gray(110)),
-                                )
-                                .truncate(),
+                            let (vol_rect, _) = ui.allocate_exact_size(
+                                Vec2::new(metrics.volume_w, 28.0),
+                                Sense::hover(),
                             );
+                            let vol_resp = ui
+                                .scope_builder(egui::UiBuilder::new().max_rect(vol_rect), |ui| {
+                                    apply_dark_visuals(ui);
+                                    ui.spacing_mut().slider_width = metrics.volume_w;
+                                    ui.add(
+                                        egui::Slider::new(&mut volume, 0.0..=1.0).show_value(false),
+                                    )
+                                })
+                                .inner
+                                .on_hover_text(crate::i18n::t("音量"));
+                            if vol_resp.changed() {
+                                if let Some(v) = &mut self.video {
+                                    v.volume = volume;
+                                }
+                                let _ = self.video_cmd_tx.send(VideoCmd::SetVolume(volume));
+                                self.settings.video_volume = volume;
+                                self.settings_dirty = true;
+                            }
                         });
                     });
                 });
@@ -657,24 +732,102 @@ impl ImageBrowser {
         ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
     }
 
+    pub(crate) fn dark_button_sized(
+        ui: &mut egui::Ui,
+        text: impl Into<String>,
+        tip: impl Into<String>,
+        active: bool,
+        min_size: Vec2,
+    ) -> egui::Response {
+        let text = text.into();
+        let tip = tip.into();
+        let resp = ui
+            .scope(|ui| {
+                apply_dark_visuals(ui);
+                let mut button = egui::Button::new(
+                    egui::RichText::new(text)
+                        .color(if active { Color32::WHITE } else { dark::TEXT })
+                        .size(crate::ui::tokens::font_px(12.0)),
+                )
+                .min_size(min_size)
+                .corner_radius(8);
+                if active {
+                    button = button
+                        .fill(dark::SELECTION_BG)
+                        .stroke(egui::Stroke::new(1.0, dark::ACCENT));
+                }
+                ui.add(button)
+            })
+            .inner;
+        if resp.has_focus() {
+            ui.painter().rect_stroke(
+                resp.rect.expand(1.5),
+                9.0,
+                egui::Stroke::new(1.5, dark::ACCENT_TEXT),
+                egui::StrokeKind::Outside,
+            );
+        }
+        resp.on_hover_text(tip)
+    }
+
     pub(crate) fn dark_button(
         ui: &mut egui::Ui,
         text: impl Into<String>,
         tip: impl Into<String>,
     ) -> egui::Response {
-        let text = text.into();
-        let tip = tip.into();
-        ui.add(
-            egui::Button::new(
-                egui::RichText::new(text)
-                    .color(dark::TEXT)
-                    .size(crate::ui::tokens::font_px(12.0)),
-            )
-            .fill(dark::PANEL_2)
-            .stroke(egui::Stroke::new(1.0, dark::BORDER))
-            .corner_radius(8),
-        )
-        .on_hover_text(tip)
+        Self::dark_button_sized(ui, text, tip, false, Vec2::new(0.0, 28.0))
+    }
+
+    pub(crate) fn dark_toggle_button(
+        ui: &mut egui::Ui,
+        text: impl Into<String>,
+        tip: impl Into<String>,
+        active: bool,
+    ) -> egui::Response {
+        Self::dark_button_sized(ui, text, tip, active, Vec2::new(0.0, 28.0))
+    }
+
+    fn viewer_secondary_actions(&mut self, ui: &mut egui::Ui, slideshow: bool) {
+        if ui
+            .button(crate::i18n::t("旋转"))
+            .on_hover_text(crate::i18n::t("顺时针旋转 (R)"))
+            .clicked()
+        {
+            self.rotation = (self.rotation + 1) % 4;
+            ui.close();
+        }
+        if ui
+            .button(crate::i18n::t("翻转"))
+            .on_hover_text(crate::i18n::t("水平翻转 (H)"))
+            .clicked()
+        {
+            self.flip_h = !self.flip_h;
+            ui.close();
+        }
+        if ui
+            .button(if slideshow {
+                crate::i18n::t("暂停")
+            } else {
+                crate::i18n::t("幻灯片")
+            })
+            .on_hover_text(crate::i18n::t("幻灯片 (空格)"))
+            .clicked()
+        {
+            self.slideshow_last = if slideshow {
+                None
+            } else {
+                Some(Instant::now())
+            };
+            ui.close();
+        }
+        if ui
+            .selectable_label(self.show_info, crate::i18n::t("信息"))
+            .on_hover_text(crate::i18n::t("EXIF / 文件信息 (I)"))
+            .clicked()
+        {
+            self.show_info = !self.show_info;
+            ui.close();
+        }
     }
 
     pub(crate) fn viewer_controls(&mut self, ui: &mut egui::Ui) {
@@ -711,98 +864,183 @@ impl ImageBrowser {
             .to_string();
         let slideshow = self.slideshow_last.is_some();
         let zoom_pct = self.last_fit * self.zoom;
-        ui.horizontal(|ui| {
-            if Self::dark_button(ui, crate::i18n::t("返回"), crate::i18n::t("返回图库 (Esc)"))
-                .clicked()
-            {
-                self.close_viewer(&ctx);
-            }
-            ui.separator();
-            if Self::dark_button(ui, "<", crate::i18n::t("上一张 (←)")).clicked() {
-                self.next_image(-1);
-            }
-            if Self::dark_button(ui, ">", crate::i18n::t("下一张 (→)")).clicked() {
-                self.next_image(1);
-            }
-            ui.add(
-                egui::Label::new(
-                    egui::RichText::new(fname)
-                        .color(dark::TEXT)
-                        .size(crate::ui::tokens::font_px(14.0))
-                        .strong(),
+        let gif_frames = if is_gif(&path) {
+            self.gif.as_ref().map(|g| g.frames.len()).filter(|n| *n > 0)
+        } else {
+            None
+        };
+        let font_scale = crate::ui::tokens::font_scale();
+        let layout = viewer_toolbar_layout(ui.available_width() / font_scale);
+        let filename_width = layout.max_filename_width * font_scale;
+        ui.scope(|ui| {
+            apply_dark_visuals(ui);
+            ui.horizontal(|ui| {
+                if Self::dark_button(ui, crate::i18n::t("返回"), crate::i18n::t("返回图库 (Esc)"))
+                    .clicked()
+                {
+                    self.close_viewer(&ctx);
+                }
+                ui.separator();
+                if Self::dark_button(ui, "<", crate::i18n::t("上一张 (←)")).clicked() {
+                    self.next_image(-1);
+                }
+                if Self::dark_button(ui, ">", crate::i18n::t("下一张 (→)")).clicked() {
+                    self.next_image(1);
+                }
+                let shown =
+                    crate::elide_text(&fname, filename_width, crate::ui::tokens::font_px(14.0));
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(shown)
+                            .color(dark::TEXT)
+                            .size(crate::ui::tokens::font_px(14.0))
+                            .strong(),
+                    )
+                    .truncate(),
                 )
-                .truncate(),
-            );
-            ui.label(
-                egui::RichText::new(format!("{} / {}", idx + 1, total))
-                    .color(dark::TEXT_2)
-                    .size(crate::ui::tokens::font_px(12.0)),
-            );
-            if w > 0 && h > 0 {
+                .on_hover_text(fname.clone());
                 ui.label(
-                    egui::RichText::new(format!("{} × {}", w, h))
+                    egui::RichText::new(format!("{} / {}", idx + 1, total))
                         .color(dark::TEXT_2)
                         .size(crate::ui::tokens::font_px(12.0)),
                 );
-            }
-            ui.separator();
-            if Self::dark_button(ui, "−", crate::i18n::t("缩小 (-)")).clicked() {
-                self.zoom /= 1.25;
-            }
-            ui.label(
-                egui::RichText::new(format!("{:.0}%", zoom_pct * 100.0))
-                    .color(dark::TEXT)
-                    .size(crate::ui::tokens::font_px(12.0)),
-            );
-            if Self::dark_button(ui, "+", crate::i18n::t("放大 (+)")).clicked() {
-                self.zoom *= 1.25;
-            }
-            if Self::dark_button(ui, crate::i18n::t("适应"), crate::i18n::t("适应窗口 (0)"))
-                .clicked()
-            {
-                self.zoom = 1.0;
-                self.pan = Vec2::ZERO;
-            }
-            if Self::dark_button(ui, "1:1", crate::i18n::t("原始像素 (1)")).clicked() {
-                self.zoom = 1.0 / self.last_fit.max(0.001);
-                self.pan = Vec2::ZERO;
-            }
-            if Self::dark_button(ui, crate::i18n::t("旋转"), crate::i18n::t("顺时针旋转 (R)"))
-                .clicked()
-            {
-                self.rotation = (self.rotation + 1) % 4;
-            }
-            if Self::dark_button(ui, crate::i18n::t("翻转"), crate::i18n::t("水平翻转 (H)"))
-                .clicked()
-            {
-                self.flip_h = !self.flip_h;
-            }
-            if Self::dark_button(
-                ui,
-                if slideshow {
-                    crate::i18n::t("暂停")
-                } else {
-                    crate::i18n::t("幻灯片")
-                },
-                crate::i18n::t("幻灯片 (空格)"),
-            )
-            .clicked()
-            {
-                self.slideshow_last = if slideshow {
-                    None
-                } else {
-                    Some(Instant::now())
-                };
-            }
-            if Self::dark_button(
-                ui,
-                crate::i18n::t("信息"),
-                crate::i18n::t("EXIF / 文件信息 (I)"),
-            )
-            .clicked()
-            {
-                self.show_info = !self.show_info;
-            }
+                if layout.show_dimensions {
+                    if w > 0 && h > 0 {
+                        ui.label(
+                            egui::RichText::new(format!("{} × {}", w, h))
+                                .color(dark::TEXT_2)
+                                .size(crate::ui::tokens::font_px(12.0)),
+                        );
+                    }
+                    if let Some(n) = gif_frames {
+                        ui.label(
+                            egui::RichText::new(crate::i18n::tf("GIF {} 帧", &[&n.to_string()]))
+                                .color(dark::TEXT_2)
+                                .size(crate::ui::tokens::font_px(12.0)),
+                        );
+                    }
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if layout.compact {
+                        let menu_resp = ui
+                            .scope(|ui| {
+                                apply_dark_visuals(ui);
+                                ui.menu_button(
+                                    egui::RichText::new(crate::i18n::t("更多…"))
+                                        .color(dark::TEXT)
+                                        .size(crate::ui::tokens::font_px(12.0)),
+                                    |ui| {
+                                        self.viewer_secondary_actions(ui, slideshow);
+                                    },
+                                )
+                                .response
+                            })
+                            .inner;
+                        menu_resp.on_hover_text(crate::i18n::t("更多选项"));
+                        if Self::dark_button(ui, "1:1", crate::i18n::t("原始像素 (1)")).clicked()
+                        {
+                            self.zoom = 1.0 / self.last_fit.max(0.001);
+                            self.pan = Vec2::ZERO;
+                        }
+                        if Self::dark_button(
+                            ui,
+                            crate::i18n::t("适应"),
+                            crate::i18n::t("适应窗口 (0)"),
+                        )
+                        .clicked()
+                        {
+                            self.zoom = 1.0;
+                            self.pan = Vec2::ZERO;
+                        }
+                        if Self::dark_button(ui, "+", crate::i18n::t("放大 (+)")).clicked() {
+                            self.zoom *= 1.25;
+                        }
+                        ui.label(
+                            egui::RichText::new(format!("{:.0}%", zoom_pct * 100.0))
+                                .color(dark::TEXT)
+                                .size(crate::ui::tokens::font_px(12.0)),
+                        );
+                        if Self::dark_button(ui, "−", crate::i18n::t("缩小 (-)")).clicked() {
+                            self.zoom /= 1.25;
+                        }
+                        ui.separator();
+                    } else {
+                        if Self::dark_toggle_button(
+                            ui,
+                            crate::i18n::t("信息"),
+                            crate::i18n::t("EXIF / 文件信息 (I)"),
+                            self.show_info,
+                        )
+                        .clicked()
+                        {
+                            self.show_info = !self.show_info;
+                        }
+                        if Self::dark_toggle_button(
+                            ui,
+                            if slideshow {
+                                crate::i18n::t("暂停")
+                            } else {
+                                crate::i18n::t("幻灯片")
+                            },
+                            crate::i18n::t("幻灯片 (空格)"),
+                            slideshow,
+                        )
+                        .clicked()
+                        {
+                            self.slideshow_last = if slideshow {
+                                None
+                            } else {
+                                Some(Instant::now())
+                            };
+                        }
+                        if Self::dark_button(
+                            ui,
+                            crate::i18n::t("翻转"),
+                            crate::i18n::t("水平翻转 (H)"),
+                        )
+                        .clicked()
+                        {
+                            self.flip_h = !self.flip_h;
+                        }
+                        if Self::dark_button(
+                            ui,
+                            crate::i18n::t("旋转"),
+                            crate::i18n::t("顺时针旋转 (R)"),
+                        )
+                        .clicked()
+                        {
+                            self.rotation = (self.rotation + 1) % 4;
+                        }
+                        if Self::dark_button(ui, "1:1", crate::i18n::t("原始像素 (1)")).clicked()
+                        {
+                            self.zoom = 1.0 / self.last_fit.max(0.001);
+                            self.pan = Vec2::ZERO;
+                        }
+                        if Self::dark_button(
+                            ui,
+                            crate::i18n::t("适应"),
+                            crate::i18n::t("适应窗口 (0)"),
+                        )
+                        .clicked()
+                        {
+                            self.zoom = 1.0;
+                            self.pan = Vec2::ZERO;
+                        }
+                        if Self::dark_button(ui, "+", crate::i18n::t("放大 (+)")).clicked() {
+                            self.zoom *= 1.25;
+                        }
+                        ui.label(
+                            egui::RichText::new(format!("{:.0}%", zoom_pct * 100.0))
+                                .color(dark::TEXT)
+                                .size(crate::ui::tokens::font_px(12.0)),
+                        );
+                        if Self::dark_button(ui, "−", crate::i18n::t("缩小 (-)")).clicked() {
+                            self.zoom /= 1.25;
+                        }
+                        ui.separator();
+                    }
+                });
+            });
         });
     }
 
@@ -812,7 +1050,12 @@ impl ImageBrowser {
         let size = meta_info.size;
         let exif_text = meta_info.exif;
         let extra_hint = meta_info.hint;
-        let top = 132.0;
+        let top = if self.settings.filmstrip {
+            STRIP_HEIGHT + 16.0
+        } else {
+            16.0
+        };
+        let max_w = (ctx.content_rect().width() - 40.0).min(320.0);
         egui::Area::new(egui::Id::unique("viewer_info"))
             .anchor(Align2::LEFT_TOP, egui::vec2(20.0, top))
             .order(egui::Order::Foreground)
@@ -823,6 +1066,8 @@ impl ImageBrowser {
                     .corner_radius(12)
                     .inner_margin(egui::Margin::symmetric(14, 10))
                     .show(ui, |ui| {
+                        ui.set_max_width(max_w);
+                        ui.spacing_mut().item_spacing.y = 4.0;
                         ui.label(
                             egui::RichText::new(
                                 path.file_name()
@@ -833,22 +1078,22 @@ impl ImageBrowser {
                             .color(dark::TEXT)
                             .strong(),
                         );
+                        let mut summary: Vec<String> = Vec::new();
                         if let Some((w, h)) = meta {
-                            ui.label(
-                                egui::RichText::new(format!("{} × {} px", w, h))
-                                    .color(dark::TEXT_2)
-                                    .size(crate::ui::tokens::font_px(12.0)),
-                            );
+                            summary.push(format!("{} × {} px", w, h));
                         }
                         if let Some(sz) = size {
+                            summary.push(format!("{:.1} KB", sz as f64 / 1024.0));
+                        }
+                        if !summary.is_empty() {
                             ui.label(
-                                egui::RichText::new(format!("{:.1} KB", sz as f64 / 1024.0))
+                                egui::RichText::new(summary.join("  ·  "))
                                     .color(dark::TEXT_2)
                                     .size(crate::ui::tokens::font_px(12.0)),
                             );
                         }
                         if let Some(exif) = exif_text {
-                            ui.add_space(6.0);
+                            ui.add_space(4.0);
                             ui.label(
                                 egui::RichText::new(exif)
                                     .color(dark::TEXT_2)
@@ -856,7 +1101,7 @@ impl ImageBrowser {
                             );
                         }
                         if let Some(hint) = extra_hint {
-                            ui.add_space(6.0);
+                            ui.add_space(4.0);
                             ui.label(
                                 egui::RichText::new(hint)
                                     .color(dark::TEXT_2)
@@ -868,17 +1113,23 @@ impl ImageBrowser {
     }
 
     pub(crate) fn single_view(&mut self, ui: &mut egui::Ui, path: &Path) {
+        let ctx = ui.ctx().clone();
         if is_video_ext(path) {
             self.play_video(ui, path);
+            if self.show_info {
+                self.viewer_info(&ctx, path);
+            }
             return;
         }
         if is_gif(path) {
             self.play_gif(ui, path);
+            if self.show_info {
+                self.viewer_info(&ctx, path);
+            }
             return;
         }
         self.ensure_full_requested(ui, path);
 
-        let ctx = ui.ctx().clone();
         let avail = ui.available_rect_before_wrap();
         let resp = ui.allocate_rect(avail, Sense::click_and_drag());
         let painter = ui.painter_at(avail);
@@ -1188,7 +1439,7 @@ impl ImageBrowser {
     pub(crate) fn detail_strip(&mut self, ui: &mut egui::Ui) {
         let files = self.media_files();
         egui::Panel::top("strip")
-            .exact_size(116.0)
+            .exact_size(STRIP_HEIGHT)
             .frame(egui::Frame::default().fill(dark::PANEL))
             .show(ui, |ui| {
                 ui.add_space(6.0);
@@ -1225,13 +1476,22 @@ impl ImageBrowser {
                             Vec2::new(cell_w - 6.0, cell_h),
                         );
                         let is_cur = self.view_image.as_ref() == Some(f);
-                        let resp = ui.interact(
-                            rect,
-                            ui.scope_id().with(("strip_item", i)),
-                            Sense::click(),
-                        );
+                        let fname = f
+                            .file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .to_string();
+                        let resp = ui
+                            .interact(rect, ui.scope_id().with(("strip_item", i)), Sense::click())
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .on_hover_text(fname.clone());
                         let painter = ui.painter();
-                        painter.rect_filled(rect, 6.0, dark::PANEL_2);
+                        let fill = if resp.hovered() && !is_cur {
+                            dark::HOVER
+                        } else {
+                            dark::PANEL_2
+                        };
+                        painter.rect_filled(rect, 6.0, fill);
                         let img_rect = egui::Rect::from_min_size(
                             rect.min + egui::vec2(4.0, 4.0),
                             Vec2::new(rect.width() - 8.0, 68.0),
@@ -1263,28 +1523,23 @@ impl ImageBrowser {
                                 dark::TEXT_MUTED,
                             );
                         }
-                        let fname = f
-                            .file_name()
-                            .unwrap_or_default()
-                            .to_string_lossy()
-                            .to_string();
-                        let short: String = if fname.chars().count() > 14 {
-                            format!("{}...", fname.chars().take(11).collect::<String>())
-                        } else {
-                            fname
-                        };
+                        let short = crate::elide_text(
+                            &fname,
+                            rect.width() - 2.0,
+                            crate::ui::tokens::font_px(10.0),
+                        );
                         painter.text(
                             egui::pos2(rect.center().x, rect.bottom() - 5.0),
                             Align2::CENTER_BOTTOM,
                             short,
                             FontId::proportional(crate::ui::tokens::font_px(10.0)),
-                            dark::TEXT_2,
+                            if is_cur { dark::TEXT } else { dark::TEXT_2 },
                         );
                         if is_cur {
                             painter.rect_stroke(
                                 rect,
                                 6.0,
-                                egui::Stroke::new(2.0, pal().accent),
+                                egui::Stroke::new(2.0, dark::ACCENT),
                                 egui::StrokeKind::Inside,
                             );
                         }
@@ -1295,5 +1550,44 @@ impl ImageBrowser {
                 });
                 ui.add_space(6.0);
             });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn viewer_toolbar_layout_collapses_secondary_and_dims_when_narrow() {
+        let wide = viewer_toolbar_layout(1200.0);
+        assert!(!wide.compact);
+        assert!(wide.show_dimensions);
+        assert!(wide.max_filename_width >= 200.0 && wide.max_filename_width <= 280.0);
+
+        let mid = viewer_toolbar_layout(700.0);
+        assert!(mid.compact);
+        assert!(mid.show_dimensions);
+        assert!(mid.max_filename_width >= 56.0 && mid.max_filename_width <= 200.0);
+
+        let narrow = viewer_toolbar_layout(560.0);
+        assert!(narrow.compact);
+        assert!(!narrow.show_dimensions);
+        assert!(narrow.max_filename_width >= 56.0 && narrow.max_filename_width <= 200.0);
+    }
+
+    #[test]
+    fn video_controls_fit_narrow_rows() {
+        let layout = video_controls_layout(600.0, 1.1, 8.0);
+        assert!(layout.timeline_w >= 40.0);
+        let total = layout.play_w
+            + layout.time_w
+            + layout.mute_w
+            + layout.volume_w
+            + layout.timeline_w
+            + 8.0 * 4.0;
+        assert!(total <= 600.0 + 0.01);
+
+        let tight = video_controls_layout(360.0, 1.1, 8.0);
+        assert_eq!(tight.timeline_w, 40.0);
     }
 }
