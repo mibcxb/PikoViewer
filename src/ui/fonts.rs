@@ -1,7 +1,8 @@
 //! UI font loading, custom font discovery and fallback chain registration.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use egui::{FontData, FontDefinitions, FontFamily};
 
@@ -15,9 +16,18 @@ const SYSTEM_FONT_KEY: &str = "cjk";
 const CUSTOM_FONT_KEY: &str = "custom_ui";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct FontFileMarker {
+    len: u64,
+    modified: Option<SystemTime>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum FontWarning {
     SystemMissing,
-    CustomLoadFailed(String),
+    CustomLoadFailed {
+        name: String,
+        marker: Option<FontFileMarker>,
+    },
 }
 
 pub(crate) fn fonts_dir() -> PathBuf {
@@ -31,7 +41,7 @@ pub(crate) fn is_valid_font_file_name(name: &str) -> bool {
         || name.contains("..")
         || name
             .chars()
-            .any(|c| matches!(c, '/' | '\\' | '\0') || c.is_control())
+            .any(|c| matches!(c, '/' | '\\' | '\0' | ':') || c.is_control())
     {
         return false;
     }
@@ -46,6 +56,34 @@ pub(crate) fn normalize_ui_font_pref(pref: UiFontPref) -> UiFontPref {
         UiFontPref::Custom(name) if !is_valid_font_file_name(&name) => UiFontPref::Bundled,
         other => other,
     }
+}
+
+fn custom_font_marker_in(dir: &Path, name: &str) -> Option<FontFileMarker> {
+    if !is_valid_font_file_name(name) {
+        return None;
+    }
+    let meta = fs::metadata(dir.join(name)).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    Some(FontFileMarker {
+        len: meta.len(),
+        modified: meta.modified().ok(),
+    })
+}
+
+fn should_retry_custom_font_in(dir: &Path, warning: Option<&FontWarning>) -> bool {
+    match warning {
+        Some(FontWarning::CustomLoadFailed { name, marker }) => {
+            let current = custom_font_marker_in(dir, name);
+            current.is_some() && current.as_ref() != marker.as_ref()
+        }
+        _ => false,
+    }
+}
+
+pub(crate) fn should_retry_custom_font(warning: Option<&FontWarning>) -> bool {
+    should_retry_custom_font_in(&fonts_dir(), warning)
 }
 
 pub(crate) fn list_custom_fonts() -> Vec<String> {
@@ -192,7 +230,10 @@ pub(crate) fn install_fonts(ctx: &egui::Context, pref: &UiFontPref) -> Option<Fo
                     .insert(CUSTOM_FONT_KEY.into(), FontData::from_owned(bytes).into());
                 custom_loaded = true;
             } else {
-                warning = Some(FontWarning::CustomLoadFailed(name.clone()));
+                warning = Some(FontWarning::CustomLoadFailed {
+                    name: name.clone(),
+                    marker: custom_font_marker_in(&fonts_dir(), name),
+                });
             }
         }
     }
@@ -255,6 +296,7 @@ mod tests {
         assert!(!is_valid_font_file_name("../evil.ttf"));
         assert!(!is_valid_font_file_name("dir/font.ttf"));
         assert!(!is_valid_font_file_name("C:\\Windows\\font.ttf"));
+        assert!(!is_valid_font_file_name("C:evil.ttf"));
         assert!(!is_valid_font_file_name("font.ttc"));
         assert!(!is_valid_font_file_name("font.woff2"));
     }
@@ -284,10 +326,53 @@ mod tests {
         );
         assert_eq!(
             warning,
-            Some(FontWarning::CustomLoadFailed(
-                "definitely-missing-piko-font.ttf".into()
-            ))
+            Some(FontWarning::CustomLoadFailed {
+                name: "definitely-missing-piko-font.ttf".into(),
+                marker: None,
+            })
         );
+    }
+
+    #[test]
+    fn restored_custom_font_triggers_retry_but_unchanged_corrupt_file_does_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = "restored.ttf";
+        let missing_warning = FontWarning::CustomLoadFailed {
+            name: name.into(),
+            marker: None,
+        };
+        assert!(!should_retry_custom_font_in(
+            dir.path(),
+            Some(&missing_warning)
+        ));
+
+        let path = dir.path().join(name);
+        std::fs::write(&path, b"not a font").unwrap();
+        assert!(should_retry_custom_font_in(
+            dir.path(),
+            Some(&missing_warning)
+        ));
+
+        let marker = custom_font_marker_in(dir.path(), name);
+        assert!(marker.is_some());
+        let corrupt_warning = FontWarning::CustomLoadFailed {
+            name: name.into(),
+            marker: marker.clone(),
+        };
+        assert!(!should_retry_custom_font_in(
+            dir.path(),
+            Some(&corrupt_warning)
+        ));
+
+        std::fs::write(&path, b"not a font but changed length").unwrap();
+        assert!(should_retry_custom_font_in(
+            dir.path(),
+            Some(&corrupt_warning)
+        ));
+        assert!(!should_retry_custom_font_in(
+            dir.path(),
+            Some(&FontWarning::SystemMissing)
+        ));
     }
 
     #[test]

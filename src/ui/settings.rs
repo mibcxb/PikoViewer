@@ -272,6 +272,11 @@ impl ImageBrowser {
 
                 label(ui, crate::i18n::t("界面字体"));
                 ui.vertical(|ui| {
+                    if crate::ui::fonts::should_retry_custom_font(self.font_warning.as_ref()) {
+                        self.font_warning =
+                            crate::ui::fonts::install_fonts(ui.ctx(), &self.settings.ui_font);
+                        ui.ctx().request_repaint();
+                    }
                     let custom_fonts = crate::ui::fonts::list_custom_fonts();
                     let mut next = self.settings.ui_font.clone();
                     egui::ComboBox::from_id_salt("settings_ui_font")
@@ -326,7 +331,7 @@ impl ImageBrowser {
                             crate::ui::fonts::FontWarning::SystemMissing => {
                                 crate::i18n::t("未找到系统字体，已使用内置字体")
                             }
-                            crate::ui::fonts::FontWarning::CustomLoadFailed(name) => {
+                            crate::ui::fonts::FontWarning::CustomLoadFailed { name, .. } => {
                                 crate::i18n::tf("无法加载字体 {}，已使用内置字体", &[name])
                             }
                         };
@@ -335,6 +340,13 @@ impl ImageBrowser {
                                 .size(crate::ui::tokens::font_px(12.0))
                                 .color(pal().danger),
                         );
+                    }
+                    if matches!(
+                        self.font_warning,
+                        Some(crate::ui::fonts::FontWarning::CustomLoadFailed { .. })
+                    ) {
+                        ui.ctx()
+                            .request_repaint_after(std::time::Duration::from_secs(1));
                     }
                 });
                 ui.end_row();
