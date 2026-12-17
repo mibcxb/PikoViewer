@@ -79,13 +79,16 @@
 
 ## 构建与运行
 
-前置条件：Rust **1.95+**（edition 2024）以及 [docs/CROSS_PLATFORM.md](docs/CROSS_PLATFORM.md) 中列出的平台依赖。FFmpeg 为可选依赖，只有视频/音频需要。
+前置条件：Rust **1.95+**（edition 2024；实测 1.97.1–1.100.1）以及 [docs/CROSS_PLATFORM.md](docs/CROSS_PLATFORM.md) 中列出的平台依赖。FFmpeg 为可选依赖，只有视频/音频需要；各平台详细编译、冒烟和排错说明见 [docs/CROSS_PLATFORM.md §3](docs/CROSS_PLATFORM.md)。
 
 ```bash
-# 开发构建
-cargo build
+# 安装 Rust stable（如尚未安装；Windows 可运行 rustup-init.exe）
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+source "$HOME/.cargo/env"
+rustup component add rustfmt clippy
 
-# 发布构建（LTO）
+# 开发构建 / 发布构建（LTO）
+cargo build
 cargo build --release
 
 # 运行，指定起始目录
@@ -94,6 +97,14 @@ cargo run --release -- "D:/Pictures"
 # 启用调试日志（Windows 下为 %TEMP%/PikoViewer_debug.log）
 cargo run --release -- --debug "D:/Pictures"
 ```
+
+各平台前置条件速览：
+
+- **Windows（MSVC，已验证）**：安装 Visual Studio Build Tools 的“使用 C++ 的桌面开发”（提供 MSVC 链接器与 Windows SDK）；`rustup default stable-x86_64-pc-windows-msvc`；产物 `target\release\PikoViewer.exe`。
+- **macOS（Apple Silicon 已验证）**：`xcode-select --install`；若 `coreaudio-sys` 找不到 libclang，执行 `brew install llvm` 并设置 `LIBCLANG_PATH="$(brew --prefix llvm)/lib"`；产物 `target/release/PikoViewer`。
+- **Linux（Ubuntu 24.04 x86_64 已验证）**：`sudo apt-get install -y build-essential pkg-config libasound2-dev libx11-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev libfontconfig1-dev fontconfig fonts-noto-cjk`；产物 `target/release/PikoViewer`。Fedora / Arch 命令及无头 Xvfb 冒烟步骤见 [docs/CROSS_PLATFORM.md](docs/CROSS_PLATFORM.md)。
+
+发布产物为单个可执行文件（Windows `target\release\PikoViewer.exe`，macOS/Linux `target/release/PikoViewer`）。FFmpeg 仅在运行视频/音频时可选使用。
 
 ### 视频支持
 

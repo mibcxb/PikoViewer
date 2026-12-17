@@ -79,13 +79,16 @@ Missing entries fall back to `base` (default `en`), then to the Chinese source s
 
 ## Build & Run
 
-Prerequisites: Rust **1.95+** (edition 2024) and the platform dependencies listed in [docs/CROSS_PLATFORM.md](docs/CROSS_PLATFORM.md). FFmpeg is optional and only needed for video/audio.
+Prerequisites: Rust **1.95+** (edition 2024; verified with Rust 1.97.1–1.100.1) and the platform dependencies listed in [docs/CROSS_PLATFORM.md](docs/CROSS_PLATFORM.md). FFmpeg is optional and only needed for video/audio. Detailed per-platform build, smoke and troubleshooting steps are in [docs/CROSS_PLATFORM.md §3](docs/CROSS_PLATFORM.md).
 
 ```bash
-# Debug build
-cargo build
+# Install Rust stable (if needed; Windows use rustup-init.exe)
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+source "$HOME/.cargo/env"
+rustup component add rustfmt clippy
 
-# Release build (LTO)
+# Debug build / release build (LTO)
+cargo build
 cargo build --release
 
 # Run with a starting folder
@@ -94,6 +97,14 @@ cargo run --release -- "D:/Pictures"
 # Enable debug logging (%TEMP%/PikoViewer_debug.log on Windows)
 cargo run --release -- --debug "D:/Pictures"
 ```
+
+Platform prerequisites at a glance:
+
+- **Windows (MSVC, verified)**: Visual Studio Build Tools with "Desktop development with C++" (MSVC linker + Windows SDK); `rustup default stable-x86_64-pc-windows-msvc`; output `target\release\PikoViewer.exe`.
+- **macOS (Apple Silicon verified)**: `xcode-select --install`; if `coreaudio-sys` cannot find libclang, `brew install llvm` and set `LIBCLANG_PATH="$(brew --prefix llvm)/lib"`; output `target/release/PikoViewer`.
+- **Linux (Ubuntu 24.04 x86_64 verified)**: `sudo apt-get install -y build-essential pkg-config libasound2-dev libx11-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev libfontconfig1-dev fontconfig fonts-noto-cjk`; output `target/release/PikoViewer`. Fedora/Arch commands and headless Xvfb smoke instructions are in [docs/CROSS_PLATFORM.md](docs/CROSS_PLATFORM.md).
+
+Release output is a single executable (`target\release\PikoViewer.exe` on Windows, `target/release/PikoViewer` on macOS/Linux). FFmpeg is runtime-only and optional.
 
 ### Video Support
 

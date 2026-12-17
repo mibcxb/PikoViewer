@@ -32,55 +32,167 @@
 - **多语言**：内置简体中文与 English；自定义语言包放在 `<数据目录>/lang/*.json`（便携模式对应 `<exe>/data/lang/`）。egui 对 RTL 文本支持有限。
 - **SMB/Samba**：使用纯 Rust `smb2` + `tokio`，无系统 SMB 库/FFI 依赖，三平台一致；支持多条共享/子目录路径，每条作为目录树根节点；需要目标主机 TCP 445（或主机字段显式指定端口）可达。SMB 远程视频播放需系统 FFmpeg，并将视频下载到应用缓存目录（Windows `%LOCALAPPDATA%` 不在使用，统一为 `%APPDATA%\PikoViewer` 缓存；macOS `~/Library/Caches/PikoViewer`；Linux `$XDG_CACHE_HOME/PikoViewer`）。已保存 SMB 密码通过 `keyring` 存入系统凭据库（Windows Credential Manager / macOS Keychain / Linux Secret Service），`settings.json` 不保存明文密码；Linux 无 Secret Service 守护进程时保存密码会失败并给出提示。
 
-## 3. 各平台构建依赖
+## 3. 各平台编译说明
 
-### Windows（已验证）
-- Rust stable / MSVC 工具链，Visual Studio C++ Build Tools（`rusqlite` bundled 和若干 C 依赖需要）
-- FFmpeg 可选：放进 PATH，或设置 `FFMPEG_DIR`，或放到 `C:\ffmpeg\...\bin`
+### 3.1 通用准备
 
-### macOS（Apple Silicon 已实机验证，2026-12-17）
+- **Rust**：安装 Rust stable（推荐使用 [rustup](https://rustup.rs/)）。项目 `Cargo.toml` 要求 `rust-version = 1.95`（edition 2024），macOS/Linux/Windows 实机验证使用 Rust 1.97.1–1.100.1。
+- **开发检查组件**（可选）：`rustup component add rustfmt clippy`。
+- **C 编译器**：`rusqlite` 使用 bundled SQLite，需要目标平台的 C 编译器；归档（tar/zip/7z 压缩）、SMB、凭据库等其余依赖为纯 Rust 或系统 API，无需额外的 cmake/nasm。
+- **FFmpeg（可选）**：只有视频/音频播放和视频缩略图需要；不安装不影响图片、GIF、压缩包和 SMB 图片浏览。
+- **当前不提供 .app / 安装包**：三平台都直接生成单个可执行文件，可配合 `portable.flag` 便携运行。
+
+常用命令（必须先完成下方对应平台的前置依赖）：
+
 ```bash
-xcode-select --install          # clang / SDK / 系统框架
+# 安装 Rust（如尚未安装；Windows 可使用 rustup-init.exe）
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+source "$HOME/.cargo/env"
+
+# 开发构建 / 发布构建（LTO）
+cargo build
 cargo build --release
+
+# 运行（目录参数可省略）
+cargo run --release -- "/path/to/Pictures"
+
+# 质量检查（开发环境执行）
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
 ```
-- 实测环境：macOS 27.2.1 arm64、Xcode 自带 Apple clang 21、Rust stable 1.100.1；`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`（85 passed，Windows 另有 3 个 Windows 专属测试）、`cargo build --release` 及 `scripts/smoke_screenshots.py` 四个 GUI 冒烟场景（2444×1316）全部通过。
-- `cpal` 的 `coreaudio-sys` 构建时需要 libclang；若报找不到 libclang：
+
+发布产物路径：
+
+| 平台 | 产物 | 已验证大小（参考） |
+|---|---|---:|
+| Windows | `target\release\PikoViewer.exe` | ~18.5 MB |
+| macOS | `target/release/PikoViewer` | ~14 MB (arm64) |
+| Linux | `target/release/PikoViewer` | ~26 MB (x86_64) |
+
+> 交叉编译不推荐：Linux 需要 ALSA/X11/Wayland/OpenGL 开发库，macOS 需要 Xcode SDK/CoreAudio，Windows 需要 MSVC；请直接在目标系统（或三平台 CI）上构建。Windows 上交叉 `cargo check --target x86_64-unknown-linux-gnu` 会因缺少 Linux sysroot 的 ALSA pkg-config 而失败，这是环境限制。
+
+### 3.2 Windows（MSVC，已验证）
+
+前置条件：
+
+- Windows 10/11 x64。
+- **Visual Studio Build Tools**（安装“使用 C++ 的桌面开发”工作负载），提供 MSVC `link.exe`、Windows SDK 和 C 编译器；仅安装 Rust 而不安装它会在链接阶段报 `link.exe not found`。
+- Rust MSVC 工具链（rustup 默认即可）：
+
+```powershell
+rustup default stable-x86_64-pc-windows-msvc
+rustup component add rustfmt clippy
+cargo build --release
+.\target\release\PikoViewer.exe "D:\Pictures"
+```
+
+说明：
+
+- Windows 不需要 `pkg-config`、ALSA、X11 等依赖；`build.rs` 使用 `winresource` 嵌入 exe 图标。
+- 可选 FFmpeg：下载官方 Windows 构建，把 `ffmpeg.exe` / `ffprobe.exe` 放入 `PATH`，或设置 `FFMPEG_DIR` 指向含 `bin\ffmpeg.exe` 的目录。
+- 长路径 I/O 已通过 `io_path` 自动转换为 `\\?\` 形式。
+- 未签名新 exe 可能触发 SmartScreen；这属于 Windows 对未签名程序的正常提示。
+
+### 3.3 macOS（Apple Silicon 已实机验证，2026-12-17）
+
+前置条件：
+
+- macOS，安装 Xcode Command Line Tools（或完整 Xcode）：
+  ```bash
+  xcode-select --install
+  ```
+- 通过 rustup 安装 Rust stable：
+  ```bash
+  curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+  source "$HOME/.cargo/env"
+  rustup component add rustfmt clippy
+  ```
+- 构建与运行：
+  ```bash
+  cargo build --release
+  ./target/release/PikoViewer "$HOME/Pictures"
+  ```
+
+说明：
+
+- `cpal` 的 `coreaudio-sys` 构建时通过 bindgen 使用 libclang；若报找不到 libclang：
   ```bash
   brew install llvm
   export LIBCLANG_PATH="$(brew --prefix llvm)/lib"
   ```
-- FFmpeg 可选：`brew install ffmpeg`
-- 中文字体：系统自带 PingFang / Hiragino；无需额外安装
+- 可选 FFmpeg：`brew install ffmpeg`；或放入 `PATH` / 设置 `FFMPEG_DIR`。
+- 中文字体：系统自带 PingFang / Hiragino，无需额外安装。
+- 实测环境：macOS 27.2.1 arm64、Xcode 自带 Apple clang 21、Rust stable 1.100.1；`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`（85 passed）、`cargo build --release` 及 `scripts/smoke_screenshots.py` 四个 GUI 冒烟场景（2444×1316）全部通过。
+- 目前仅 Apple Silicon 实机验证；Intel Mac 理论可构建但尚未验证。
 
-### Ubuntu / Debian（Ubuntu 24.04 x86_64 已实机验证，2026-12-17）
+### 3.4 Linux（Ubuntu 24.04 x86_64 已实机验证，2026-12-17）
+
+#### Ubuntu / Debian
+
 ```bash
 sudo apt-get update
 sudo apt-get install -y \
   build-essential pkg-config \
   libasound2-dev \
   libx11-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev \
-  ffmpeg fontconfig fonts-noto-cjk
-cargo build --release
-```
-- 实测环境：Ubuntu 24.04.3 LTS x86_64、Rust stable 1.100.1；`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`（85 passed）、`cargo build --release`（约 26MB）全部通过；无头环境下使用 `Xvfb` + `LIBGL_ALWAYS_SOFTWARE=1` 运行 `scripts/smoke_screenshots.py`，四个 GUI 冒烟场景（1280×820）通过。
-- 无头冒烟需额外运行库：`xvfb`、`libgl1-mesa-dri`、`libegl1`、`libxcursor1`、`libxrandr2`、`libxi6`、`libxinerama1`、`libxkbcommon-x11-0`、`libxrender1`、`libxfixes3`。
-- `libasound2-dev`：`cpal` 的 ALSA 后端
-- `libx11-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev`：eframe/glutin 的 X11/Wayland/OpenGL 构建依赖
-- `fonts-noto-cjk`：中文界面字体；如果缺失，应用会尝试 `fc-match`，仍找不到时中文会显示为方块（日志会记录 `fonts: no CJK font found`）
-- FFmpeg 可选（视频播放/音频需要）：`ffmpeg`
+  libfontconfig1-dev fontconfig fonts-noto-cjk
+# 可选（视频/音频）：
+# sudo apt-get install -y ffmpeg
 
-### Fedora
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+source "$HOME/.cargo/env"
+rustup component add rustfmt clippy
+
+cargo build --release
+./target/release/PikoViewer "$HOME/Pictures"
+```
+
+各依赖作用：
+
+- `build-essential pkg-config`：C 编译器/链接器（bundled SQLite）及 pkg-config 探测。
+- `libasound2-dev`：`cpal` 的 ALSA 音频后端。
+- `libx11-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev`：eframe/winit/glutin 的 X11、Wayland 与 OpenGL 构建依赖。
+- `libfontconfig1-dev fontconfig`：字体配置/中文字体查找；`fonts-noto-cjk` 提供 CJK 字体，缺失时中文可能显示为方块（debug 日志会记录 `fonts: no CJK font found`）。
+- 可选 `ffmpeg`：视频/音频播放。
+- SMB 密码保存依赖桌面 Secret Service（GNOME Keyring / KWallet）；纯服务器/无桌面会话下保存 SMB 密码会失败并给出提示。
+
+**无头环境运行 GUI 冒烟**（CI 或服务器无显示器）：
+
 ```bash
-sudo dnf install -y gcc pkgconf-pkg-config alsa-lib-devel \
+sudo apt-get install -y \
+  xvfb libgl1-mesa-dri libegl1 \
+  libxcursor1 libxrandr2 libxi6 libxinerama1 \
+  libxkbcommon-x11-0 libxrender1 libxfixes3
+Xvfb :99 -screen 0 1280x820x24 >/tmp/xvfb.log 2>&1 &
+XVFB_PID=$!
+sleep 2
+DISPLAY=:99 LIBGL_ALWAYS_SOFTWARE=1 \
+  python3 scripts/smoke_screenshots.py \
+  --exe target/release/PikoViewer --out-dir /tmp/piko-smoke
+kill "$XVFB_PID"
+```
+
+实测环境：Ubuntu 24.04.3 LTS x86_64、Rust stable 1.100.1；`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`（85 passed）、`cargo build --release`（约 26MB）全部通过；无头 Xvfb + `LIBGL_ALWAYS_SOFTWARE=1` 下四个 GUI 冒烟场景（1280×820）通过。
+
+#### Fedora
+
+```bash
+sudo dnf install -y \
+  gcc gcc-c++ make pkgconf-pkg-config alsa-lib-devel \
   libX11-devel libxkbcommon-devel wayland-devel mesa-libGL-devel \
-  ffmpeg google-noto-sans-cjk-fonts fontconfig
+  fontconfig-devel google-noto-sans-cjk-fonts
+# 可选：sudo dnf install -y ffmpeg
 cargo build --release
 ```
 
-### Arch
+#### Arch Linux
+
 ```bash
-sudo pacman -S --needed base-devel pkgconf alsa-lib libx11 libxkbcommon \
-  wayland mesa ffmpeg noto-fonts-cjk fontconfig
+sudo pacman -S --needed \
+  base-devel pkgconf alsa-lib libx11 libxkbcommon \
+  wayland mesa fontconfig noto-fonts-cjk
+# 可选：sudo pacman -S --needed ffmpeg
 cargo build --release
 ```
 
@@ -98,15 +210,23 @@ cargo build --release
 ## 5. 验证命令
 
 ```bash
-# 依赖是否能针对目标平台解析（本机已验证 linux/mac 目标解析通过）
+# 依赖是否能针对目标平台解析
 cargo tree --target x86_64-unknown-linux-gnu -e normal --depth 1
 cargo tree --target aarch64-apple-darwin -e normal --depth 1
 
-# 在各自平台执行
+# 在各自平台执行（Windows/macOS/Linux）
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
 cargo build --release
+
+# GUI 截图冒烟（桌面环境；Linux 无头环境见 3.4 Xvfb 命令）
+python3 scripts/smoke_screenshots.py --exe target/release/PikoViewer
+# Windows:
+# python scripts\smoke_screenshots.py --exe target\release\PikoViewer.exe
 ```
 
-> 交叉编译 `cargo check --target x86_64-unknown-linux-gnu` 在 Windows 主机上会停在 `alsa-sys` 的 pkg-config（缺少 Linux sysroot 的 ALSA 库），这是交叉环境限制；在 Linux 本机或 CI 安装 `libasound2-dev` 即可。
+- 测试数量随平台条件编译略有差异：Windows 为 **88 passed**，macOS / Linux 为 **85 passed**（3 个 Windows 专属路径/长路径测试不在 Unix 上运行）。
+- 当前 CI（`.github/workflows/ci.yml`）在 Windows / macOS / Ubuntu 上执行 fmt、clippy、test、release build；Linux job 额外生成 LLVM `lcov.info` 覆盖率报告并上传 artifact。
+- `scripts/generate_third_party_notices.py` 可在依赖变化后重新生成三方声明；`scripts/smoke_screenshots.py` 可生成临时图片和 `.tar.gz` 归档并校验四张 PNG 截图。
+- 各平台真实桌面环境下的剪贴板、壁纸、输入法、系统凭据库弹窗以及真实 SMB/NAS 连接仍需在对应环境手动验证；CI 不覆盖这些 GUI/网络交互。
