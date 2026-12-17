@@ -107,7 +107,7 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-The repository includes a Windows / macOS / Ubuntu GitHub Actions CI matrix (`.github/workflows/ci.yml`); the Linux job also generates an LLVM coverage report. Windows has been built and smoke-tested locally; macOS/Linux still need real-machine or CI runtime verification.
+The repository includes a Windows / macOS / Ubuntu GitHub Actions CI matrix (`.github/workflows/ci.yml`); the Linux job also generates an LLVM coverage report. Windows and macOS (Apple Silicon) have been built, tested and screenshot-smoke verified on real hardware; Linux still needs real-machine or CI runtime verification.
 
 ### Smoke Screenshot Mode (Developer)
 
@@ -160,7 +160,7 @@ scripts/         third-party notice generator
 - 7z solid blocks cache only the most recently decoded entry; other entries re-decode from the block start.
 - HEIC / AVIF / RAW are not supported yet.
 - SMB remote archives/recursive search/auto-watching are not implemented; remote video requires downloading to cache first. On Linux without a Secret Service daemon (e.g. minimal window managers), saving SMB passwords is unavailable.
-- Built-in UI translations cover Simplified Chinese and English; other languages require custom language packs, and right-to-left text is not fully supported. macOS/Linux runtime verification is still pending.
+- Built-in UI translations cover Simplified Chinese and English; other languages require custom language packs, and right-to-left text is not fully supported. Linux runtime verification is still pending; macOS arm64 has been smoke-tested on real hardware.
 - Windows may show SmartScreen warnings for newly built unsigned executables.
 
 ## Debugging

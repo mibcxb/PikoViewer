@@ -24,7 +24,7 @@ PikoViewer（微图）是一个基于 **Rust + egui/eframe** 开发的极简跨�
 - 视频/音频：FFmpeg 视频帧 + cpal PCM 音频输出、暂停/Seek/静音/音量、音频时钟驱动视频节奏；大图 tiling（概览 + 1024px 瓦片 LRU）。
 - SMB/Samba：设置页独立“SMB / Samba 共享”区域，支持添加多个路径（主机、共享、可选子目录），后台连接不阻塞 UI，已连接/已保存路径管理（连接、断开、删除；密码经 `secrets`/`keyring` 存入系统凭据库，settings.json 仅保存 `password_saved` 标记，旧明文密码启动时自动迁移，删除路径同步删除凭据）；每条路径作为独立目录树根节点与“此电脑”并列显示，未连接根节点点击触发自动连接并导航，目录懒加载；远程图片支持缩略图、预览、全图/分块查看、GIF、信息/EXIF、复制图片/路径；远程视频按需下载到缓存目录后播放；元数据与文件字节有内存缓存和并发下载去重。
 - 格式：JPG/PNG/APNG(首帧)/GIF/BMP/WebP(含动图提示)/TIFF(多页提示)/ICO/SVG/zip/7z/tar/tar.gz/tar.bz2/tar.xz/嵌套压缩包/FFmpeg 视频；压缩包内 GIF 可播放，包内视频暂不支持。
-- 跨平台：代码与依赖（含纯 Rust smb2 与纯 Rust tar 家族解码）已按 Windows/macOS/Linux 整理，Windows 实机验证；macOS/Linux 需真实机器或 CI 验证（见 `docs/CROSS_PLATFORM.md`）。
+- 跨平台：代码与依赖（含纯 Rust smb2 与纯 Rust tar 家族解码）已按 Windows/macOS/Linux 整理；Windows 与 macOS（Apple Silicon）已实机验证（构建、clippy、测试、release 冒烟截图），Linux 需真实机器或 CI 验证（见 `docs/CROSS_PLATFORM.md`）。
 - 已知限制：Windows 长路径已统一清理；归档虚拟路径仍以 `PathBuf` 为载体，但内部使用 NUL 分隔符（展示为 `archive!/inner`），不会与真实文件名或包内条目中的 `!/` 混淆；压缩 tar 不支持随机访问，列目录/读取需从头流式扫描；SMB 暂不支持直接浏览远程压缩包，远程目录暂不支持递归搜索与 mtime 自动监听，远程视频需完整下载到缓存后播放；内置界面翻译仅简体中文/English，其他语言需自定义语言包，RTL 排版支持不完整；HEIC/AVIF/RAW、包内视频、音频不可用设备提示、T22 拖出/文件关联/安装包仍待做。
 
 ---

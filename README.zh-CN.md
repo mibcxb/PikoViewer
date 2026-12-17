@@ -107,7 +107,7 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-仓库包含 Windows / macOS / Ubuntu 三平台 GitHub Actions CI 矩阵（`.github/workflows/ci.yml`）；Linux job 还会生成 LLVM 覆盖率报告。Windows 已在本机构建并做冒烟验证；macOS/Linux 仍需真实机器或 CI 运行验证。
+仓库包含 Windows / macOS / Ubuntu 三平台 GitHub Actions CI 矩阵（`.github/workflows/ci.yml`）；Linux job 还会生成 LLVM 覆盖率报告。Windows 与 macOS（Apple Silicon）已在真实机器完成构建、测试与截图冒烟验证；Linux 仍需真实机器或 CI 运行验证。
 
 ### 截图冒烟（开发用）
 
@@ -160,7 +160,7 @@ scripts/         三方许可声明生成脚本
 - 7z 固实块目前仅缓存最近解码的一个条目，其他条目仍从块首解压。
 - 暂不支持 HEIC / AVIF / RAW。
 - SMB 暂不支持远程压缩包、远程递归搜索/自动监听；远程视频需先下载到缓存再播放。Linux 缺少 Secret Service 守护进程（如部分精简窗口管理器）时无法保存 SMB 密码。
-- 内置界面翻译覆盖简体中文与英文，其他语言需通过自定义语言包扩展；从右到左（RTL）排版支持不完整。macOS/Linux 运行时验证仍待完成。
+- 内置界面翻译覆盖简体中文与英文，其他语言需通过自定义语言包扩展；从右到左（RTL）排版支持不完整。Linux 运行时验证仍待完成；macOS arm64 已在真实机器完成冒烟验证。
 - Windows 可能对新编译的未签名可执行文件弹出 SmartScreen 提示。
 
 ## 调试

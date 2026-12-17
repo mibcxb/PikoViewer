@@ -1,8 +1,8 @@
 # 跨平台（Windows / macOS / Linux）说明
 
-> 更新时间：2026-12-15  
+> 更新时间：2026-12-17  
 > 结论：**可以跨平台运行**，核心依赖（egui/eframe glow、image、rusqlite bundled、resvg、Encoding_rs、cpal、trash、arboard、opener）都支持三大桌面平台。  
-> 当前状态：**Windows 已构建运行验证**；macOS/Linux 已完成代码审计、依赖解析和修复，需要在对应系统或 CI 上做一次真实构建与运行验证。
+> 当前状态：**Windows 与 macOS（Apple Silicon，macOS 27.2.1）已实机构建、测试、clippy 与截图冒烟验证**；Linux 已完成代码审计、依赖解析和修复，需要在对应系统或 CI 上做一次真实构建与运行验证。
 
 ## 1. 已修复的跨平台阻塞项
 
@@ -38,11 +38,12 @@
 - Rust stable / MSVC 工具链，Visual Studio C++ Build Tools（`rusqlite` bundled 和若干 C 依赖需要）
 - FFmpeg 可选：放进 PATH，或设置 `FFMPEG_DIR`，或放到 `C:\ffmpeg\...\bin`
 
-### macOS
+### macOS（Apple Silicon 已实机验证，2026-12-17）
 ```bash
 xcode-select --install          # clang / SDK / 系统框架
 cargo build --release
 ```
+- 实测环境：macOS 27.2.1 arm64、Xcode 自带 Apple clang 21、Rust stable 1.100.1；`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`（85 passed，Windows 另有 3 个 Windows 专属测试）、`cargo build --release` 及 `scripts/smoke_screenshots.py` 四个 GUI 冒烟场景（2444×1316）全部通过。
 - `cpal` 的 `coreaudio-sys` 构建时需要 libclang；若报找不到 libclang：
   ```bash
   brew install llvm
