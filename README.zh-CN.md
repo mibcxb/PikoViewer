@@ -28,7 +28,7 @@
 - 本地磁盘目录树 + 快速访问（图片 / 桌面 / 下载 / 主目录），目录树异步懒加载，树下预览面板。
 - 异步扫描；名称自然排序 / 降序 / 类型 / 大小 / 时间排序，文件夹优先；递归搜索防抖与取消。
 - 网格尺寸三档（小 / 中 / 大）、多选（Ctrl / Shift / Ctrl+A）、右键菜单、拖入文件/文件夹、隐藏不支持文件计数并可一键显示。
-- 浅色 / 深色 / 跟随系统主题；内置 Sarasa Gothic SC 字体让中英文更清晰，界面字号可调（85%–150%，默认 110%）；配置与 SQLite 缩略图缓存按平台规范存放。
+- 浅色 / 深色 / 跟随系统主题；内置 Sarasa Gothic SC 子集（OFL 1.1）让中英文更清晰，界面字号可调（85%–150%，默认 110%）；配置与 SQLite 缩略图缓存按平台规范存放。
 
 ### 查看器
 
@@ -187,13 +187,19 @@ PikoViewer 采用 **Apache License 2.0** 开源（见 [LICENSE](LICENSE) 与 [NO
 
 - `THIRD_PARTY_NOTICES.md` 覆盖 `Cargo.lock` 解析出的全部 **542** 个三方包（包括构建、开发及跨平台依赖），列出声明的许可与 PikoViewer 选择的许可。
 - 对于提供多个许可选项（`OR`）的 crate，PikoViewer 选择宽松许可（MIT / Apache-2.0 / BSD / BSL / ISC / Zlib / bzip2-1.0.6），不选择 GPL/LGPL 选项。
-- 内嵌的 `epaint_default_fonts` 字体保留 OFL-1.1 与 Ubuntu Font Licence 声明；内置的 Sarasa Gothic SC Regular 字体按 SIL Open Font License 1.1 分发。其他额外 notice 文件（如 `cfg_aliases`、`crossbeam-channel`、`normpath`）均包含在许可文本汇总中。
+- 内嵌的 `epaint_default_fonts` 字体保留 OFL-1.1 与 Ubuntu Font Licence 声明；内置界面字体是 Sarasa Gothic SC Regular 的 OFL-1.1 子集（内部改名为 `PikoViewer UI`，覆盖 GB2312 与当前界面文案，生僻字回退系统 CJK 字体）。其他额外 notice 文件（如 `cfg_aliases`、`crossbeam-channel`、`normpath`）均包含在许可文本汇总中。
 - **FFmpeg / ffprobe** 是可选外部程序，不随应用打包也不链接进二进制，由用户按自身许可单独安装。
 - SQLite（通过 `rusqlite` / `libsqlite3-sys` 的 bundled 特性）属于公有领域，Rust 绑定为 MIT 许可。
 - 更新依赖后可用以下命令重新生成声明：
 
 ```bash
 python scripts/generate_third_party_notices.py
+```
+
+重新生成内置 Sarasa 子集字体（需要 `fonttools`）：
+
+```bash
+python scripts/subset_sarasa_font.py assets/fonts/SarasaGothicSC-Regular.ttf assets/fonts/SarasaGothicSC-Regular-Subset.ttf
 ```
 
 发布二进制版本时，请随可执行文件一并附带 `LICENSE`、`NOTICE`、`THIRD_PARTY_NOTICES.md` 与 `THIRD_PARTY_LICENSES.txt`。

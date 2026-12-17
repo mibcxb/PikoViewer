@@ -215,7 +215,7 @@ CREATE TABLE IF NOT EXISTS thumb_cache (
 - 深色看图界面：深色画布、浮动控制条、虚拟化胶片条、失焦/加载/失败占位与 Toast。
 - 设计 token 集中在 `src/ui/tokens.rs`(颜色/间距/圆角/字阶),对比度单测覆盖正文与次要文本。
 - 图标:启动时用 `resvg` 将 SVG 栅格化为 80px 纹理(工具栏显示 20px),避免小尺寸模糊。
-- CJK 字体:内嵌 Sarasa Gothic SC Regular 作为首选 Proportional 字体(编译期 `include_bytes!`),系统字体(Windows msyh/simhei、macOS PingFang、Linux Noto/WQY 等)作为后备并由 `ab_glyph` 校验可用性;字号通过 `font_scale`(85%–150%,默认 110%)缩放,可在设置页实时调节并持久化。
+- CJK 字体:内嵌 Sarasa Gothic SC Regular 的 OFL-1.1 子集(`PikoViewer UI`,编译期 `include_bytes!`,覆盖 GB2312 与当前界面文案)作为首选 Proportional 字体,生僻字与缺字回退到系统字体(Windows msyh/simhei、macOS PingFang、Linux Noto/WQY 等,由 `ab_glyph` 校验可用性);字号通过 `font_scale`(85%–150%,默认 110%)缩放,可在设置页实时调节并持久化。
 
 ---
 

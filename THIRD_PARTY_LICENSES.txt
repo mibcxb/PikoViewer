@@ -11084,7 +11084,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 ==================================================================================
 [L0261] OFL-1.1
-Used by: Sarasa Gothic SC Regular bundled
+Used by: PikoViewer UI (Sarasa Gothic SC Regular subset) bundled
 Source: SarasaGothicSC-LICENSE.txt
 ----------------------------------------------------------------------------------
 Copyright (c) 2015-2025, Renzhi Li (aka. Belleve Invis, belleve@typeof.net).

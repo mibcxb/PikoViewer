@@ -64,7 +64,7 @@ Selected license summary:
 - **FFmpeg / ffprobe** are optional external executables invoked at runtime for video/audio decoding; they are not bundled or linked into PikoViewer. Users install FFmpeg separately under its own license (LGPL/GPL depending on the build).
 - **SQLite** is embedded through `rusqlite` / `libsqlite3-sys` (`bundled` feature). SQLite is in the public domain; the Rust bindings are MIT licensed (see inventory).
 - **Bundled fonts in `epaint_default_fonts`** (Hack, Ubuntu Light, and optional icon/emoji fonts) retain their OFL-1.1 / Ubuntu Font Licence texts, included below and in `THIRD_PARTY_LICENSES.txt`.
-- **Sarasa Gothic SC Regular** is bundled at `assets/fonts/SarasaGothicSC-Regular.ttf` under `OFL-1.1`; see [L0261] in `THIRD_PARTY_LICENSES.txt`.
+- **PikoViewer UI (Sarasa Gothic SC Regular subset)** is bundled at `assets/fonts/SarasaGothicSC-Regular-Subset.ttf` under `OFL-1.1`; see [L0261] in `THIRD_PARTY_LICENSES.txt`.
 
 ## All third-party packages
 
@@ -889,7 +889,7 @@ The following packages ship additional notice/attribution files (full text in `T
 | L0258 | MIT | zip 2.4.2 | LICENSE |
 | L0259 | MIT | zune-core 0.5.3, zune-jpeg 0.5.15 | LICENSE-MIT |
 | L0260 | OFL-1.1 | epaint_default_fonts 0.38.0 | OFL.txt |
-| L0261 | OFL-1.1 | Sarasa Gothic SC Regular bundled | SarasaGothicSC-LICENSE.txt |
+| L0261 | OFL-1.1 | PikoViewer UI (Sarasa Gothic SC Regular subset) bundled | SarasaGothicSC-LICENSE.txt |
 | L0262 | Ubuntu-font-1.0 | epaint_default_fonts 0.38.0 | UFL.txt |
 | L0263 | Unicode-3.0 | unicode-ident 1.0.24 | LICENSE-UNICODE |
 | L0264 | Unicode-3.0 | unicode-properties 0.1.5 | LICENSE-UNICODE |

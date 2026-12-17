@@ -26,8 +26,8 @@ TEXTS_PATH = ROOT / "THIRD_PARTY_LICENSES.txt"
 
 BUNDLED_COMPONENTS = [
     {
-        "name": "Sarasa Gothic SC Regular",
-        "source": "assets/fonts/SarasaGothicSC-Regular.ttf",
+        "name": "PikoViewer UI (Sarasa Gothic SC Regular subset)",
+        "source": "assets/fonts/SarasaGothicSC-Regular-Subset.ttf",
         "license": "OFL-1.1",
         "license_file": "assets/fonts/SarasaGothicSC-LICENSE.txt",
     },

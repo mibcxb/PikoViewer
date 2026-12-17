@@ -153,7 +153,8 @@ impl Icons {
 }
 
 const BUNDLED_UI_FONT_NAME: &str = "sarasa_gothic_sc";
-const BUNDLED_UI_FONT: &[u8] = include_bytes!("../../assets/fonts/SarasaGothicSC-Regular.ttf");
+const BUNDLED_UI_FONT: &[u8] =
+    include_bytes!("../../assets/fonts/SarasaGothicSC-Regular-Subset.ttf");
 
 pub(crate) fn install_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
@@ -345,4 +346,26 @@ pub(crate) fn install_icons(ctx: &egui::Context) -> Icons {
         );
     }
     Icons { map }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn bundled_subset_font_loads_and_covers_locale_characters() {
+        use ab_glyph::{Font, FontArc, GlyphId};
+        let font = FontArc::try_from_slice(crate::ui::theme::BUNDLED_UI_FONT).unwrap();
+        let locale = include_str!("../../locales/en.json");
+        for c in locale.chars().filter(|c| !c.is_control()) {
+            assert_ne!(
+                font.glyph_id(c),
+                GlyphId(0),
+                "bundled subset font is missing UI character {c:?}"
+            );
+        }
+        for c in [
+            '微', '图', '界', '面', '字', '体', 'P', '…', '→', '（', '）',
+        ] {
+            assert_ne!(font.glyph_id(c), GlyphId(0), "missing {c:?}");
+        }
+    }
 }

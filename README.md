@@ -28,7 +28,7 @@
 - Local drive tree + quick access (Pictures / Desktop / Downloads / Home), lazy-loaded async directory tree, folder preview panel.
 - Async scanning, natural / descending / type / size / time sorting with folders first, debounced and cancellable recursive search.
 - Grid size presets (S / M / L), multi-select (`Ctrl`/`Shift`/`Ctrl+A`), context menu, drag-and-drop, hidden/unsupported file counter with one-click reveal.
-- Light / dark / system theme; bundled Sarasa Gothic SC font for crisp CJK text and adjustable UI text size (85%–150%, default 110%); configuration and SQLite thumbnail cache follow platform conventions.
+- Light / dark / system theme; bundled Sarasa Gothic SC subset (OFL 1.1) for crisp CJK text and adjustable UI text size (85%–150%, default 110%); configuration and SQLite thumbnail cache follow platform conventions.
 
 ### Viewer
 
@@ -187,13 +187,19 @@ Third-party Rust crates are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTIC
 
 - `THIRD_PARTY_NOTICES.md` covers all **542** third-party packages resolved in `Cargo.lock` (including build, dev and platform-specific dependencies), with declared and elected licenses.
 - Where a crate offers multiple options (`OR`), PikoViewer elects permissive options (MIT / Apache-2.0 / BSD / BSL / ISC / Zlib / bzip2-1.0.6); GPL/LGPL alternatives are not elected.
-- Bundled `epaint_default_fonts` fonts retain their OFL-1.1 and Ubuntu Font Licence notices; the bundled Sarasa Gothic SC Regular font is distributed under the SIL Open Font License 1.1. Additional notice files (for example `cfg_aliases`, `crossbeam-channel`, `normpath`) are included in the bundle.
+- Bundled `epaint_default_fonts` fonts retain their OFL-1.1 and Ubuntu Font Licence notices; the bundled UI font is an OFL-1.1 subset of Sarasa Gothic SC Regular (internally renamed `PikoViewer UI`, covering GB2312 and current UI strings; rare glyphs fall back to system CJK fonts). Additional notice files (for example `cfg_aliases`, `crossbeam-channel`, `normpath`) are included in the bundle.
 - **FFmpeg / ffprobe** are optional external executables, not bundled or linked; users install them separately under their own license.
 - SQLite (via `rusqlite` / `libsqlite3-sys` bundled) is in the public domain; the Rust bindings are MIT licensed.
 - Regenerate the notices after dependency updates with:
 
 ```bash
 python scripts/generate_third_party_notices.py
+```
+
+To regenerate the bundled Sarasa subset (requires `fonttools`):
+
+```bash
+python scripts/subset_sarasa_font.py assets/fonts/SarasaGothicSC-Regular.ttf assets/fonts/SarasaGothicSC-Regular-Subset.ttf
 ```
 
 When distributing binary releases, include `LICENSE`, `NOTICE`, `THIRD_PARTY_NOTICES.md`, and `THIRD_PARTY_LICENSES.txt` alongside the executable.
