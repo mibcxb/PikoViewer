@@ -1444,6 +1444,9 @@ impl ImageBrowser {
             .show_separator_line(false)
             .frame(egui::Frame::default().fill(dark::PANEL))
             .show(ui, |ui| {
+                // The filmstrip only scrolls horizontally; let the vertical mouse
+                // wheel scroll it too instead of requiring Shift or a trackpad swipe.
+                ui.style_mut().always_scroll_the_only_direction = true;
                 ui.add_space(6.0);
                 let cell_w = 108.0;
                 let cell_h = 96.0;
@@ -1575,6 +1578,48 @@ mod tests {
         assert!(narrow.compact);
         assert!(!narrow.show_dimensions);
         assert!(narrow.max_filename_width >= 56.0 && narrow.max_filename_width <= 200.0);
+    }
+
+    #[test]
+    fn horizontal_strip_scrolls_with_vertical_mouse_wheel() {
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 120.0));
+        let run = |events: Vec<egui::Event>| -> egui::Vec2 {
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..Default::default()
+            };
+            let mut offset = egui::Vec2::ZERO;
+            let mut out = ctx.run_ui(input, |ui| {
+                ui.style_mut().always_scroll_the_only_direction = true;
+                let out = egui::ScrollArea::horizontal()
+                    .id_salt("strip_wheel_test")
+                    .show(ui, |ui| {
+                        ui.allocate_exact_size(egui::vec2(1000.0, 60.0), egui::Sense::hover());
+                    });
+                offset = out.state.clamped_offset();
+            });
+            out.textures_delta.clear();
+            offset
+        };
+        let _ = run(vec![egui::Event::PointerMoved(egui::pos2(100.0, 40.0))]);
+        let wheel = egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -80.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let mut max_x = 0.0_f32;
+        for _ in 0..30 {
+            let off = run(vec![wheel.clone()]);
+            max_x = max_x.max(off.x);
+        }
+        assert!(
+            max_x > 1.0,
+            "vertical wheel should scroll the horizontal strip, got offset {max_x}"
+        );
     }
 
     #[test]

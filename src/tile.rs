@@ -198,6 +198,18 @@ fn tile_worker(cmd_rx: Receiver<TileCmd>, ev_tx: Sender<TileEvent>, archive: Arc
     }
 }
 
+/// Build the overview at exactly `ow`×`oh`; aspect-preserving `resize` can
+/// round one axis down and make the RGBA buffer disagree with the requested size.
+fn build_overview(img: &image::DynamicImage, ow: u32, oh: u32, tiled: bool) -> ColorImage {
+    let ov = if tiled {
+        img.resize_exact(ow, oh, FilterType::Triangle).to_rgba8()
+    } else {
+        img.to_rgba8()
+    };
+    let (w, h) = ov.dimensions();
+    ColorImage::from_rgba_unmultiplied([w as usize, h as usize], ov.as_raw())
+}
+
 fn process_tile_cmd(
     cmd: &TileCmd,
     doc: &mut Option<TileDoc>,
@@ -227,13 +239,7 @@ fn process_tile_cmd(
             }
             let tiled = is_large_image(w, h);
             let (ow, oh) = if tiled { overview_dims(w, h) } else { (w, h) };
-            let overview = if tiled {
-                let ov = img.resize(ow, oh, FilterType::Triangle).to_rgba8();
-                ColorImage::from_rgba_unmultiplied([ow as usize, oh as usize], ov.as_raw())
-            } else {
-                let ov = img.to_rgba8();
-                ColorImage::from_rgba_unmultiplied([ow as usize, oh as usize], ov.as_raw())
-            };
+            let overview = build_overview(&img, ow, oh, tiled);
             if tiled {
                 let rgba = img.into_rgba8();
                 *doc = Some(TileDoc {
@@ -362,6 +368,15 @@ mod tests {
         assert!(is_large_image(5000, 1000));
         assert!(is_large_image(4000, 3001));
         assert!(is_large_image(4096, 4096));
+    }
+
+    #[test]
+    fn overview_matches_requested_dimensions() {
+        // `DynamicImage::resize` preserves aspect ratio and can round one axis
+        // down (e.g. 2:3 images), so the ColorImage must use exact dimensions.
+        let img = image::DynamicImage::new_rgb8(3, 4);
+        let ci = build_overview(&img, 1365, 2048, true);
+        assert_eq!((ci.width(), ci.height()), (1365, 2048));
     }
 
     #[test]

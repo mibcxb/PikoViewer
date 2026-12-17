@@ -94,7 +94,7 @@ cargo build --release
 - 长路径 I/O 已通过 `io_path` 自动转换为 `\\?\` 形式。
 - 未签名新 exe 可能触发 SmartScreen；这属于 Windows 对未签名程序的正常提示。
 
-### 3.3 macOS（Apple Silicon 已实机验证，2026-12-17）
+### 3.3 macOS（Apple Silicon 与 Intel 已实机验证，2026-12-18）
 
 前置条件：
 
@@ -124,7 +124,7 @@ cargo build --release
 - 可选 FFmpeg：`brew install ffmpeg`；或放入 `PATH` / 设置 `FFMPEG_DIR`。
 - 中文字体：应用内嵌 Sarasa Gothic SC 子集，系统自带 PingFang / Hiragino 作为后备；设置页可切换系统默认或 `<data dir>/fonts/` 下的自定义 `.ttf/.otf` 字体。
 - 实测环境：macOS 27.2.1 arm64、Xcode 自带 Apple clang 21、Rust stable 1.100.1；`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`（85 passed）、`cargo build --release` 及 `scripts/smoke_screenshots.py` 四个 GUI 冒烟场景（2444×1316）全部通过。
-- 目前仅 Apple Silicon 实机验证；Intel Mac 理论可构建但尚未验证。
+- Intel 实测环境：macOS 26.7.3 x86_64（Intel Core i7-1068NG7）、Rust stable 1.100.1；`cargo build --release`、大图概览尺寸与胶片栏滚轮回归测试、以及 3648×5472 JPG 查看器冒烟均通过。Apple Silicon 与 Intel 均已实机验证。
 
 ### 3.4 Linux（Ubuntu 24.04 x86_64 已实机验证，2026-12-17）
 
