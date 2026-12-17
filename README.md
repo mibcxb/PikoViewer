@@ -214,4 +214,4 @@ When distributing binary releases, include `LICENSE`, `NOTICE`, `THIRD_PARTY_NOT
 
 If this tool saves you time, you can voluntarily support maintenance via WeChat Pay, Alipay or PayPal. Donations do not unlock features or affect usage.
 
-<https://apps.mibcxb.org/download/donate/>
+<https://apps.mibcxb.org/donate/>
