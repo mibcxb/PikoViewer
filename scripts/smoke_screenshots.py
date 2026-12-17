@@ -51,6 +51,7 @@ def make_fixtures(root: pathlib.Path) -> tuple[pathlib.Path, pathlib.Path]:
     tar_dir = root / "tar_archive"
     images.mkdir()
     tar_dir.mkdir()
+    (root / "empty").mkdir()
     image_a = make_png(96, 72, (217, 95, 106, 255))
     image_b = make_png(80, 80, (50, 21, 51, 255))
     (images / "sample_01.png").write_bytes(image_a)
@@ -137,6 +138,18 @@ def main() -> int:
             ("browse", [], images, out_dir / "smoke_browse.png"),
             ("single_image", ["--smoke-single"], images, out_dir / "smoke_single.png"),
             ("tar_archive", ["--smoke-archive"], tar_dir, out_dir / "smoke_archive.png"),
+            (
+                "narrow_archive",
+                ["--smoke-archive", "--smoke-width", "900", "--smoke-height", "650"],
+                tar_dir,
+                out_dir / "smoke_narrow_archive.png",
+            ),
+            (
+                "empty_folder",
+                [],
+                out_dir / "empty",
+                out_dir / "smoke_empty.png",
+            ),
             (
                 "settings_smb",
                 ["--smoke-settings-smb"],

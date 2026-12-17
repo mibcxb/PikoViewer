@@ -44,6 +44,78 @@ fn breadcrumb_label(p: &Path) -> String {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BreadcrumbItem {
+    Part(usize),
+    Hidden,
+}
+
+fn breadcrumb_items(len: usize, width: f32) -> Vec<BreadcrumbItem> {
+    if len == 0 {
+        return Vec::new();
+    }
+    if len == 1 {
+        return vec![BreadcrumbItem::Part(0)];
+    }
+    let very_narrow = width < 760.0;
+    let compact = width < 1080.0;
+    if very_narrow {
+        vec![BreadcrumbItem::Hidden, BreadcrumbItem::Part(len - 1)]
+    } else if compact {
+        if len <= 2 {
+            (0..len).map(BreadcrumbItem::Part).collect()
+        } else {
+            vec![
+                BreadcrumbItem::Hidden,
+                BreadcrumbItem::Part(len - 2),
+                BreadcrumbItem::Part(len - 1),
+            ]
+        }
+    } else if len <= 3 {
+        (0..len).map(BreadcrumbItem::Part).collect()
+    } else {
+        vec![
+            BreadcrumbItem::Part(0),
+            BreadcrumbItem::Hidden,
+            BreadcrumbItem::Part(len - 2),
+            BreadcrumbItem::Part(len - 1),
+        ]
+    }
+}
+
+fn centered_state<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let size = ui.available_size();
+    let pad = ((size.y - 96.0) / 2.0).max(24.0);
+    ui.allocate_ui_with_layout(size, egui::Layout::top_down(egui::Align::Center), |ui| {
+        ui.add_space(pad);
+        add(ui)
+    })
+    .inner
+}
+
+fn ellipsize_label(label: &str, max_chars: usize) -> String {
+    let count = label.chars().count();
+    if count <= max_chars {
+        return label.to_string();
+    }
+    if max_chars <= 1 {
+        return "…".to_string();
+    }
+    let keep = max_chars - 1;
+    let left = keep / 2;
+    let right = keep - left;
+    let head: String = label.chars().take(left).collect();
+    let tail: String = label
+        .chars()
+        .rev()
+        .take(right)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    format!("{head}…{tail}")
+}
+
 impl ImageBrowser {
     pub(crate) fn icon_button(
         &self,
@@ -443,9 +515,10 @@ impl ImageBrowser {
                     .inner_margin(egui::Margin::symmetric(12, 8)),
             )
             .show(ui, |ui| {
+                let total_width = ui.available_width();
                 ui.horizontal(|ui| {
-                    self.toolbar_navigation(ui, &mut actions);
-                    self.toolbar_controls(ui);
+                    self.toolbar_navigation(ui, &mut actions, total_width);
+                    self.toolbar_controls(ui, total_width);
                 });
             });
         if let Some(p) = actions.nav {
@@ -463,7 +536,12 @@ impl ImageBrowser {
         }
     }
 
-    fn toolbar_navigation(&mut self, ui: &mut egui::Ui, actions: &mut TopToolbarActions) {
+    fn toolbar_navigation(
+        &mut self,
+        ui: &mut egui::Ui,
+        actions: &mut TopToolbarActions,
+        total_width: f32,
+    ) {
         if self.icon_button(ui, "ic_folder_upward", crate::i18n::t("上一级 (Backspace)")) {
             actions.go_up = true;
         }
@@ -472,25 +550,67 @@ impl ImageBrowser {
         }
         ui.separator();
         let parts = self.path_components();
-        for (i, p) in parts.iter().enumerate() {
-            if i > 0 {
+        let items = breadcrumb_items(parts.len(), total_width);
+        let visible: Vec<usize> = items
+            .iter()
+            .filter_map(|item| match item {
+                BreadcrumbItem::Part(i) => Some(*i),
+                BreadcrumbItem::Hidden => None,
+            })
+            .collect();
+        let max_chars = if total_width < 760.0 {
+            12
+        } else if total_width < 1080.0 {
+            18
+        } else {
+            24
+        };
+        for (pos, item) in items.into_iter().enumerate() {
+            if pos > 0 {
                 ui.label(egui::RichText::new("/").color(pal().text_muted).size(13.0));
             }
-            let is_sel = self.current_dir == *p;
-            let label = breadcrumb_label(p);
-            if ui
-                .add(
-                    egui::Button::new(egui::RichText::new(label).size(13.0).color(if is_sel {
-                        pal().accent_text
-                    } else {
-                        pal().text_2
-                    }))
-                    .frame(false),
-                )
-                .on_hover_text(crate::paths::display_path(p))
-                .clicked()
-            {
-                actions.nav = Some(p.clone());
+            match item {
+                BreadcrumbItem::Part(i) => {
+                    let p = &parts[i];
+                    let is_sel = self.current_dir == *p;
+                    let label = ellipsize_label(&breadcrumb_label(p), max_chars);
+                    if ui
+                        .add(
+                            egui::Button::new(egui::RichText::new(label).size(13.0).color(
+                                if is_sel {
+                                    pal().accent_text
+                                } else {
+                                    pal().text_2
+                                },
+                            ))
+                            .frame(false),
+                        )
+                        .on_hover_text(crate::paths::display_path(p))
+                        .clicked()
+                    {
+                        actions.nav = Some(p.clone());
+                    }
+                }
+                BreadcrumbItem::Hidden => {
+                    let hidden: Vec<usize> =
+                        (0..parts.len()).filter(|i| !visible.contains(i)).collect();
+                    let resp = ui.menu_button("…", |ui| {
+                        for &i in &hidden {
+                            let p = &parts[i];
+                            let label = ellipsize_label(&breadcrumb_label(p), 28);
+                            if ui
+                                .button(label)
+                                .on_hover_text(crate::paths::display_path(p))
+                                .clicked()
+                            {
+                                actions.nav = Some(p.clone());
+                                ui.close();
+                            }
+                        }
+                    });
+                    resp.response
+                        .on_hover_text(crate::paths::display_path(&self.current_dir));
+                }
             }
         }
         if self.icon_button(ui, "ic_copy", crate::i18n::t("复制路径")) {
@@ -498,7 +618,15 @@ impl ImageBrowser {
         }
     }
 
-    fn toolbar_controls(&mut self, ui: &mut egui::Ui) {
+    fn toolbar_controls(&mut self, ui: &mut egui::Ui, total_width: f32) {
+        let compact = total_width < 1080.0;
+        let search_width = if total_width < 760.0 {
+            95.0
+        } else if compact {
+            125.0
+        } else {
+            170.0
+        };
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if self.icon_button(ui, "ic_settings", crate::i18n::t("设置")) {
                 self.show_settings = true;
@@ -512,26 +640,15 @@ impl ImageBrowser {
             ui.separator();
             self.grid_size_menu(ui);
             self.sort_menu(ui);
-            if ui
-                .checkbox(
-                    &mut self.settings.recursive_search,
-                    crate::i18n::t("子目录"),
-                )
-                .changed()
-            {
-                self.settings_dirty = true;
-                ui.ctx().request_repaint();
-            }
-            if ui
-                .checkbox(&mut self.settings.preview_bar, crate::i18n::t("预览"))
-                .changed()
-            {
-                self.settings_dirty = true;
+            if compact {
+                self.toolbar_overflow_menu(ui);
+            } else {
+                self.toolbar_view_options(ui);
             }
             ui.add(
                 egui::TextEdit::singleline(&mut self.filter)
                     .hint_text(crate::i18n::t("搜索文件名"))
-                    .desired_width(170.0),
+                    .desired_width(search_width),
             );
             if let Some(t) = self.icons.texture("ic_search") {
                 ui.add(
@@ -540,6 +657,32 @@ impl ImageBrowser {
                 );
             }
         });
+    }
+
+    fn toolbar_view_options(&mut self, ui: &mut egui::Ui) {
+        if ui
+            .checkbox(
+                &mut self.settings.recursive_search,
+                crate::i18n::t("子目录"),
+            )
+            .changed()
+        {
+            self.settings_dirty = true;
+            ui.ctx().request_repaint();
+        }
+        if ui
+            .checkbox(&mut self.settings.preview_bar, crate::i18n::t("预览"))
+            .changed()
+        {
+            self.settings_dirty = true;
+        }
+    }
+
+    fn toolbar_overflow_menu(&mut self, ui: &mut egui::Ui) {
+        let resp = ui.menu_button("…", |ui| {
+            self.toolbar_view_options(ui);
+        });
+        resp.response.on_hover_text(crate::i18n::t("更多选项"));
     }
 
     fn grid_size_menu(&mut self, ui: &mut egui::Ui) {
@@ -815,28 +958,81 @@ impl ImageBrowser {
         if files.is_empty() {
             if let Some(err) = self.scan_error.clone() {
                 let mut retry = false;
-                ui.centered_and_justified(|ui| {
-                    ui.vertical_centered(|ui| {
-                        ui.label(egui::RichText::new(err).size(15.0).color(pal().danger));
-                        ui.add_space(8.0);
-                        if ui.button(crate::i18n::t("重试")).clicked() {
-                            retry = true;
-                        }
-                    });
+                centered_state(ui, |ui| {
+                    ui.label(egui::RichText::new(err).size(15.0).color(pal().danger));
+                    ui.add_space(8.0);
+                    if ui.button(crate::i18n::t("重试")).clicked() {
+                        retry = true;
+                    }
                 });
                 if retry {
                     self.refresh_dir();
                 }
                 return;
             }
-            ui.centered_and_justified(|ui| {
-                let msg = if self.filter.trim().is_empty() {
+            let filter_empty = self.filter.trim().is_empty();
+            let hidden_unsupported = self.hidden_unsupported;
+            let can_go_up = self.current_dir.parent().is_some()
+                || crate::paths::is_archive_entry(&self.current_dir)
+                || crate::smb::is_smb_path(&self.current_dir);
+            let mut clear_filter = false;
+            let mut enable_unsupported = false;
+            let mut refresh = false;
+            let mut go_up = false;
+            centered_state(ui, |ui| {
+                let msg = if filter_empty {
                     crate::i18n::t("这个文件夹里没有图片")
                 } else {
                     crate::i18n::t("没有匹配的文件")
                 };
                 ui.label(egui::RichText::new(msg).size(15.0).color(pal().text_2));
+                if !filter_empty && hidden_unsupported > 0 {
+                    ui.label(
+                        egui::RichText::new(crate::i18n::tf(
+                            "另有 {} 个文件未显示（点击显示）",
+                            &[&hidden_unsupported.to_string()],
+                        ))
+                        .size(12.0)
+                        .color(pal().text_muted),
+                    );
+                }
+                ui.add_space(10.0);
+                if filter_empty {
+                    if hidden_unsupported > 0
+                        && ui
+                            .button(crate::i18n::tf(
+                                "显示不支持的文件（{}）",
+                                &[&hidden_unsupported.to_string()],
+                            ))
+                            .clicked()
+                    {
+                        enable_unsupported = true;
+                    }
+                } else if ui.button(crate::i18n::t("清除搜索")).clicked() {
+                    clear_filter = true;
+                }
+                if can_go_up && ui.button(crate::i18n::t("返回上一级")).clicked() {
+                    go_up = true;
+                }
+                if ui.button(crate::i18n::t("刷新")).clicked() {
+                    refresh = true;
+                }
             });
+            if clear_filter {
+                self.filter.clear();
+                ui.ctx().request_repaint();
+            }
+            if enable_unsupported {
+                self.settings.show_unsupported = true;
+                self.settings_dirty = true;
+                self.refresh_dir();
+            }
+            if refresh {
+                self.refresh_dir();
+            }
+            if go_up {
+                self.go_up();
+            }
             return;
         }
         let tw = self.grid_size.width();
@@ -975,14 +1171,28 @@ impl ImageBrowser {
                 self.open_path(sel);
             }
         } else {
+            if let Some(icon) = self.icons.texture("ic_image") {
+                let size = 32.0;
+                let icon_rect = egui::Rect::from_center_size(
+                    rect.center() - Vec2::new(0.0, 16.0),
+                    Vec2::splat(size),
+                );
+                painter.image(
+                    icon.tex.id(),
+                    icon_rect,
+                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                    pal().border_strong,
+                );
+            }
             painter.text(
-                rect.center(),
+                rect.center() + Vec2::new(0.0, 18.0),
                 Align2::CENTER_CENTER,
                 crate::i18n::t("选择一张图片查看预览"),
                 FontId::proportional(12.0),
                 pal().text_muted,
             );
         }
+        let mut enable_unsupported = false;
         ui.add_space(6.0);
         egui::ScrollArea::vertical()
             .id_salt("preview_meta_scroll")
@@ -1050,15 +1260,31 @@ impl ImageBrowser {
                         ui.label(egui::RichText::new(hint).size(11.5).color(pal().text_2));
                     }
                 } else {
-                    ui.label(
-                        egui::RichText::new(crate::i18n::t(
-                            "单击缩略图查看预览与信息，双击进入查看器。",
-                        ))
-                        .size(12.0)
-                        .color(pal().text_2),
-                    );
+                    if self.hidden_unsupported > 0
+                        && ui
+                            .button(crate::i18n::tf(
+                                "显示不支持的文件（{}）",
+                                &[&self.hidden_unsupported.to_string()],
+                            ))
+                            .clicked()
+                    {
+                        enable_unsupported = true;
+                    } else {
+                        ui.label(
+                            egui::RichText::new(crate::i18n::t(
+                                "单击缩略图查看预览与信息，双击进入查看器。",
+                            ))
+                            .size(12.0)
+                            .color(pal().text_2),
+                        );
+                    }
                 }
             });
+        if enable_unsupported {
+            self.settings.show_unsupported = true;
+            self.settings_dirty = true;
+            self.refresh_dir();
+        }
     }
 }
 
@@ -1074,5 +1300,43 @@ mod tests {
         let entry = crate::paths::archive_entry_path(archive, "sub", "b.png");
         assert_eq!(breadcrumb_label(&entry), "b.png");
         assert_eq!(breadcrumb_label(Path::new("/pics/a.jpg")), "a.jpg");
+    }
+
+    #[test]
+    fn breadcrumb_compacts_long_paths_for_window_width() {
+        assert_eq!(
+            breadcrumb_items(2, 1280.0),
+            vec![BreadcrumbItem::Part(0), BreadcrumbItem::Part(1)]
+        );
+        assert_eq!(
+            breadcrumb_items(5, 1280.0),
+            vec![
+                BreadcrumbItem::Part(0),
+                BreadcrumbItem::Hidden,
+                BreadcrumbItem::Part(3),
+                BreadcrumbItem::Part(4),
+            ]
+        );
+        assert_eq!(
+            breadcrumb_items(5, 900.0),
+            vec![
+                BreadcrumbItem::Hidden,
+                BreadcrumbItem::Part(3),
+                BreadcrumbItem::Part(4),
+            ]
+        );
+        assert_eq!(
+            breadcrumb_items(5, 640.0),
+            vec![BreadcrumbItem::Hidden, BreadcrumbItem::Part(4)]
+        );
+    }
+
+    #[test]
+    fn ellipsize_label_preserves_ends() {
+        assert_eq!(ellipsize_label("short", 10), "short");
+        let label = ellipsize_label("very_long_archive_name.tar.gz", 16);
+        assert!(label.chars().count() <= 16);
+        assert!(label.starts_with("very"));
+        assert!(label.ends_with(".tar.gz"));
     }
 }

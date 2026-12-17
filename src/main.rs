@@ -1853,6 +1853,8 @@ fn main() -> eframe::Result {
     let mut start_path: Option<PathBuf> = None;
     let mut smoke_out: Option<PathBuf> = None;
     let mut smoke_scale = 1.0_f32;
+    let mut smoke_width: Option<f32> = None;
+    let mut smoke_height: Option<f32> = None;
     let mut smoke_zoom = 1.0_f32;
     let mut smoke_rotate = 0u16;
     let mut smoke_flip_h = false;
@@ -1877,6 +1879,18 @@ fn main() -> eframe::Result {
             "--smoke-scale" => {
                 if let Some(v) = args.get(i + 1) {
                     smoke_scale = v.parse().unwrap_or(1.0);
+                    i += 1;
+                }
+            }
+            "--smoke-width" => {
+                if let Some(v) = args.get(i + 1) {
+                    smoke_width = v.parse().ok();
+                    i += 1;
+                }
+            }
+            "--smoke-height" => {
+                if let Some(v) = args.get(i + 1) {
+                    smoke_height = v.parse().ok();
                     i += 1;
                 }
             }
@@ -1945,7 +1959,10 @@ fn main() -> eframe::Result {
     };
     let mut viewport = egui::ViewportBuilder::default()
         .with_inner_size(if smoke_out.is_some() {
-            [1280.0 * smoke_scale, 820.0 * smoke_scale]
+            [
+                smoke_width.unwrap_or(1280.0 * smoke_scale),
+                smoke_height.unwrap_or(820.0 * smoke_scale),
+            ]
         } else {
             default_size
         })

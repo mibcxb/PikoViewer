@@ -32,11 +32,13 @@ python scripts/smoke_screenshots.py --exe target/release/PikoViewer.exe
 # macOS/Linux 使用默认路径 target/release/PikoViewer
 ```
 
-脚本会生成临时 PNG 图片、`.tar.gz` 归档并运行四个冒烟场景：
+脚本会生成临时 PNG 图片、`.tar.gz` 归档和空目录并运行六个冒烟场景：
 
 - 浏览页截图；
 - 单图查看器截图；
 - tar.gz 归档浏览截图；
+- 900×650 窄窗口归档浏览截图（响应式工具栏与面包屑）；
+- 空目录空状态截图；
 - 设置页 SMB 区域截图。
 
 每个场景断言进程退出成功、PNG 文件存在、PNG 签名合法、尺寸至少 640×480、文件大小非空。可通过 `--out-dir DIR` 保留截图。
