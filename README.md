@@ -8,6 +8,10 @@
   <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a>
 </p>
 
+<p align="center">
+  <a href="https://apps.mibcxb.org/PikoViewer/">Website</a> · <a href="https://github.com/mibcxb/PikoViewer">GitHub</a> · <a href="https://github.com/mibcxb/PikoViewer/releases">Releases</a>
+</p>
+
 <p align="center">A minimal, cross-platform image browser and viewer built with Rust + egui. Browse local folders, archives and SMB/Samba shares; inspect images, GIFs and videos in a focused dark canvas.</p>
 
 ## Brand & Icon
@@ -163,6 +167,7 @@ assets/
 locales/         Built-in UI locale data (en.json)
 docs/            Cross-platform notes and historical design notes
 scripts/         third-party notice generator
+site/            static homepage source (deployed at apps.mibcxb.org/PikoViewer/)
 ```
 
 ## Known Limitations

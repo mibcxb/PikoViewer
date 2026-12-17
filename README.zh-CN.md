@@ -8,6 +8,10 @@
   <a href="README.md">English</a> · <strong>简体中文</strong>
 </p>
 
+<p align="center">
+  <a href="https://apps.mibcxb.org/PikoViewer/">主页</a> · <a href="https://github.com/mibcxb/PikoViewer">GitHub</a> · <a href="https://github.com/mibcxb/PikoViewer/releases">发布版</a>
+</p>
+
 <p align="center">基于 Rust + egui 的极简跨平台图片浏览器：支持本地目录、压缩包与 SMB/Samba 共享浏览，在专注的深色画布中查看图片、GIF 与视频。</p>
 
 ## 品牌与图标
@@ -163,6 +167,7 @@ assets/
 locales/         内置界面语言数据（en.json）
 docs/            跨平台说明与历史设计文档
 scripts/         三方许可声明生成脚本
+site/            静态主页源文件（部署于 apps.mibcxb.org/PikoViewer/）
 ```
 
 ## 已知限制
