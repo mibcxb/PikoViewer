@@ -177,7 +177,7 @@ pub(crate) fn render_svg(bytes: &[u8]) -> Option<DynamicImage> {
     resvg::render(&tree, ts, &mut pixmap.as_mut());
     let mut rgba = pixmap.data().to_vec();
     // tiny-skia outputs premultiplied RGBA; image::RgbaImage expects straight alpha.
-    for px in rgba.chunks_exact_mut(4) {
+    for px in rgba.as_chunks_mut::<4>().0 {
         let a = px[3] as u32;
         if a > 0 && a < 255 {
             for c in &mut px[..3] {

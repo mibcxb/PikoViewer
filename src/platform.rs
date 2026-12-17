@@ -24,7 +24,7 @@ pub(crate) fn filesystem_roots() -> Vec<PathBuf> {
     #[cfg(not(windows))]
     {
         let mut roots = vec![PathBuf::from("/")];
-        let mut push_children = |dir: &Path, roots: &mut Vec<PathBuf>| {
+        let push_children = |dir: &Path, roots: &mut Vec<PathBuf>| {
             if let Ok(rd) = fs::read_dir(dir) {
                 for entry in rd.flatten() {
                     let p = entry.path();
@@ -260,7 +260,7 @@ pub(crate) fn set_wallpaper(path: &Path) -> Result<(), String> {
         if out.status.success() {
             Ok(())
         } else {
-            Err(crate::i18n::t("设置壁纸失败").into())
+            Err(crate::i18n::t("设置壁纸失败"))
         }
     }
     #[cfg(all(unix, not(target_os = "macos")))]
