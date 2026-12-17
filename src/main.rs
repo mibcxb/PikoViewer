@@ -1518,6 +1518,7 @@ impl ImageBrowser {
     fn draw_browser_sidebar(&mut self, ui: &mut egui::Ui) {
         egui::Panel::left("left")
             .resizable(true)
+            .show_separator_line(false)
             .default_size(300.0)
             .min_size(240.0)
             .max_size(400.0)
@@ -1576,9 +1577,7 @@ impl ImageBrowser {
                     self.tree_scroll_y = None;
                 }
                 if show_preview {
-                    ui.add_space(4.0);
-                    ui.separator();
-                    ui.add_space(4.0);
+                    ui.add_space(12.0);
                     self.preview_under_tree(ui, img_h, meta_h);
                 }
             });
@@ -1587,6 +1586,7 @@ impl ImageBrowser {
     fn draw_footer(&mut self, ui: &mut egui::Ui) {
         let mut enable_unsupported = false;
         egui::Panel::bottom("footer")
+            .show_separator_line(false)
             .frame(
                 egui::Frame::default()
                     .fill(pal().surface_2)

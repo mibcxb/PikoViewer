@@ -24,8 +24,8 @@ struct TopToolbarActions {
 }
 
 pub(crate) const PREVIEW_META_MAX_HEIGHT: f32 = 112.0;
-/// Separator/spacing overhead around the sidebar preview: add_space(4+4+6),
-/// separator height, and egui item spacing between the scroll area and preview.
+/// Vertical spacing around the sidebar preview: add_space(12+6) and egui
+/// item spacing between the scroll area and preview.
 pub(crate) const PREVIEW_CHROME_HEIGHT: f32 = 44.0;
 const PREVIEW_META_LINE_GAP: f32 = 4.0;
 
@@ -536,6 +536,7 @@ impl ImageBrowser {
     pub(crate) fn top_global(&mut self, ui: &mut egui::Ui) {
         let mut actions = TopToolbarActions::default();
         egui::Panel::top("toolbar")
+            .show_separator_line(false)
             .frame(
                 egui::Frame::default()
                     .fill(pal().surface)
