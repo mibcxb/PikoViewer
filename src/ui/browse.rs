@@ -6,7 +6,7 @@ use std::time::Instant;
 use crate::ImageBrowser;
 use crate::format_epoch;
 use crate::media::{is_media_ext, is_video_ext};
-use crate::model::{GridSize, SortType};
+use crate::model::{FileMetaInfo, GridSize, SortType};
 use crate::paths::{is_archive_entry, is_archive_ext};
 use crate::platform;
 use crate::thumbnail;
@@ -21,6 +21,33 @@ struct TopToolbarActions {
     go_up: bool,
     refresh: bool,
     copy_path: bool,
+}
+
+pub(crate) const PREVIEW_META_MAX_HEIGHT: f32 = 112.0;
+/// Separator/spacing overhead around the sidebar preview: add_space(4+4+6),
+/// separator height, and egui item spacing between the scroll area and preview.
+pub(crate) const PREVIEW_CHROME_HEIGHT: f32 = 44.0;
+const PREVIEW_META_LINE_GAP: f32 = 4.0;
+
+struct PreviewMetaLine {
+    text: String,
+    size: f32,
+    strong: bool,
+    truncate: bool,
+}
+
+#[derive(Default)]
+struct PreviewMeta {
+    lines: Vec<PreviewMetaLine>,
+    button: Option<String>,
+}
+
+fn stacked_preview_meta_height(heights: &[f32], gap: f32, max_height: f32) -> f32 {
+    if heights.is_empty() {
+        return 0.0;
+    }
+    let total = heights.iter().sum::<f32>() + gap * (heights.len() - 1) as f32;
+    total.clamp(0.0, max_height.max(0.0))
 }
 
 fn breadcrumb_label(p: &Path) -> String {
@@ -1088,7 +1115,137 @@ impl ImageBrowser {
             });
     }
 
-    pub(crate) fn preview_under_tree(&mut self, ui: &mut egui::Ui, img_h: f32) {
+    fn preview_meta_content(
+        &self,
+        sel: Option<&Path>,
+        meta_info: Option<&FileMetaInfo>,
+    ) -> PreviewMeta {
+        let mut meta = PreviewMeta::default();
+        if let Some(sel) = sel {
+            let fname = sel
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_string();
+            meta.lines.push(PreviewMetaLine {
+                text: fname,
+                size: 14.0,
+                strong: true,
+                truncate: true,
+            });
+            let mut parts: Vec<String> = Vec::new();
+            let dims = if is_video_ext(sel) {
+                self.video
+                    .as_ref()
+                    .filter(|v| v.path == *sel && v.width > 0)
+                    .map(|v| format!("{} × {}", v.width, v.height))
+            } else {
+                meta_info
+                    .and_then(|m| m.dims)
+                    .map(|(w, h)| format!("{} × {}", w, h))
+            };
+            if let Some(d) = dims {
+                parts.push(d);
+            }
+            if let Some(sz) = meta_info.and_then(|m| m.size) {
+                parts.push(format!("{:.1} KB", sz as f64 / 1024.0));
+            }
+            if let Some(secs) = meta_info.and_then(|m| m.modified_secs) {
+                parts.push(format_epoch(secs));
+            }
+            let ext = sel
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("")
+                .to_uppercase();
+            if !ext.is_empty() {
+                parts.push(ext);
+            }
+            if !parts.is_empty() {
+                meta.lines.push(PreviewMetaLine {
+                    text: parts.join("  ·  "),
+                    size: 12.0,
+                    strong: false,
+                    truncate: false,
+                });
+            }
+            if let Some(exif) = meta_info.and_then(|m| m.exif.as_deref()) {
+                meta.lines.push(PreviewMetaLine {
+                    text: exif.to_string(),
+                    size: 11.5,
+                    strong: false,
+                    truncate: false,
+                });
+            }
+            if let Some(hint) = meta_info.and_then(|m| m.hint.as_deref()) {
+                meta.lines.push(PreviewMetaLine {
+                    text: hint.to_string(),
+                    size: 11.5,
+                    strong: false,
+                    truncate: false,
+                });
+            }
+        } else if self.hidden_unsupported > 0 {
+            meta.button = Some(crate::i18n::tf(
+                "显示不支持的文件（{}）",
+                &[&self.hidden_unsupported.to_string()],
+            ));
+        } else {
+            meta.lines.push(PreviewMetaLine {
+                text: crate::i18n::t("单击缩略图查看预览与信息，双击进入查看器。"),
+                size: 12.0,
+                strong: false,
+                truncate: false,
+            });
+        }
+        meta
+    }
+
+    pub(crate) fn preview_meta_height(&mut self, ui: &egui::Ui, width: f32) -> f32 {
+        let sel = self.selected.clone();
+        let meta_info = sel.as_ref().map(|s| self.file_meta(s, ui.ctx()));
+        let meta = self.preview_meta_content(sel.as_deref(), meta_info.as_ref());
+        if let Some(button) = &meta.button {
+            let galley = ui.painter().layout(
+                button.clone(),
+                FontId::proportional(crate::ui::tokens::font_px(13.0)),
+                pal().text,
+                f32::INFINITY,
+            );
+            let height = galley.size().y + ui.spacing().button_padding.y * 2.0;
+            return height
+                .max(ui.spacing().interact_size.y)
+                .min(PREVIEW_META_MAX_HEIGHT);
+        }
+        let heights: Vec<f32> = meta
+            .lines
+            .iter()
+            .map(|line| {
+                let wrap_width = if line.truncate {
+                    f32::INFINITY
+                } else {
+                    width.max(1.0)
+                };
+                let color = if line.strong {
+                    pal().text
+                } else {
+                    pal().text_2
+                };
+                ui.painter()
+                    .layout(
+                        line.text.clone(),
+                        FontId::proportional(crate::ui::tokens::font_px(line.size)),
+                        color,
+                        wrap_width,
+                    )
+                    .size()
+                    .y
+            })
+            .collect();
+        stacked_preview_meta_height(&heights, PREVIEW_META_LINE_GAP, PREVIEW_META_MAX_HEIGHT)
+    }
+
+    pub(crate) fn preview_under_tree(&mut self, ui: &mut egui::Ui, img_h: f32, meta_h: f32) {
         let sel = self.selected.clone();
         let meta_info = sel.as_ref().map(|s| self.file_meta(s, ui.ctx()));
         let w = ui.available_width();
@@ -1206,99 +1363,37 @@ impl ImageBrowser {
                 pal().text_muted,
             );
         }
+        let meta_content = self.preview_meta_content(sel.as_deref(), meta_info.as_ref());
         let mut enable_unsupported = false;
         ui.add_space(6.0);
         egui::ScrollArea::vertical()
             .id_salt("preview_meta_scroll")
-            .max_height(112.0)
+            .max_height(meta_h)
             .auto_shrink([false, true])
             .show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
-                if let Some(sel) = &sel {
-                    let fname = sel
-                        .file_name()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                        .to_string();
-                    ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(fname)
-                                .size(crate::ui::tokens::font_px(14.0))
-                                .strong()
-                                .color(pal().text),
-                        )
-                        .truncate(),
-                    );
-                    ui.add_space(2.0);
-                    let mut parts: Vec<String> = Vec::new();
-                    let meta = meta_info.as_ref();
-                    let dims = if is_video_ext(sel) {
-                        self.video
-                            .as_ref()
-                            .filter(|v| v.path == *sel && v.width > 0)
-                            .map(|v| format!("{} × {}", v.width, v.height))
-                    } else {
-                        meta.and_then(|m| m.dims)
-                            .map(|(w, h)| format!("{} × {}", w, h))
-                    };
-                    if let Some(d) = dims {
-                        parts.push(d);
-                    }
-                    if let Some(sz) = meta.and_then(|m| m.size) {
-                        parts.push(format!("{:.1} KB", sz as f64 / 1024.0));
-                    }
-                    if let Some(secs) = meta.and_then(|m| m.modified_secs) {
-                        parts.push(format_epoch(secs));
-                    }
-                    let ext = sel
-                        .extension()
-                        .and_then(|e| e.to_str())
-                        .unwrap_or("")
-                        .to_uppercase();
-                    if !ext.is_empty() {
-                        parts.push(ext);
-                    }
-                    if !parts.is_empty() {
-                        ui.label(
-                            egui::RichText::new(parts.join("  ·  "))
-                                .size(crate::ui::tokens::font_px(12.0))
-                                .color(pal().text_2),
-                        );
-                    }
-                    if let Some(exif) = meta.and_then(|m| m.exif.as_deref()) {
-                        ui.add_space(2.0);
-                        ui.label(
-                            egui::RichText::new(exif)
-                                .size(crate::ui::tokens::font_px(11.5))
-                                .color(pal().text_2),
-                        );
-                    }
-                    if let Some(hint) = meta.and_then(|m| m.hint.as_deref()) {
-                        ui.add_space(2.0);
-                        ui.label(
-                            egui::RichText::new(hint)
-                                .size(crate::ui::tokens::font_px(11.5))
-                                .color(pal().text_2),
-                        );
+                ui.spacing_mut().item_spacing.y = PREVIEW_META_LINE_GAP;
+                if let Some(button) = &meta_content.button {
+                    if ui.button(button.clone()).clicked() {
+                        enable_unsupported = true;
                     }
                 } else {
-                    if self.hidden_unsupported > 0
-                        && ui
-                            .button(crate::i18n::tf(
-                                "显示不支持的文件（{}）",
-                                &[&self.hidden_unsupported.to_string()],
-                            ))
-                            .clicked()
-                    {
-                        enable_unsupported = true;
-                    } else {
-                        ui.label(
-                            egui::RichText::new(crate::i18n::t(
-                                "单击缩略图查看预览与信息，双击进入查看器。",
-                            ))
-                            .size(crate::ui::tokens::font_px(12.0))
-                            .color(pal().text_2),
-                        );
+                    for line in &meta_content.lines {
+                        let mut text = egui::RichText::new(line.text.clone())
+                            .size(crate::ui::tokens::font_px(line.size))
+                            .color(if line.strong {
+                                pal().text
+                            } else {
+                                pal().text_2
+                            });
+                        if line.strong {
+                            text = text.strong();
+                        }
+                        if line.truncate {
+                            ui.add(egui::Label::new(text).truncate());
+                        } else {
+                            ui.label(text);
+                        }
                     }
                 }
             });
@@ -1360,5 +1455,16 @@ mod tests {
         assert!(label.chars().count() <= 16);
         assert!(label.starts_with("very"));
         assert!(label.ends_with(".tar.gz"));
+    }
+
+    #[test]
+    fn preview_meta_height_adapts_and_clamps() {
+        assert_eq!(stacked_preview_meta_height(&[], 4.0, 112.0), 0.0);
+        assert_eq!(stacked_preview_meta_height(&[18.0], 4.0, 112.0), 18.0);
+        assert_eq!(stacked_preview_meta_height(&[18.0, 36.0], 4.0, 112.0), 58.0);
+        assert_eq!(
+            stacked_preview_meta_height(&[60.0, 60.0], 4.0, 112.0),
+            112.0
+        );
     }
 }

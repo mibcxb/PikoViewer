@@ -1530,13 +1530,24 @@ impl ImageBrowser {
                 let avail_h = ui.available_height();
                 let w = ui.available_width();
                 let show_preview = self.settings.preview_bar;
-                let img_h = if show_preview {
+                let mut img_h = if show_preview {
                     (w * 0.75).min(avail_h * 0.38).max(120.0)
                 } else {
                     0.0
                 };
+                let meta_h = if show_preview {
+                    self.preview_meta_height(ui, w)
+                } else {
+                    0.0
+                };
+                if show_preview {
+                    let max_img_h =
+                        (avail_h - meta_h - crate::ui::browse::PREVIEW_CHROME_HEIGHT - 160.0)
+                            .max(80.0);
+                    img_h = img_h.min(max_img_h);
+                }
                 let tree_h = if show_preview {
-                    (avail_h - img_h - 132.0).max(160.0)
+                    (avail_h - img_h - meta_h - crate::ui::browse::PREVIEW_CHROME_HEIGHT).max(160.0)
                 } else {
                     avail_h
                 };
@@ -1568,7 +1579,7 @@ impl ImageBrowser {
                     ui.add_space(4.0);
                     ui.separator();
                     ui.add_space(4.0);
-                    self.preview_under_tree(ui, img_h);
+                    self.preview_under_tree(ui, img_h, meta_h);
                 }
             });
     }
