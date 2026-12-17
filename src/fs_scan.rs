@@ -171,7 +171,7 @@ fn has_hidden_or_system_attr(p: &Path) -> bool {
     use std::os::windows::fs::MetadataExt;
     const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
     const FILE_ATTRIBUTE_SYSTEM: u32 = 0x4;
-    fs::metadata(io_path(p))
+    fs::symlink_metadata(io_path(p))
         .map(|m| m.file_attributes() & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM) != 0)
         .unwrap_or(false)
 }
@@ -194,7 +194,7 @@ pub(crate) fn hidden_or_system(p: &Path) -> bool {
         return true;
     }
     let upper = name.to_uppercase();
-    const DENY: [&str; 22] = [
+    const DENY: [&str; 28] = [
         "$RECYCLE.BIN",
         "SYSTEM VOLUME INFORMATION",
         "$WINREAGENT",
@@ -217,6 +217,12 @@ pub(crate) fn hidden_or_system(p: &Path) -> bool {
         "LOST+FOUND",
         "NETWORK TRASH FOLDER",
         "MOBILE COMPUTERS",
+        "NETHOOD",
+        "PRINTHOOD",
+        "RECENT",
+        "SENDTO",
+        "TEMPLATES",
+        "DOCUMENTS AND SETTINGS",
     ];
     DENY.contains(&upper.as_str())
 }
@@ -424,6 +430,8 @@ mod tests {
         assert!(hidden_or_system(Path::new("desktop.ini")));
         assert!(hidden_or_system(Path::new(".git")));
         assert!(hidden_or_system(Path::new("$RECYCLE.BIN")));
+        assert!(hidden_or_system(Path::new("NetHood")));
+        assert!(hidden_or_system(Path::new("Documents and Settings")));
         assert!(!hidden_or_system(Path::new("photo.jpg")));
     }
 
