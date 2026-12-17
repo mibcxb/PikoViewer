@@ -53,7 +53,12 @@ fn section(ui: &mut egui::Ui, id: &str, title: impl Into<String>, add: impl FnOn
         .inner_margin(egui::Margin::same(16))
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
-            ui.label(RichText::new(title).size(14.0).strong().color(pal().text));
+            ui.label(
+                RichText::new(title)
+                    .size(crate::ui::tokens::font_px(14.0))
+                    .strong()
+                    .color(pal().text),
+            );
             ui.add_space(8.0);
             egui::Grid::new(id)
                 .num_columns(2)
@@ -72,7 +77,12 @@ fn section_plain(ui: &mut egui::Ui, title: impl Into<String>, add: impl FnOnce(&
         .inner_margin(egui::Margin::same(16))
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
-            ui.label(RichText::new(title).size(14.0).strong().color(pal().text));
+            ui.label(
+                RichText::new(title)
+                    .size(crate::ui::tokens::font_px(14.0))
+                    .strong()
+                    .color(pal().text),
+            );
             ui.add_space(8.0);
             add(ui);
         });
@@ -85,17 +95,29 @@ fn field_label(ui: &mut egui::Ui, text: impl Into<String>) {
         egui::vec2(76.0, 22.0),
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
-            ui.label(RichText::new(text).size(13.0).color(pal().text));
+            ui.label(
+                RichText::new(text)
+                    .size(crate::ui::tokens::font_px(13.0))
+                    .color(pal().text),
+            );
         },
     );
 }
 
 fn label(ui: &mut egui::Ui, text: impl Into<String>) {
-    ui.label(RichText::new(text).size(13.0).color(pal().text));
+    ui.label(
+        RichText::new(text)
+            .size(crate::ui::tokens::font_px(13.0))
+            .color(pal().text),
+    );
 }
 
 fn hint(ui: &mut egui::Ui, text: impl Into<String>) {
-    ui.label(RichText::new(text).size(11.5).color(pal().text_muted));
+    ui.label(
+        RichText::new(text)
+            .size(crate::ui::tokens::font_px(11.5))
+            .color(pal().text_muted),
+    );
 }
 
 #[derive(Default)]
@@ -135,13 +157,13 @@ impl ImageBrowser {
                     ui.set_width((avail - side * 2.0).min(760.0));
                     ui.label(
                         RichText::new(crate::i18n::t("设置"))
-                            .size(22.0)
+                            .size(crate::ui::tokens::font_px(22.0))
                             .strong()
                             .color(pal().text),
                     );
                     ui.label(
                         RichText::new(crate::i18n::t("更改会自动保存到本机配置文件"))
-                            .size(12.0)
+                            .size(crate::ui::tokens::font_px(12.0))
                             .color(pal().text_2),
                     );
                     ui.add_space(14.0);
@@ -237,6 +259,27 @@ impl ImageBrowser {
                         }
                     }
                 });
+                ui.end_row();
+
+                label(ui, crate::i18n::t("界面字号"));
+                let mut scale = self.settings.font_scale;
+                let resp = ui.add(
+                    egui::Slider::new(
+                        &mut scale,
+                        crate::ui::tokens::MIN_FONT_SCALE..=crate::ui::tokens::MAX_FONT_SCALE,
+                    )
+                    .step_by(0.05)
+                    .custom_formatter(|x, _| format!("{:.0}%", x * 100.0))
+                    .custom_parser(|s| {
+                        crate::ui::tokens::parse_font_scale_percent(s).map(f64::from)
+                    }),
+                );
+                if resp.changed() {
+                    self.settings.font_scale = crate::ui::tokens::set_font_scale(scale);
+                    self.settings_dirty = true;
+                    crate::ui::theme::install_theme(ui.ctx());
+                    ui.ctx().request_repaint();
+                }
                 ui.end_row();
 
                 label(ui, crate::i18n::t("缩略图网格尺寸"));
@@ -462,7 +505,7 @@ impl ImageBrowser {
                             ui.label(conn.display_path());
                             ui.label(
                                 RichText::new(crate::i18n::t("已连接"))
-                                    .size(11.5)
+                                    .size(crate::ui::tokens::font_px(11.5))
                                     .color(pal().accent_text),
                             );
                             if ui.button(crate::i18n::t("断开")).clicked() {
@@ -520,7 +563,7 @@ impl ImageBrowser {
             field_label(ui, crate::i18n::t("添加连接"));
             ui.label(
                 RichText::new(crate::i18n::t("填写主机、共享与可选子目录后添加路径"))
-                    .size(11.5)
+                    .size(crate::ui::tokens::font_px(11.5))
                     .color(pal().text_muted),
             );
         });
@@ -592,7 +635,11 @@ impl ImageBrowser {
         });
 
         if let Some(err) = &self.smb_form.error {
-            ui.label(RichText::new(err).size(12.0).color(pal().danger));
+            ui.label(
+                RichText::new(err)
+                    .size(crate::ui::tokens::font_px(12.0))
+                    .color(pal().danger),
+            );
         }
         ui.add_space(4.0);
         ui.horizontal(|ui| {
@@ -642,7 +689,11 @@ impl ImageBrowser {
                 } else {
                     crate::i18n::t("标准模式")
                 };
-                ui.label(RichText::new(mode).size(12.0).color(pal().text_2));
+                ui.label(
+                    RichText::new(mode)
+                        .size(crate::ui::tokens::font_px(12.0))
+                        .color(pal().text_2),
+                );
                 ui.end_row();
 
                 label(ui, crate::i18n::t("缩略图缓存"));
@@ -661,7 +712,7 @@ impl ImageBrowser {
                     }
                     ui.label(
                         RichText::new(config::settings_path().display().to_string())
-                            .size(11.5)
+                            .size(crate::ui::tokens::font_px(11.5))
                             .color(pal().text_muted),
                     );
                 });
@@ -670,7 +721,7 @@ impl ImageBrowser {
                 label(ui, crate::i18n::t("缓存位置"));
                 ui.label(
                     RichText::new(thumbnail::db_path().display().to_string())
-                        .size(11.5)
+                        .size(crate::ui::tokens::font_px(11.5))
                         .color(pal().text_muted),
                 );
                 ui.end_row();

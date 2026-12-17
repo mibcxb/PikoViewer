@@ -52,7 +52,7 @@ impl ImageBrowser {
             egui::pos2(rect.left() + 32.0, rect.center().y),
             Align2::LEFT_CENTER,
             &label,
-            FontId::proportional(12.0),
+            FontId::proportional(crate::ui::tokens::font_px(12.0)),
             pal().text_2,
         );
         resp.on_hover_text(&label).clicked()
@@ -141,7 +141,7 @@ impl ImageBrowser {
             egui::pos2(text_x, rect.center().y),
             Align2::LEFT_CENTER,
             shown,
-            FontId::proportional(13.0),
+            FontId::proportional(crate::ui::tokens::font_px(13.0)),
             if selected {
                 pal().accent_text
             } else {
@@ -382,7 +382,7 @@ impl ImageBrowser {
             egui::pos2(rect.left() + indent, rect.center().y),
             Align2::LEFT_CENTER,
             crate::i18n::t("加载中…"),
-            FontId::proportional(12.0),
+            FontId::proportional(crate::ui::tokens::font_px(12.0)),
             pal().text_muted,
         );
     }

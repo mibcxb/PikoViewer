@@ -96,6 +96,43 @@ pub(crate) fn is_dark() -> bool {
     DARK_MODE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+pub(crate) const DEFAULT_FONT_SCALE: f32 = 1.10;
+pub(crate) const MIN_FONT_SCALE: f32 = 0.85;
+pub(crate) const MAX_FONT_SCALE: f32 = 1.50;
+static FONT_SCALE_BITS: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(DEFAULT_FONT_SCALE.to_bits());
+
+pub(crate) fn clamp_font_scale(scale: f32) -> f32 {
+    if scale.is_finite() {
+        scale.clamp(MIN_FONT_SCALE, MAX_FONT_SCALE)
+    } else {
+        DEFAULT_FONT_SCALE
+    }
+}
+
+pub(crate) fn set_font_scale(scale: f32) -> f32 {
+    let scale = clamp_font_scale(scale);
+    FONT_SCALE_BITS.store(scale.to_bits(), std::sync::atomic::Ordering::Relaxed);
+    scale
+}
+
+pub(crate) fn font_scale() -> f32 {
+    f32::from_bits(FONT_SCALE_BITS.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+pub(crate) fn font_px(px: f32) -> f32 {
+    px * font_scale()
+}
+
+pub(crate) fn parse_font_scale_percent(input: &str) -> Option<f32> {
+    let trimmed = input.trim();
+    let number = trimmed.strip_suffix('%').unwrap_or(trimmed).trim();
+    let percent: f32 = number.parse().ok()?;
+    percent
+        .is_finite()
+        .then(|| clamp_font_scale(percent / 100.0))
+}
+
 pub(crate) fn pal() -> &'static Palette {
     if is_dark() {
         &DARK_PALETTE
@@ -150,5 +187,23 @@ mod tests {
     fn accent_is_fill_only_not_small_text() {
         assert!(ratio(light::ACCENT, light::SURFACE) < 4.5);
         assert!(ratio(light::ACCENT_TEXT, light::SURFACE) >= 4.5);
+    }
+
+    #[test]
+    fn font_scale_clamps_out_of_range_values() {
+        assert_eq!(clamp_font_scale(0.1), MIN_FONT_SCALE);
+        assert_eq!(clamp_font_scale(9.0), MAX_FONT_SCALE);
+        assert_eq!(clamp_font_scale(f32::NAN), DEFAULT_FONT_SCALE);
+        assert_eq!(clamp_font_scale(1.25), 1.25);
+    }
+
+    #[test]
+    fn font_scale_percent_input_accepts_displayed_format() {
+        assert!((parse_font_scale_percent("135%").unwrap() - 1.35).abs() < 1e-6);
+        assert!((parse_font_scale_percent(" 120 % ").unwrap() - 1.2).abs() < 1e-6);
+        assert!((parse_font_scale_percent("110").unwrap() - 1.10).abs() < 1e-6);
+        assert_eq!(parse_font_scale_percent("10"), Some(MIN_FONT_SCALE));
+        assert_eq!(parse_font_scale_percent("abc"), None);
+        assert_eq!(parse_font_scale_percent("NaN"), None);
     }
 }

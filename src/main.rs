@@ -224,6 +224,7 @@ impl ImageBrowser {
             ThemePref::System => matches!(ctx.system_theme(), Some(egui::Theme::Dark)),
         };
         ui::tokens::set_dark(theme_dark);
+        ui::tokens::set_font_scale(settings.font_scale);
         ui::theme::install_fonts(ctx);
         ui::theme::install_theme(ctx);
         let icons = ui::theme::install_icons(ctx);
@@ -1598,7 +1599,11 @@ impl ImageBrowser {
                     } else {
                         crate::i18n::tf("{} 个项目", &[&total.to_string()])
                     };
-                    ui.label(egui::RichText::new(text).size(12.0).color(pal().text_2));
+                    ui.label(
+                        egui::RichText::new(text)
+                            .size(crate::ui::tokens::font_px(12.0))
+                            .color(pal().text_2),
+                    );
                     if !self.filter.trim().is_empty() {
                         ui.separator();
                         ui.label(
@@ -1606,7 +1611,7 @@ impl ImageBrowser {
                                 "筛选: {} （{} 项）",
                                 &[self.filter.trim(), &self.filtered_files().len().to_string()],
                             ))
-                            .size(12.0)
+                            .size(crate::ui::tokens::font_px(12.0))
                             .color(pal().text_2),
                         );
                     }
@@ -1618,7 +1623,7 @@ impl ImageBrowser {
                                     "另有 {} 个文件未显示（点击显示）",
                                     &[&self.hidden_unsupported.to_string()],
                                 ))
-                                .size(12.0)
+                                .size(crate::ui::tokens::font_px(12.0))
                                 .color(pal().text_2),
                             )
                             .frame(false),
@@ -1648,7 +1653,11 @@ impl ImageBrowser {
                             .corner_radius(10)
                             .inner_margin(egui::Margin::symmetric(14, 10))
                             .show(ui, |ui| {
-                                ui.label(egui::RichText::new(msg).color(dark::TEXT).size(12.0));
+                                ui.label(
+                                    egui::RichText::new(msg)
+                                        .color(dark::TEXT)
+                                        .size(crate::ui::tokens::font_px(12.0)),
+                                );
                             });
                     });
                 ctx.request_repaint_after(Duration::from_millis(200));
@@ -1715,7 +1724,7 @@ impl eframe::App for ImageBrowser {
                         }
                         ui.label(
                             egui::RichText::new(crate::i18n::t("设置"))
-                                .size(15.0)
+                                .size(crate::ui::tokens::font_px(15.0))
                                 .strong()
                                 .color(pal().text),
                         );

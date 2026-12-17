@@ -483,7 +483,7 @@ impl ImageBrowser {
                     ui.add_space(6.0);
                     ui.label(
                         egui::RichText::new(crate::i18n::t("快捷键与使用说明可在“帮助”中查看。"))
-                            .size(12.0)
+                            .size(crate::ui::tokens::font_px(12.0))
                             .color(pal().text_2),
                     );
                     ui.add_space(6.0);
@@ -491,7 +491,7 @@ impl ImageBrowser {
                         egui::RichText::new(
                             crate::i18n::t("Apache-2.0 许可 · 三方组件许可见 THIRD_PARTY_NOTICES.md / THIRD_PARTY_LICENSES.txt"),
                         )
-                        .size(11.0)
+                        .size(crate::ui::tokens::font_px(11.0))
                         .color(pal().text_muted),
                     );
                     ui.add_space(8.0);
@@ -567,7 +567,11 @@ impl ImageBrowser {
         };
         for (pos, item) in items.into_iter().enumerate() {
             if pos > 0 {
-                ui.label(egui::RichText::new("/").color(pal().text_muted).size(13.0));
+                ui.label(
+                    egui::RichText::new("/")
+                        .color(pal().text_muted)
+                        .size(crate::ui::tokens::font_px(13.0)),
+                );
             }
             match item {
                 BreadcrumbItem::Part(i) => {
@@ -576,13 +580,15 @@ impl ImageBrowser {
                     let label = ellipsize_label(&breadcrumb_label(p), max_chars);
                     if ui
                         .add(
-                            egui::Button::new(egui::RichText::new(label).size(13.0).color(
-                                if is_sel {
-                                    pal().accent_text
-                                } else {
-                                    pal().text_2
-                                },
-                            ))
+                            egui::Button::new(
+                                egui::RichText::new(label)
+                                    .size(crate::ui::tokens::font_px(13.0))
+                                    .color(if is_sel {
+                                        pal().accent_text
+                                    } else {
+                                        pal().text_2
+                                    }),
+                            )
                             .frame(false),
                         )
                         .on_hover_text(crate::paths::display_path(p))
@@ -764,7 +770,7 @@ impl ImageBrowser {
             rect.center(),
             Align2::CENTER_CENTER,
             text,
-            FontId::proportional(9.0),
+            FontId::proportional(crate::ui::tokens::font_px(9.0)),
             Color32::WHITE,
         );
     }
@@ -843,7 +849,7 @@ impl ImageBrowser {
                 } else {
                     &short_ext
                 },
-                FontId::proportional(13.0),
+                FontId::proportional(crate::ui::tokens::font_px(13.0)),
                 pal().text_2,
             );
         } else if !is_media_ext(f) {
@@ -853,7 +859,7 @@ impl ImageBrowser {
                 box_rect.center(),
                 Align2::CENTER_CENTER,
                 crate::i18n::t("不支持"),
-                FontId::proportional(11.0),
+                FontId::proportional(crate::ui::tokens::font_px(11.0)),
                 pal().text_2,
             );
         } else if let Some(t) = &tex {
@@ -876,7 +882,7 @@ impl ImageBrowser {
                 img_rect.center(),
                 Align2::CENTER_CENTER,
                 crate::i18n::t("无法预览"),
-                FontId::proportional(11.0),
+                FontId::proportional(crate::ui::tokens::font_px(11.0)),
                 pal().danger,
             );
         } else {
@@ -884,7 +890,7 @@ impl ImageBrowser {
                 img_rect.center(),
                 Align2::CENTER_CENTER,
                 "…",
-                FontId::proportional(18.0),
+                FontId::proportional(crate::ui::tokens::font_px(18.0)),
                 pal().text_muted,
             );
         }
@@ -912,7 +918,7 @@ impl ImageBrowser {
             egui::pos2(rect.center().x, rect.bottom() - 8.0),
             Align2::CENTER_BOTTOM,
             short,
-            FontId::proportional(12.0),
+            FontId::proportional(crate::ui::tokens::font_px(12.0)),
             if selected {
                 pal().accent_text
             } else {
@@ -948,7 +954,7 @@ impl ImageBrowser {
                 ui.spinner();
                 ui.label(
                     egui::RichText::new(crate::i18n::t("正在读取…"))
-                        .size(13.0)
+                        .size(crate::ui::tokens::font_px(13.0))
                         .color(pal().text_2),
                 );
             });
@@ -959,7 +965,11 @@ impl ImageBrowser {
             if let Some(err) = self.scan_error.clone() {
                 let mut retry = false;
                 centered_state(ui, |ui| {
-                    ui.label(egui::RichText::new(err).size(15.0).color(pal().danger));
+                    ui.label(
+                        egui::RichText::new(err)
+                            .size(crate::ui::tokens::font_px(15.0))
+                            .color(pal().danger),
+                    );
                     ui.add_space(8.0);
                     if ui.button(crate::i18n::t("重试")).clicked() {
                         retry = true;
@@ -985,14 +995,18 @@ impl ImageBrowser {
                 } else {
                     crate::i18n::t("没有匹配的文件")
                 };
-                ui.label(egui::RichText::new(msg).size(15.0).color(pal().text_2));
+                ui.label(
+                    egui::RichText::new(msg)
+                        .size(crate::ui::tokens::font_px(15.0))
+                        .color(pal().text_2),
+                );
                 if !filter_empty && hidden_unsupported > 0 {
                     ui.label(
                         egui::RichText::new(crate::i18n::tf(
                             "另有 {} 个文件未显示（点击显示）",
                             &[&hidden_unsupported.to_string()],
                         ))
-                        .size(12.0)
+                        .size(crate::ui::tokens::font_px(12.0))
                         .color(pal().text_muted),
                     );
                 }
@@ -1130,7 +1144,7 @@ impl ImageBrowser {
                         rect.center(),
                         Align2::CENTER_CENTER,
                         crate::i18n::t("不支持预览此文件"),
-                        FontId::proportional(12.0),
+                        FontId::proportional(crate::ui::tokens::font_px(12.0)),
                         pal().text_muted,
                     );
                 } else {
@@ -1159,7 +1173,7 @@ impl ImageBrowser {
                         } else {
                             crate::i18n::t("正在加载…")
                         },
-                        FontId::proportional(12.0),
+                        FontId::proportional(crate::ui::tokens::font_px(12.0)),
                         pal().text_muted,
                     );
                 }
@@ -1188,7 +1202,7 @@ impl ImageBrowser {
                 rect.center() + Vec2::new(0.0, 18.0),
                 Align2::CENTER_CENTER,
                 crate::i18n::t("选择一张图片查看预览"),
-                FontId::proportional(12.0),
+                FontId::proportional(crate::ui::tokens::font_px(12.0)),
                 pal().text_muted,
             );
         }
@@ -1209,7 +1223,7 @@ impl ImageBrowser {
                     ui.add(
                         egui::Label::new(
                             egui::RichText::new(fname)
-                                .size(14.0)
+                                .size(crate::ui::tokens::font_px(14.0))
                                 .strong()
                                 .color(pal().text),
                         )
@@ -1247,17 +1261,25 @@ impl ImageBrowser {
                     if !parts.is_empty() {
                         ui.label(
                             egui::RichText::new(parts.join("  ·  "))
-                                .size(12.0)
+                                .size(crate::ui::tokens::font_px(12.0))
                                 .color(pal().text_2),
                         );
                     }
                     if let Some(exif) = meta.and_then(|m| m.exif.as_deref()) {
                         ui.add_space(2.0);
-                        ui.label(egui::RichText::new(exif).size(11.5).color(pal().text_2));
+                        ui.label(
+                            egui::RichText::new(exif)
+                                .size(crate::ui::tokens::font_px(11.5))
+                                .color(pal().text_2),
+                        );
                     }
                     if let Some(hint) = meta.and_then(|m| m.hint.as_deref()) {
                         ui.add_space(2.0);
-                        ui.label(egui::RichText::new(hint).size(11.5).color(pal().text_2));
+                        ui.label(
+                            egui::RichText::new(hint)
+                                .size(crate::ui::tokens::font_px(11.5))
+                                .color(pal().text_2),
+                        );
                     }
                 } else {
                     if self.hidden_unsupported > 0
@@ -1274,7 +1296,7 @@ impl ImageBrowser {
                             egui::RichText::new(crate::i18n::t(
                                 "单击缩略图查看预览与信息，双击进入查看器。",
                             ))
-                            .size(12.0)
+                            .size(crate::ui::tokens::font_px(12.0))
                             .color(pal().text_2),
                         );
                     }

@@ -43,6 +43,9 @@ pub(crate) struct Settings {
     /// built-in or custom language pack code (e.g. `zh-CN`, `en`, `ja`).
     #[serde(default)]
     pub(crate) locale: String,
+    /// UI font size multiplier (1.0 = original design baseline).
+    #[serde(default = "default_font_scale")]
+    pub(crate) font_scale: f32,
     #[serde(default)]
     pub(crate) window: Option<[f32; 2]>,
     #[serde(default)]
@@ -63,6 +66,10 @@ fn default_interval() -> u64 {
     3000
 }
 
+fn default_font_scale() -> f32 {
+    crate::ui::tokens::DEFAULT_FONT_SCALE
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -81,6 +88,7 @@ impl Default for Settings {
             video_muted: false,
             smb_connections: Vec::new(),
             locale: String::new(),
+            font_scale: default_font_scale(),
             window: None,
             window_pos: None,
             slide_interval_ms: default_interval(),
@@ -98,6 +106,7 @@ pub(crate) fn load() -> Settings {
         return Settings::default();
     };
     let mut settings: Settings = serde_json::from_str(&text).unwrap_or_default();
+    settings.font_scale = crate::ui::tokens::clamp_font_scale(settings.font_scale);
     if migrate_legacy_smb_passwords(&mut settings)
         && let Err(e) = save(&settings)
     {
@@ -189,6 +198,7 @@ mod tests {
         assert!(!back.video_muted);
         assert!(back.smb_connections.is_empty());
         assert!(back.locale.is_empty());
+        assert_eq!(back.font_scale, crate::ui::tokens::DEFAULT_FONT_SCALE);
         assert_eq!(back.slide_interval_ms, 3000);
     }
 
@@ -223,6 +233,8 @@ mod tests {
 
         let empty: Settings = serde_json::from_str("{}").unwrap();
         assert!(empty.smb_connections.is_empty());
+        assert_eq!(legacy.font_scale, crate::ui::tokens::DEFAULT_FONT_SCALE);
+        assert_eq!(empty.font_scale, crate::ui::tokens::DEFAULT_FONT_SCALE);
     }
 
     #[test]

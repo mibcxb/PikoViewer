@@ -284,12 +284,33 @@ pub(crate) fn install_theme(ctx: &egui::Context) {
     v.widgets.open.corner_radius = egui::CornerRadius::same(RADIUS_CONTROL);
 
     ctx.set_visuals(v);
+    let font_px = crate::ui::tokens::font_px;
     ctx.all_styles_mut(|s| {
         s.spacing.item_spacing = egui::vec2(SPACE_2, SPACE_2);
         s.spacing.button_padding = egui::vec2(SPACE_3, 6.0);
-        s.spacing.interact_size.y = 26.0;
+        s.spacing.interact_size.y = font_px(24.0).max(26.0);
         s.spacing.menu_margin = egui::Margin::same(6);
         s.animation_time = 0.12;
+        s.text_styles.insert(
+            egui::TextStyle::Small,
+            egui::FontId::proportional(font_px(9.0)),
+        );
+        s.text_styles.insert(
+            egui::TextStyle::Body,
+            egui::FontId::proportional(font_px(13.0)),
+        );
+        s.text_styles.insert(
+            egui::TextStyle::Button,
+            egui::FontId::proportional(font_px(13.0)),
+        );
+        s.text_styles.insert(
+            egui::TextStyle::Heading,
+            egui::FontId::proportional(font_px(18.0)),
+        );
+        s.text_styles.insert(
+            egui::TextStyle::Monospace,
+            egui::FontId::monospace(font_px(13.0)),
+        );
     });
 }
 

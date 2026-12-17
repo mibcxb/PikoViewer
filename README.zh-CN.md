@@ -28,7 +28,7 @@
 - 本地磁盘目录树 + 快速访问（图片 / 桌面 / 下载 / 主目录），目录树异步懒加载，树下预览面板。
 - 异步扫描；名称自然排序 / 降序 / 类型 / 大小 / 时间排序，文件夹优先；递归搜索防抖与取消。
 - 网格尺寸三档（小 / 中 / 大）、多选（Ctrl / Shift / Ctrl+A）、右键菜单、拖入文件/文件夹、隐藏不支持文件计数并可一键显示。
-- 浅色 / 深色 / 跟随系统主题；配置与 SQLite 缩略图缓存按平台规范存放。
+- 浅色 / 深色 / 跟随系统主题；内置 Sarasa Gothic SC 字体让中英文更清晰，界面字号可调（85%–150%，默认 110%）；配置与 SQLite 缩略图缓存按平台规范存放。
 
 ### 查看器
 
@@ -73,7 +73,7 @@
 
 ### 设置与持久化
 
-- 独立设置页（非弹出框）：界面语言、主题、网格尺寸、预览面板、不支持文件、默认排序、递归搜索、恢复上次文件夹、删除前确认、胶片条显隐、幻灯片间隔、视频音量/静音、SMB 路径管理、清空缩略图缓存、显示配置/缓存路径、运行模式（标准 / 便携）与语言目录入口。
+- 独立设置页（非弹出框）：界面语言、界面字号（85%–150%，默认 110%，即时生效）、主题、网格尺寸、预览面板、不支持文件、默认排序、递归搜索、恢复上次文件夹、删除前确认、胶片条显隐、幻灯片间隔、视频音量/静音、SMB 路径管理、清空缩略图缓存、显示配置/缓存路径、运行模式（标准 / 便携）与语言目录入口。
 - 设置修改后 2 秒内去抖落盘，正常退出也会保存；窗口尺寸/位置会恢复，并在支持的平台 clamp 到虚拟桌面范围内。
 - 数据目录：Windows `%APPDATA%\PikoViewer`；macOS `~/Library/Application Support/PikoViewer` 与 `~/Library/Caches/PikoViewer`；Linux `$XDG_CONFIG_HOME/PikoViewer`（默认 `~/.config`）与 `$XDG_CACHE_HOME/PikoViewer`（默认 `~/.cache`）。首次启动会自动迁移旧 `rImageViewer` 目录的数据。便携模式下改为 `<exe 所在目录>/data` 与 `<exe 所在目录>/data/cache`。
 
@@ -187,7 +187,7 @@ PikoViewer 采用 **Apache License 2.0** 开源（见 [LICENSE](LICENSE) 与 [NO
 
 - `THIRD_PARTY_NOTICES.md` 覆盖 `Cargo.lock` 解析出的全部 **542** 个三方包（包括构建、开发及跨平台依赖），列出声明的许可与 PikoViewer 选择的许可。
 - 对于提供多个许可选项（`OR`）的 crate，PikoViewer 选择宽松许可（MIT / Apache-2.0 / BSD / BSL / ISC / Zlib / bzip2-1.0.6），不选择 GPL/LGPL 选项。
-- 内嵌的 `epaint_default_fonts` 字体保留 OFL-1.1 与 Ubuntu Font Licence 声明；其他额外 notice 文件（如 `cfg_aliases`、`crossbeam-channel`、`normpath`）均包含在许可文本汇总中。
+- 内嵌的 `epaint_default_fonts` 字体保留 OFL-1.1 与 Ubuntu Font Licence 声明；内置的 Sarasa Gothic SC Regular 字体按 SIL Open Font License 1.1 分发。其他额外 notice 文件（如 `cfg_aliases`、`crossbeam-channel`、`normpath`）均包含在许可文本汇总中。
 - **FFmpeg / ffprobe** 是可选外部程序，不随应用打包也不链接进二进制，由用户按自身许可单独安装。
 - SQLite（通过 `rusqlite` / `libsqlite3-sys` 的 bundled 特性）属于公有领域，Rust 绑定为 MIT 许可。
 - 更新依赖后可用以下命令重新生成声明：

@@ -12,7 +12,7 @@
 | 图标资源 | 运行时从 `env!("CARGO_MANIFEST_DIR")/assets/icons` 读 SVG，打包后的二进制换目录就丢图标 | `include_bytes!` 编译期嵌入 23 个 SVG |
 | 配置/缓存目录 | 只认 `%APPDATA%` 或 `~/.PikoViewer` | Windows `%APPDATA%\PikoViewer`；macOS `~/Library/Application Support/PikoViewer` + `~/Library/Caches/PikoViewer`；Linux `$XDG_CONFIG_HOME/PikoViewer`（默认 `~/.config`）+ `$XDG_CACHE_HOME/PikoViewer`（默认 `~/.cache`） |
 | ZIP 旧式文件名 | GBK 解码只支持 Windows（`MultiByteToWideChar`） | 改用纯 Rust `encoding_rs`，三大平台都能正确解码 UTF-8 / GBK，失败回退 CP437 |
-| 字体 | Linux 只列了少量路径，缺少 CJK 字体时中文会变方块 | 增加 Linux 常见发行版字体路径；Linux 额外用 `fc-match` 动态查找中文字体 |
+| 字体 | Linux 只列了少量路径，缺少 CJK 字体时中文会变方块 | 应用内嵌 Sarasa Gothic SC Regular 作为首选字体；保留 Linux 常见发行版字体路径与 `fc-match` 动态回退 |
 | FFmpeg 查找 | 只认 `FFMPEG_DIR` 和 Windows 固定路径 | macOS 增加 `/opt/homebrew/bin`、`/usr/local/bin`；Linux 增加 `/usr/bin`、`/usr/local/bin`、`/snap/bin`；最终回退 PATH |
 | 平台集成 | “在资源管理器中显示”非 Windows 全部走 `xdg-open`；壁纸不支持非 Windows | macOS `open -R`、`osascript` 设壁纸；Linux `xdg-open`、`gsettings`/`feh` 设壁纸（不支持时返回中文提示） |
 | 磁盘/挂载点 | 非 Windows 只显示 `/` | macOS 列出 `/Volumes/*`；Linux 列出 `/media/$USER/*`、`/run/media/$USER/*`、`/mnt/*` |
@@ -122,7 +122,7 @@ cargo build --release
   export LIBCLANG_PATH="$(brew --prefix llvm)/lib"
   ```
 - 可选 FFmpeg：`brew install ffmpeg`；或放入 `PATH` / 设置 `FFMPEG_DIR`。
-- 中文字体：系统自带 PingFang / Hiragino，无需额外安装。
+- 中文字体：应用内嵌 Sarasa Gothic SC Regular，系统自带 PingFang / Hiragino 作为后备，无需额外安装。
 - 实测环境：macOS 27.2.1 arm64、Xcode 自带 Apple clang 21、Rust stable 1.100.1；`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`（85 passed）、`cargo build --release` 及 `scripts/smoke_screenshots.py` 四个 GUI 冒烟场景（2444×1316）全部通过。
 - 目前仅 Apple Silicon 实机验证；Intel Mac 理论可构建但尚未验证。
 

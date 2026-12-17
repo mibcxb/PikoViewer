@@ -28,7 +28,7 @@
 - Local drive tree + quick access (Pictures / Desktop / Downloads / Home), lazy-loaded async directory tree, folder preview panel.
 - Async scanning, natural / descending / type / size / time sorting with folders first, debounced and cancellable recursive search.
 - Grid size presets (S / M / L), multi-select (`Ctrl`/`Shift`/`Ctrl+A`), context menu, drag-and-drop, hidden/unsupported file counter with one-click reveal.
-- Light / dark / system theme; configuration and SQLite thumbnail cache follow platform conventions.
+- Light / dark / system theme; bundled Sarasa Gothic SC font for crisp CJK text and adjustable UI text size (85%–150%, default 110%); configuration and SQLite thumbnail cache follow platform conventions.
 
 ### Viewer
 
@@ -73,7 +73,7 @@ Missing entries fall back to `base` (default `en`), then to the Chinese source s
 
 ### Settings & Persistence
 
-- Dedicated settings page (not a modal): interface language, theme, grid size, preview panel, unsupported files, default sort, recursive search, restore last folder, delete confirmation, filmstrip visibility, slideshow interval, video volume/mute, SMB paths, cache clearing, config/cache path display, run mode (standard / portable) and language folder access.
+- Dedicated settings page (not a modal): interface language, UI text size (85%–150%, default 110%, applied immediately), theme, grid size, preview panel, unsupported files, default sort, recursive search, restore last folder, delete confirmation, filmstrip visibility, slideshow interval, video volume/mute, SMB paths, cache clearing, config/cache path display, run mode (standard / portable) and language folder access.
 - Settings are debounced-saved within 2 seconds of changes and on exit; window size/position are restored and clamped to the virtual desktop where supported.
 - Data directories: Windows `%APPDATA%\PikoViewer`; macOS `~/Library/Application Support/PikoViewer` and `~/Library/Caches/PikoViewer`; Linux `$XDG_CONFIG_HOME/PikoViewer` (default `~/.config`) and `$XDG_CACHE_HOME/PikoViewer` (default `~/.cache`). First launch migrates data from the old `rImageViewer` folder when present. In portable mode these are replaced by `<exe dir>/data` and `<exe dir>/data/cache`.
 
@@ -187,7 +187,7 @@ Third-party Rust crates are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTIC
 
 - `THIRD_PARTY_NOTICES.md` covers all **542** third-party packages resolved in `Cargo.lock` (including build, dev and platform-specific dependencies), with declared and elected licenses.
 - Where a crate offers multiple options (`OR`), PikoViewer elects permissive options (MIT / Apache-2.0 / BSD / BSL / ISC / Zlib / bzip2-1.0.6); GPL/LGPL alternatives are not elected.
-- Bundled `epaint_default_fonts` fonts retain their OFL-1.1 and Ubuntu Font Licence notices; additional notice files (for example `cfg_aliases`, `crossbeam-channel`, `normpath`) are included in the bundle.
+- Bundled `epaint_default_fonts` fonts retain their OFL-1.1 and Ubuntu Font Licence notices; the bundled Sarasa Gothic SC Regular font is distributed under the SIL Open Font License 1.1. Additional notice files (for example `cfg_aliases`, `crossbeam-channel`, `normpath`) are included in the bundle.
 - **FFmpeg / ffprobe** are optional external executables, not bundled or linked; users install them separately under their own license.
 - SQLite (via `rusqlite` / `libsqlite3-sys` bundled) is in the public domain; the Rust bindings are MIT licensed.
 - Regenerate the notices after dependency updates with:

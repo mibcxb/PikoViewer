@@ -605,7 +605,7 @@ impl ImageBrowser {
                             ui.add(
                                 egui::Label::new(
                                     egui::RichText::new(time)
-                                        .size(11.0)
+                                        .size(crate::ui::tokens::font_px(11.0))
                                         .color(Color32::from_gray(110)),
                                 )
                                 .truncate(),
@@ -665,10 +665,14 @@ impl ImageBrowser {
         let text = text.into();
         let tip = tip.into();
         ui.add(
-            egui::Button::new(egui::RichText::new(text).color(dark::TEXT).size(12.0))
-                .fill(dark::PANEL_2)
-                .stroke(egui::Stroke::new(1.0, dark::BORDER))
-                .corner_radius(8),
+            egui::Button::new(
+                egui::RichText::new(text)
+                    .color(dark::TEXT)
+                    .size(crate::ui::tokens::font_px(12.0)),
+            )
+            .fill(dark::PANEL_2)
+            .stroke(egui::Stroke::new(1.0, dark::BORDER))
+            .corner_radius(8),
         )
         .on_hover_text(tip)
     }
@@ -724,7 +728,7 @@ impl ImageBrowser {
                 egui::Label::new(
                     egui::RichText::new(fname)
                         .color(dark::TEXT)
-                        .size(14.0)
+                        .size(crate::ui::tokens::font_px(14.0))
                         .strong(),
                 )
                 .truncate(),
@@ -732,13 +736,13 @@ impl ImageBrowser {
             ui.label(
                 egui::RichText::new(format!("{} / {}", idx + 1, total))
                     .color(dark::TEXT_2)
-                    .size(12.0),
+                    .size(crate::ui::tokens::font_px(12.0)),
             );
             if w > 0 && h > 0 {
                 ui.label(
                     egui::RichText::new(format!("{} × {}", w, h))
                         .color(dark::TEXT_2)
-                        .size(12.0),
+                        .size(crate::ui::tokens::font_px(12.0)),
                 );
             }
             ui.separator();
@@ -748,7 +752,7 @@ impl ImageBrowser {
             ui.label(
                 egui::RichText::new(format!("{:.0}%", zoom_pct * 100.0))
                     .color(dark::TEXT)
-                    .size(12.0),
+                    .size(crate::ui::tokens::font_px(12.0)),
             );
             if Self::dark_button(ui, "+", crate::i18n::t("放大 (+)")).clicked() {
                 self.zoom *= 1.25;
@@ -833,23 +837,31 @@ impl ImageBrowser {
                             ui.label(
                                 egui::RichText::new(format!("{} × {} px", w, h))
                                     .color(dark::TEXT_2)
-                                    .size(12.0),
+                                    .size(crate::ui::tokens::font_px(12.0)),
                             );
                         }
                         if let Some(sz) = size {
                             ui.label(
                                 egui::RichText::new(format!("{:.1} KB", sz as f64 / 1024.0))
                                     .color(dark::TEXT_2)
-                                    .size(12.0),
+                                    .size(crate::ui::tokens::font_px(12.0)),
                             );
                         }
                         if let Some(exif) = exif_text {
                             ui.add_space(6.0);
-                            ui.label(egui::RichText::new(exif).color(dark::TEXT_2).size(12.0));
+                            ui.label(
+                                egui::RichText::new(exif)
+                                    .color(dark::TEXT_2)
+                                    .size(crate::ui::tokens::font_px(12.0)),
+                            );
                         }
                         if let Some(hint) = extra_hint {
                             ui.add_space(6.0);
-                            ui.label(egui::RichText::new(hint).color(dark::TEXT_2).size(12.0));
+                            ui.label(
+                                egui::RichText::new(hint)
+                                    .color(dark::TEXT_2)
+                                    .size(crate::ui::tokens::font_px(12.0)),
+                            );
                         }
                     });
             });
@@ -952,7 +964,7 @@ impl ImageBrowser {
                 avail.center(),
                 Align2::CENTER_CENTER,
                 crate::i18n::t("\u{6b63}\u{5728}\u{52a0}\u{8f7d}\u{2026}"),
-                FontId::proportional(15.0),
+                FontId::proportional(crate::ui::tokens::font_px(15.0)),
                 dark::TEXT_2,
             );
             ctx.request_repaint_after(Duration::from_millis(50));
@@ -1145,7 +1157,7 @@ impl ImageBrowser {
             avail.center() - Vec2::new(0.0, 18.0),
             Align2::CENTER_CENTER,
             crate::i18n::t("\u{65e0}\u{6cd5}\u{89e3}\u{7801}\u{8fd9}\u{5f20}\u{56fe}\u{7247}"),
-            FontId::proportional(15.0),
+            FontId::proportional(crate::ui::tokens::font_px(15.0)),
             dark::TEXT_2,
         );
         let btn_rect = egui::Rect::from_center_size(
@@ -1157,7 +1169,7 @@ impl ImageBrowser {
             egui::Button::new(
                 egui::RichText::new(crate::i18n::t("\u{91cd}\u{8bd5}"))
                     .color(dark::TEXT)
-                    .size(12.0),
+                    .size(crate::ui::tokens::font_px(12.0)),
             )
             .fill(dark::PANEL_2)
             .stroke(egui::Stroke::new(1.0, dark::BORDER))
@@ -1247,7 +1259,7 @@ impl ImageBrowser {
                                 img_rect.center(),
                                 Align2::CENTER_CENTER,
                                 crate::i18n::t("失败"),
-                                FontId::proportional(11.0),
+                                FontId::proportional(crate::ui::tokens::font_px(11.0)),
                                 dark::TEXT_MUTED,
                             );
                         }
@@ -1265,7 +1277,7 @@ impl ImageBrowser {
                             egui::pos2(rect.center().x, rect.bottom() - 5.0),
                             Align2::CENTER_BOTTOM,
                             short,
-                            FontId::proportional(10.0),
+                            FontId::proportional(crate::ui::tokens::font_px(10.0)),
                             dark::TEXT_2,
                         );
                         if is_cur {
