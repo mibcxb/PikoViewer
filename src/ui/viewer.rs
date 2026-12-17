@@ -553,6 +553,7 @@ impl ImageBrowser {
         };
         {
             egui::Panel::bottom("video_controls")
+                .show_separator_line(false)
                 .frame(
                     egui::Frame::default()
                         .fill(dark::PANEL)
@@ -1440,6 +1441,7 @@ impl ImageBrowser {
         let files = self.media_files();
         egui::Panel::top("strip")
             .exact_size(STRIP_HEIGHT)
+            .show_separator_line(false)
             .frame(egui::Frame::default().fill(dark::PANEL))
             .show(ui, |ui| {
                 ui.add_space(6.0);

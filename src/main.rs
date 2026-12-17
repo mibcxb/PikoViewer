@@ -1783,6 +1783,7 @@ impl eframe::App for ImageBrowser {
             }
             egui::Panel::bottom("viewer_bar")
                 .exact_size(50.0)
+                .show_separator_line(false)
                 .frame(
                     egui::Frame::default()
                         .fill(dark::PANEL)
