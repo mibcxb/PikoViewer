@@ -6,6 +6,8 @@ param(
     [string]$PortableZipPath = "",
     [string]$MacArm64ZipPath = "",
     [string]$MacX64ZipPath = "",
+    [string]$LinuxX64ZipPath = "",
+    [string]$LinuxArm64ZipPath = "",
     [string]$SiteRepo = "",
     [switch]$SkipSiteUpdate,
     [switch]$UpdateSiteOnly,
@@ -54,9 +56,15 @@ if (-not $MacArm64ZipPath) {
 if (-not $MacX64ZipPath) {
     $MacX64ZipPath = Find-ReleaseArchive "PikoViewer-*-macos-x64.zip"
 }
+if (-not $LinuxX64ZipPath) {
+    $LinuxX64ZipPath = Find-ReleaseArchive "PikoViewer-*-linux-x64.zip"
+}
+if (-not $LinuxArm64ZipPath) {
+    $LinuxArm64ZipPath = Find-ReleaseArchive "PikoViewer-*-linux-arm64.zip"
+}
 
 $artifacts = @($ExePath)
-foreach ($archive in @($PortableZipPath, $MacArm64ZipPath, $MacX64ZipPath)) {
+foreach ($archive in @($PortableZipPath, $MacArm64ZipPath, $MacX64ZipPath, $LinuxX64ZipPath, $LinuxArm64ZipPath)) {
     if ($archive) {
         if (-not (Test-Path -LiteralPath $archive)) {
             throw "Missing release archive: $archive"
@@ -179,6 +187,18 @@ function Update-SiteRelease {
         $release["macX64Size"] = Format-Size $macItem.Length
         $release["macX64Sha256"] = Get-Sha256 $MacX64ZipPath
     }
+    if ($LinuxX64ZipPath) {
+        $linuxItem = Get-Item -LiteralPath $LinuxX64ZipPath
+        $release["linuxX64Name"] = $linuxItem.Name
+        $release["linuxX64Size"] = Format-Size $linuxItem.Length
+        $release["linuxX64Sha256"] = Get-Sha256 $LinuxX64ZipPath
+    }
+    if ($LinuxArm64ZipPath) {
+        $linuxItem = Get-Item -LiteralPath $LinuxArm64ZipPath
+        $release["linuxArm64Name"] = $linuxItem.Name
+        $release["linuxArm64Size"] = Format-Size $linuxItem.Length
+        $release["linuxArm64Sha256"] = Get-Sha256 $LinuxArm64ZipPath
+    }
 
     if (-not $release.Contains("macArm64Name") -or -not [string]$release["macArm64Name"]) {
         $release["macArm64Name"] = "PikoViewer-$version-macos-arm64.zip"
@@ -186,13 +206,19 @@ function Update-SiteRelease {
     if (-not $release.Contains("macX64Name") -or -not [string]$release["macX64Name"]) {
         $release["macX64Name"] = "PikoViewer-$version-macos-x64.zip"
     }
-    foreach ($pendingField in @("macArm64Size", "macArm64Sha256", "macX64Size", "macX64Sha256")) {
+    if (-not $release.Contains("linuxX64Name") -or -not [string]$release["linuxX64Name"]) {
+        $release["linuxX64Name"] = "PikoViewer-$version-linux-x64.zip"
+    }
+    if (-not $release.Contains("linuxArm64Name") -or -not [string]$release["linuxArm64Name"]) {
+        $release["linuxArm64Name"] = "PikoViewer-$version-linux-arm64.zip"
+    }
+    foreach ($pendingField in @("macArm64Size", "macArm64Sha256", "macX64Size", "macX64Sha256", "linuxX64Size", "linuxX64Sha256", "linuxArm64Size", "linuxArm64Sha256")) {
         if (-not $release.Contains($pendingField)) {
             $release[$pendingField] = ""
         }
     }
 
-    foreach ($field in @("version", "buildDate", "exeName", "exeSize", "exeSha256", "portableName", "portableSize", "portableSha256", "macArm64Name", "macX64Name")) {
+    foreach ($field in @("version", "buildDate", "exeName", "exeSize", "exeSha256", "portableName", "portableSize", "portableSha256", "macArm64Name", "macX64Name", "linuxX64Name", "linuxArm64Name")) {
         if (-not $release.Contains($field) -or -not [string]$release[$field]) {
             throw "PikoViewer/release.json is missing '$field'. Pass -PortableZipPath / -MacArm64ZipPath / -MacX64ZipPath if archives are not built yet."
         }
