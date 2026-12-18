@@ -51,8 +51,8 @@ fn stacked_preview_meta_height(heights: &[f32], gap: f32, max_height: f32) -> f3
 }
 
 fn breadcrumb_label(p: &Path) -> String {
-    if crate::smb::is_smb_path(p) {
-        crate::smb::crumb_label(p)
+    if crate::remote::is_remote_path(p) {
+        crate::remote::crumb_label(p)
     } else {
         let s = crate::paths::display_path(p);
         if s.ends_with("!/") {
@@ -206,7 +206,7 @@ impl ImageBrowser {
         if self.view_dirs.contains(p) {
             self.navigate(p);
         } else if is_archive_ext(p) {
-            if crate::smb::is_smb_path(p) {
+            if crate::remote::is_remote_path(p) {
                 self.toast = Some((crate::i18n::t("暂不支持直接浏览远程压缩包"), Instant::now()));
                 return;
             }
@@ -217,7 +217,7 @@ impl ImageBrowser {
     }
 
     pub(crate) fn context_menu_for(&mut self, ui: &mut egui::Ui, f: &Path) {
-        let virtual_entry = is_archive_entry(f) || crate::smb::is_smb_path(f);
+        let virtual_entry = is_archive_entry(f) || crate::remote::is_remote_path(f);
         if ui.button(crate::i18n::t("打开")).clicked() {
             self.open_path(f);
             ui.close();
@@ -293,7 +293,7 @@ impl ImageBrowser {
         if let Err(e) = std::thread::Builder::new()
             .name("copy-image".into())
             .spawn(move || {
-                let res = if crate::smb::is_smb_path(&path) {
+                let res = if crate::remote::is_remote_path(&path) {
                     match crate::paths::file_bytes(&path) {
                         Some(bytes) => platform::copy_image_bytes(bytes.as_slice()),
                         None => Err(crate::i18n::t("无法读取远程图片")),
@@ -1011,7 +1011,7 @@ impl ImageBrowser {
             let hidden_unsupported = self.hidden_unsupported;
             let can_go_up = self.current_dir.parent().is_some()
                 || crate::paths::is_archive_entry(&self.current_dir)
-                || crate::smb::is_smb_path(&self.current_dir);
+                || crate::remote::is_remote_path(&self.current_dir);
             let mut clear_filter = false;
             let mut enable_unsupported = false;
             let mut refresh = false;

@@ -8,7 +8,7 @@
 
 ## 1. 概述
 
-PikoViewer（微图）是一个基于 **Rust + egui/eframe** 开发的极简跨平台图片浏览器,采用**类 FastStone** 布局(左侧快速访问与目录树 + 中间缩略图网格 + 右侧预览与信息栏)。除图片浏览外,还支持 **GIF 动画、视频播放、zip/7z/tar 家族压缩包浏览、SMB/Samba 远程共享浏览** 等扩展能力。
+PikoViewer（微图）是一个基于 **Rust + egui/eframe** 开发的极简跨平台图片浏览器,采用**类 FastStone** 布局(左侧快速访问与目录树 + 中间缩略图网格 + 右侧预览与信息栏)。除图片浏览外,还支持 **GIF 动画、视频播放、zip/7z/tar 家族压缩包浏览、SMB/Samba、WebDAV 与 SFTP 远程共享浏览** 等扩展能力。
 
 - **技术栈**:Rust(edition 2024)、egui/eframe 0.38(glow 渲染)、image 0.25(图像编解码)、rusqlite(SQLite 缩略图缓存)、zip / sevenz-rust / tar / 纯 Rust flate2 / bzip2 / lzma-rust2(压缩包)、resvg(SVG/图标栅格化)、kamadak-exif(EXIF)、encoding_rs(旧式 ZIP 文件名)、cpal(音频输出)、smb2(纯 Rust SMB2/3 客户端)、tokio(SMB 运行时)、FFmpeg CLI(视频/音频解码)。
 - **跨平台**:Windows / macOS / Linux 均可编译运行;无 JVM 等运行时依赖,单可执行文件分发。
@@ -22,7 +22,7 @@ PikoViewer（微图）是一个基于 **Rust + egui/eframe** 开发的极简跨�
 - 界面与多语言：内置简体中文 / English，启动跟随系统语言，设置页可即时切换；支持 `<数据目录>/lang/*.json` 自定义语言包（schema 与 winapp-updater 一致，缺失条目回退 base/en/中文源串）；便携模式（可执行文件旁放置 `portable.flag`）将配置/缓存/语言包保存到 `data/` 下，无需安装。
 - 浏览与文件操作：界面语言可切换、单行工具栏、浅色/深色/跟随系统主题、快速访问 + 异步目录树 + 树下 4:3 预览、去卡片化网格、多选、右键菜单、删除到回收站、重命名、异步复制图片/路径、定位、设为桌面背景尝试、拖入文件/文件夹、递归搜索防抖与取消、目录 mtime 监听、设置持久化（Windows `%APPDATA%/PikoViewer`、macOS `Application Support`、Linux XDG，便携模式为 exe 旁 `data/`，2 秒去抖保存）。
 - 视频/音频：FFmpeg 视频帧 + cpal PCM 音频输出、暂停/Seek/静音/音量、音频时钟驱动视频节奏；大图 tiling（概览 + 1024px 瓦片 LRU）。
-- SMB/Samba：设置页独立“SMB / Samba 共享”区域，支持添加多个路径（主机、共享、可选子目录），后台连接不阻塞 UI，已连接/已保存路径管理（连接、断开、删除；密码经 `secrets`/`keyring` 存入系统凭据库，settings.json 仅保存 `password_saved` 标记，旧明文密码启动时自动迁移，删除路径同步删除凭据）；每条路径作为独立目录树根节点与“此电脑”并列显示，未连接根节点点击触发自动连接并导航，目录懒加载；远程图片支持缩略图、预览、全图/分块查看、GIF、信息/EXIF、复制图片/路径；远程视频按需下载到缓存目录后播放；元数据与文件字节有内存缓存和并发下载去重。
+- 远程连接（`remote` 统一抽象 + `smb` / `webdav` / `sftp`）：设置页“网络连接（SMB / WebDAV / SFTP）”区域，协议选择后可添加多个路径（SMB：主机/共享/子目录；WebDAV：HTTP(S) URL/子目录/可选认证/自签名证书放行；SFTP：主机/端口/目录/用户名/密码或私钥文件），后台连接不阻塞 UI，已连接/已保存路径管理（连接、断开、删除；密码经 `secrets`/`keyring` 存入系统凭据库，settings.json 仅保存 `password_saved` 标记，旧明文密码启动时自动迁移，删除路径同步删除密码）；所有协议共用目录树、扫描、缩略图、预览、查看器、GIF/视频缓存与远程读取管线；远程暂不支持直接浏览压缩包、递归搜索与自动监听，远程视频先下载到缓存再播放；SFTP 当前尚未校验 known_hosts。除凭据）；每条路径作为独立目录树根节点与“此电脑”并列显示，未连接根节点点击触发自动连接并导航，目录懒加载；远程图片支持缩略图、预览、全图/分块查看、GIF、信息/EXIF、复制图片/路径；远程视频按需下载到缓存目录后播放；元数据与文件字节有内存缓存和并发下载去重。
 - 格式：JPG/PNG/APNG(首帧)/GIF/BMP/WebP(含动图提示)/TIFF(多页提示)/ICO/SVG/zip/7z/tar/tar.gz/tar.bz2/tar.xz/嵌套压缩包/FFmpeg 视频；压缩包内 GIF 可播放，包内视频暂不支持。
 - 跨平台：代码与依赖（含纯 Rust smb2 与纯 Rust tar 家族解码）已按 Windows/macOS/Linux 整理；Windows、macOS（Apple Silicon）与 Ubuntu 24.04 x86_64 均已实机验证（fmt/clippy/测试/release 构建/截图冒烟；Linux 在 Xvfb + 软件 OpenGL 下完成），真实桌面剪贴板/壁纸/输入法与 SMB NAS 仍待手动验证（见 `docs/CROSS_PLATFORM.md`）。
 - 已知限制：Windows 长路径已统一清理；归档虚拟路径仍以 `PathBuf` 为载体，但内部使用 NUL 分隔符（展示为 `archive!/inner`），不会与真实文件名或包内条目中的 `!/` 混淆；压缩 tar 不支持随机访问，列目录/读取需从头流式扫描；SMB 暂不支持直接浏览远程压缩包，远程目录暂不支持递归搜索与 mtime 自动监听，远程视频需完整下载到缓存后播放；内置界面翻译仅简体中文/English，其他语言需自定义语言包，RTL 排版支持不完整；HEIC/AVIF/RAW、包内视频、音频不可用设备提示、T22 拖出/文件关联/安装包仍待做。

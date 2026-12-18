@@ -2,7 +2,7 @@
 
 > 更新时间：2026-12-17  
 > 结论：**可以跨平台运行**，核心依赖（egui/eframe glow、image、rusqlite bundled、resvg、Encoding_rs、cpal、trash、arboard、opener）都支持三大桌面平台。  
-> 当前状态：**Windows 与 macOS（Apple Silicon，macOS 27.2.1）及 Ubuntu 24.04 x86_64 均已实机构建、测试、clippy 与截图冒烟验证**（Linux 在 Xvfb + 软件 OpenGL 下完成）；真实桌面剪贴板/壁纸/输入法与 SMB NAS 仍待手动验证。
+> 当前状态：**Windows 与 macOS（Apple Silicon，macOS 27.2.1）及 Ubuntu 24.04 x86_64 均已实机构建、测试、clippy 与截图冒烟验证**（Linux 在 Xvfb + 软件 OpenGL 下完成）；真实桌面剪贴板/壁纸/输入法与真实 SMB/WebDAV/SFTP 服务仍待手动验证。
 
 ## 1. 已修复的跨平台阻塞项
 
@@ -28,9 +28,10 @@
 - **壁纸**：Linux 支持 GNOME 风格 `gsettings` 或 `feh`；KDE/XFCE 等桌面可能返回“当前桌面环境暂不支持设置壁纸”。
 - **文件系统监听**：目前基于目录 `mtime` 轮询，三平台一致，不依赖平台 API。
 - **中文文件名/路径**：macOS/Linux 使用 UTF-8 系统路径；ZIP 旧式文件名已用 `encoding_rs` 统一解码。
-- **便携模式**：在可执行文件同目录放置 `portable.flag` 后，配置、缩略图/SMB 缓存与语言包统一保存到该目录下的 `data/`（缓存位于 `data/cache/`），不写注册表；三大平台行为一致。
+- **便携模式**：在可执行文件同目录放置 `portable.flag` 后，配置、缩略图/远程缓存与语言包统一保存到该目录下的 `data/`（缓存位于 `data/cache/`），不写注册表；三大平台行为一致。
 - **多语言**：内置简体中文与 English；自定义语言包放在 `<数据目录>/lang/*.json`（便携模式对应 `<exe>/data/lang/`）。egui 对 RTL 文本支持有限。
 - **SMB/Samba**：使用纯 Rust `smb2` + `tokio`，无系统 SMB 库/FFI 依赖，三平台一致；支持多条共享/子目录路径，每条作为目录树根节点；需要目标主机 TCP 445（或主机字段显式指定端口）可达。SMB 远程视频播放需系统 FFmpeg，并将视频下载到应用缓存目录（Windows `%LOCALAPPDATA%` 不在使用，统一为 `%APPDATA%\PikoViewer` 缓存；macOS `~/Library/Caches/PikoViewer`；Linux `$XDG_CACHE_HOME/PikoViewer`）。已保存 SMB 密码通过 `keyring` 存入系统凭据库（Windows Credential Manager / macOS Keychain / Linux Secret Service），`settings.json` 不保存明文密码；Linux 无 Secret Service 守护进程时保存密码会失败并给出提示。
+- **WebDAV / SFTP**：通过 `src/remote.rs` 统一接入目录树、扫描、缩略图、预览、查看器与视频缓存管线。WebDAV 使用 `reqwest`（rustls）与 `roxmltree` 解析 PROPFIND，支持 HTTP/HTTPS、Basic 认证、可选自签名证书放行；SFTP 使用纯 Rust `russh` + `russh-sftp`，支持密码或私钥文件。连接与密码存储与 SMB 共用设置页“网络连接”区域；SFTP 当前首次连接直接接受主机密钥，尚未校验 known_hosts。
 
 ## 3. 各平台编译说明
 
@@ -39,7 +40,7 @@
 - **Rust**：安装 Rust stable（推荐使用 [rustup](https://rustup.rs/)）。项目 `Cargo.toml` 要求 `rust-version = 1.95`（edition 2024），macOS/Linux/Windows 实机验证使用 Rust 1.97.1–1.100.1。
 - **开发检查组件**（可选）：`rustup component add rustfmt clippy`。
 - **C 编译器**：`rusqlite` 使用 bundled SQLite，需要目标平台的 C 编译器；归档（tar/zip/7z 压缩）、SMB、凭据库等其余依赖为纯 Rust 或系统 API，无需额外的 cmake/nasm。
-- **FFmpeg（可选）**：只有视频/音频播放和视频缩略图需要；不安装不影响图片、GIF、压缩包和 SMB 图片浏览。
+- **FFmpeg（可选）**：只有视频/音频播放和视频缩略图需要；不安装不影响图片、GIF、压缩包和远程图片浏览。
 - **当前不提供 .app / 安装包**：三平台都直接生成单个可执行文件，可配合 `portable.flag` 便携运行。
 
 常用命令（必须先完成下方对应平台的前置依赖）：
@@ -155,7 +156,7 @@ cargo build --release
 - `libx11-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev`：eframe/winit/glutin 的 X11、Wayland 与 OpenGL 构建依赖。
 - `libfontconfig1-dev fontconfig`：字体配置/中文字体查找；`fonts-noto-cjk` 提供系统 CJK 回退字体（缺失时仍可使用内置 Sarasa 子集，生僻字可能回退失败，debug 日志会记录 `fonts: no system CJK font found`）。
 - 可选 `ffmpeg`：视频/音频播放。
-- SMB 密码保存依赖桌面 Secret Service（GNOME Keyring / KWallet）；纯服务器/无桌面会话下保存 SMB 密码会失败并给出提示。
+- 远程协议密码保存依赖桌面 Secret Service（GNOME Keyring / KWallet）；纯服务器/无桌面会话下保存 SMB/WebDAV/SFTP 密码会失败并给出提示。
 
 **无头环境运行 GUI 冒烟**（CI 或服务器无显示器）：
 
@@ -203,7 +204,7 @@ cargo build --release
 - `src/fs_scan.rs`：`home_dir`、隐藏/系统文件判断（Windows 属性 / Unix 点文件）
 - `src/media/video.rs`：FFmpeg 发现与视频解码；`src/media/audio.rs`：cpal 音频
 - `src/archive.rs`：ZIP / 7z / tar 家族读取（`tar`、纯 Rust `flate2`/`bzip2`/`lzma-rust2`，跨平台无 C 构建依赖）；ZIP 文件名 UTF-8/GBK/CP437 解码（`encoding_rs`）
-- `src/smb.rs`：SMB/Samba 连接、远程路径/目录/读取/元数据缓存（纯 Rust `smb2`）；`src/secrets.rs`：系统凭据库封装（Windows Credential Manager / macOS Keychain / Linux Secret Service）
+- `src/remote.rs`：远程文件系统统一抽象（路径判断/父级/面包屑/目录列表/元数据/读取/本地缓存分发与连接枚举）；`src/smb.rs`：SMB/Samba 连接与远程路径/缓存（纯 Rust `smb2`）；`src/webdav.rs`：WebDAV 客户端；`src/sftp.rs`：SFTP 客户端；`src/secrets.rs`：系统凭据库封装（Windows Credential Manager / macOS Keychain / Linux Secret Service）
 - `src/i18n.rs`：界面多语言、系统语言检测（Windows `GetUserDefaultLocaleName` / Unix `LC_ALL` `LANG` / macOS `AppleLocale`）、自定义语言包加载
 - `.github/workflows/ci.yml`：Windows/macOS/Ubuntu 三平台 fmt + clippy + test 矩阵
 
@@ -229,4 +230,4 @@ python3 scripts/smoke_screenshots.py --exe target/release/PikoViewer
 - 测试数量随平台条件编译略有差异：Windows 为 **88 passed**，macOS / Linux 为 **85 passed**（3 个 Windows 专属路径/长路径测试不在 Unix 上运行）。
 - 当前 CI（`.github/workflows/ci.yml`）在 Windows / macOS / Ubuntu 上执行 fmt、clippy、test、release build；Linux job 额外生成 LLVM `lcov.info` 覆盖率报告并上传 artifact。
 - `scripts/generate_third_party_notices.py` 可在依赖变化后重新生成三方声明；`scripts/smoke_screenshots.py` 可生成临时图片和 `.tar.gz` 归档并校验四张 PNG 截图。
-- 各平台真实桌面环境下的剪贴板、壁纸、输入法、系统凭据库弹窗以及真实 SMB/NAS 连接仍需在对应环境手动验证；CI 不覆盖这些 GUI/网络交互。
+- 各平台真实桌面环境下的剪贴板、壁纸、输入法、系统凭据库弹窗以及真实 SMB/WebDAV/SFTP 连接仍需在对应环境手动验证；CI 不覆盖这些 GUI/网络交互。

@@ -172,7 +172,7 @@ impl ImageBrowser {
         let mut toggle: Option<(PathBuf, bool)> = None;
         let mut quick_open = self.tree_quick_open;
         let mut computer_open = self.tree_computer_open;
-        let mut smb_to_connect: Option<crate::smb::SmbConnection> = None;
+        let mut remote_to_connect: Option<crate::remote::RemoteConnection> = None;
         let id_base = ui.scope_id();
 
         if self.tree_group_row(
@@ -218,15 +218,15 @@ impl ImageBrowser {
                 }
             }
         }
-        // Each SMB path is an independent root, parallel to "此电脑".
-        let roots = self.smb_sidebar_roots();
+        // Each saved or connected remote root is parallel to "此电脑".
+        let roots = self.remote_sidebar_roots();
         for conn in roots {
             let root = conn.root_path();
-            if crate::smb::is_connected_path(&conn) {
+            if crate::remote::is_connected_path(&conn) {
                 self.tree_node(ui, &root, 0, &mut go, &mut toggle);
             } else {
                 let selected = self.current_dir == root;
-                let id = id_base.with(("smb_root", conn.key()));
+                let id = id_base.with(("remote_root", conn.key()));
                 let (clicked, _) = self.tree_row(
                     ui,
                     id,
@@ -239,7 +239,7 @@ impl ImageBrowser {
                     pal().text_muted,
                 );
                 if clicked {
-                    smb_to_connect = Some(conn);
+                    remote_to_connect = Some(conn);
                 }
             }
         }
@@ -265,27 +265,30 @@ impl ImageBrowser {
         if let Some(p) = go {
             self.navigate(&p);
         }
-        if let Some(conn) = smb_to_connect {
-            if self.smb_form.busy {
+        if let Some(conn) = remote_to_connect {
+            if self.remote_form.busy {
                 self.toast = Some((
-                    crate::i18n::t("正在连接其他 SMB 路径，请稍候"),
+                    crate::i18n::t("正在连接其他远程路径，请稍候"),
                     Instant::now(),
                 ));
             } else {
-                self.smb_pending_navigate = Some(conn.root_path());
+                self.remote_pending_navigate = Some(conn.root_path());
                 self.toast = Some((
-                    crate::i18n::tf("正在连接 SMB {}…", &[&conn.display_path()]),
+                    crate::i18n::tf(
+                        "正在连接 {} {}…",
+                        &[conn.protocol_label(), &conn.display_path()],
+                    ),
                     Instant::now(),
                 ));
                 let ctx = ui.ctx().clone();
-                self.spawn_smb_connect(conn, false, &ctx);
+                self.spawn_remote_connect(conn, false, &ctx);
             }
         }
     }
 
-    fn smb_sidebar_roots(&self) -> Vec<crate::smb::SmbConnection> {
-        let mut roots = self.settings.smb_connections.clone();
-        for c in crate::smb::connected_paths() {
+    fn remote_sidebar_roots(&self) -> Vec<crate::remote::RemoteConnection> {
+        let mut roots = crate::remote::saved_connections(&self.settings);
+        for c in crate::remote::connected_paths() {
             if !roots.iter().any(|r| r.key() == c.key()) {
                 roots.push(c);
             }
@@ -311,9 +314,9 @@ impl ImageBrowser {
         let subs = self.subdirs.get(path).cloned().unwrap_or_default();
         let loading = !loaded && self.subdirs_loading.contains(path);
         let has_children = !loaded || !subs.is_empty();
-        let is_smb = crate::smb::is_smb_path(path);
-        let name = if is_smb {
-            crate::smb::display_path(path)
+        let is_remote = crate::remote::is_remote_path(path);
+        let name = if is_remote {
+            crate::remote::display_path(path)
         } else {
             path.file_name()
                 .and_then(|s| s.to_str())
@@ -321,7 +324,7 @@ impl ImageBrowser {
                 .unwrap_or_else(|| path.to_string_lossy().to_string())
         };
         let selected = self.current_dir == path;
-        let default_expanded = if is_smb {
+        let default_expanded = if is_remote {
             let cur = self.current_dir.to_string_lossy();
             let p = path.to_string_lossy();
             cur != p && cur.starts_with(&format!("{}/", p.trim_end_matches('/')))
@@ -334,8 +337,8 @@ impl ImageBrowser {
             .copied()
             .unwrap_or(default_expanded);
         let id = ui.scope_id().with(("tree_node", path));
-        let icon = if is_smb {
-            if crate::smb::is_session_root(path) {
+        let icon = if is_remote {
+            if crate::remote::is_session_root(path) {
                 "ic_server"
             } else {
                 "ic_folder_tree"

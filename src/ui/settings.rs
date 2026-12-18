@@ -6,41 +6,171 @@ use crate::ImageBrowser;
 use crate::config;
 use crate::model::{GridSize, SortType, ThemePref, UiFontPref};
 use crate::platform;
-use crate::smb::{self, SmbConnection};
+use crate::remote::{self, RemoteConnection, RemoteKind};
+use crate::sftp::SftpConnection;
+use crate::smb::SmbConnection;
 use crate::thumbnail;
 use crate::ui::tokens::pal;
+use crate::webdav::WebDavConnection;
 use eframe::egui;
 use egui::RichText;
 
-pub(crate) struct SmbForm {
-    pub(crate) host: String,
-    pub(crate) share: String,
-    pub(crate) path: String,
-    pub(crate) domain: String,
-    pub(crate) username: String,
-    pub(crate) password: String,
-    pub(crate) guest: bool,
+pub(crate) struct RemoteForm {
+    pub(crate) kind: RemoteKind,
+    pub(crate) smb_host: String,
+    pub(crate) smb_share: String,
+    pub(crate) smb_path: String,
+    pub(crate) smb_domain: String,
+    pub(crate) smb_username: String,
+    pub(crate) smb_password: String,
+    pub(crate) smb_guest: bool,
+    pub(crate) webdav_url: String,
+    pub(crate) webdav_path: String,
+    pub(crate) webdav_username: String,
+    pub(crate) webdav_password: String,
+    pub(crate) webdav_insecure_tls: bool,
+    pub(crate) sftp_host: String,
+    pub(crate) sftp_port: String,
+    pub(crate) sftp_path: String,
+    pub(crate) sftp_username: String,
+    pub(crate) sftp_key_path: String,
+    pub(crate) sftp_password: String,
     pub(crate) save: bool,
     pub(crate) show_password: bool,
     pub(crate) error: Option<String>,
     pub(crate) busy: bool,
 }
 
-impl Default for SmbForm {
+impl Default for RemoteForm {
     fn default() -> Self {
         Self {
-            host: String::new(),
-            share: String::new(),
-            path: String::new(),
-            domain: String::new(),
-            username: String::new(),
-            password: String::new(),
-            guest: true,
+            kind: RemoteKind::Smb,
+            smb_host: String::new(),
+            smb_share: String::new(),
+            smb_path: String::new(),
+            smb_domain: String::new(),
+            smb_username: String::new(),
+            smb_password: String::new(),
+            smb_guest: true,
+            webdav_url: String::new(),
+            webdav_path: String::new(),
+            webdav_username: String::new(),
+            webdav_password: String::new(),
+            webdav_insecure_tls: false,
+            sftp_host: String::new(),
+            sftp_port: "22".into(),
+            sftp_path: String::new(),
+            sftp_username: String::new(),
+            sftp_key_path: String::new(),
+            sftp_password: String::new(),
             save: true,
             show_password: false,
             error: None,
             busy: false,
         }
+    }
+}
+
+impl RemoteForm {
+    pub(crate) fn build_connection(&self) -> Result<RemoteConnection, String> {
+        match self.kind {
+            RemoteKind::Smb => {
+                let conn = SmbConnection {
+                    host: self.smb_host.clone(),
+                    share: self.smb_share.clone(),
+                    path: self.smb_path.clone(),
+                    domain: self.smb_domain.clone(),
+                    username: self.smb_username.clone(),
+                    password: self.smb_password.clone(),
+                    password_saved: false,
+                    guest: self.smb_guest,
+                }
+                .normalized();
+                conn.validate()?;
+                Ok(RemoteConnection::Smb(conn))
+            }
+            RemoteKind::WebDav => {
+                let conn = WebDavConnection {
+                    url: self.webdav_url.clone(),
+                    path: self.webdav_path.clone(),
+                    username: self.webdav_username.clone(),
+                    password: self.webdav_password.clone(),
+                    password_saved: false,
+                    insecure_tls: self.webdav_insecure_tls,
+                }
+                .normalized();
+                conn.validate()?;
+                Ok(RemoteConnection::WebDav(conn))
+            }
+            RemoteKind::Sftp => {
+                let port = if self.sftp_port.trim().is_empty() {
+                    22
+                } else {
+                    self.sftp_port
+                        .trim()
+                        .parse::<u16>()
+                        .map_err(|_| crate::i18n::t("端口格式不正确").to_string())?
+                };
+                let conn = SftpConnection {
+                    host: self.sftp_host.clone(),
+                    port,
+                    path: self.sftp_path.clone(),
+                    username: self.sftp_username.clone(),
+                    key_path: self.sftp_key_path.clone(),
+                    password: self.sftp_password.clone(),
+                    password_saved: false,
+                }
+                .normalized();
+                conn.validate()?;
+                Ok(RemoteConnection::Sftp(conn))
+            }
+        }
+    }
+
+    pub(crate) fn form_key(&self) -> Option<String> {
+        self.build_connection().ok().map(|c| c.key())
+    }
+
+    pub(crate) fn clear_inputs(&mut self) {
+        self.smb_host.clear();
+        self.smb_share.clear();
+        self.smb_path.clear();
+        self.smb_domain.clear();
+        self.smb_username.clear();
+        self.smb_password.clear();
+        self.webdav_url.clear();
+        self.webdav_path.clear();
+        self.webdav_username.clear();
+        self.webdav_password.clear();
+        self.webdav_insecure_tls = false;
+        self.sftp_host.clear();
+        self.sftp_port = "22".into();
+        self.sftp_path.clear();
+        self.sftp_username.clear();
+        self.sftp_key_path.clear();
+        self.sftp_password.clear();
+    }
+}
+
+fn connection_user_label(conn: &RemoteConnection) -> String {
+    match conn {
+        RemoteConnection::Smb(c) => {
+            if c.guest {
+                crate::i18n::t("访客").to_string()
+            } else if c.domain.is_empty() {
+                c.username.clone()
+            } else {
+                format!("{}\\{}", c.domain, c.username)
+            }
+        }
+        RemoteConnection::WebDav(c) => {
+            if c.username.is_empty() {
+                crate::i18n::t("匿名").to_string()
+            } else {
+                c.username.clone()
+            }
+        }
+        RemoteConnection::Sftp(c) => c.username.clone(),
     }
 }
 
@@ -137,9 +267,9 @@ struct SettingsActions {
     open_font_dir: bool,
     help_clicked: bool,
     about_clicked: bool,
-    connect_request: Option<(SmbConnection, bool)>,
-    disconnect_request: Option<SmbConnection>,
-    delete_saved: Option<SmbConnection>,
+    connect_request: Option<(RemoteConnection, bool)>,
+    disconnect_request: Option<RemoteConnection>,
+    delete_saved: Option<RemoteConnection>,
 }
 
 impl ImageBrowser {
@@ -181,7 +311,7 @@ impl ImageBrowser {
                     self.settings_appearance_section(ui, &mut actions);
                     self.settings_browsing_section(ui, &mut actions);
                     self.settings_viewer_section(ui, &mut actions);
-                    self.settings_smb_section(ui, &mut actions);
+                    self.settings_remote_section(ui, &mut actions);
                     self.settings_storage_section(ui, &mut actions);
 
                     ui.horizontal(|ui| {
@@ -575,24 +705,32 @@ impl ImageBrowser {
         );
     }
 
-    fn settings_smb_section(&mut self, ui: &mut egui::Ui, actions: &mut SettingsActions) {
-        section_plain(ui, crate::i18n::t("SMB / Samba 共享"), |ui| {
-            self.settings_smb_connections(ui, actions);
-            self.settings_smb_form(ui, actions);
-        });
+    fn settings_remote_section(&mut self, ui: &mut egui::Ui, actions: &mut SettingsActions) {
+        section_plain(
+            ui,
+            crate::i18n::t("网络连接（SMB / WebDAV / SFTP）"),
+            |ui| {
+                self.settings_remote_connections(ui, actions);
+                self.settings_remote_form(ui, actions);
+            },
+        );
     }
 
-    fn settings_smb_connections(&mut self, ui: &mut egui::Ui, actions: &mut SettingsActions) {
-        let connected = smb::connected_paths();
+    fn settings_remote_connections(&mut self, ui: &mut egui::Ui, actions: &mut SettingsActions) {
+        let connected = remote::connected_paths();
         ui.horizontal(|ui| {
             field_label(ui, crate::i18n::t("已连接"));
             if connected.is_empty() {
-                hint(ui, crate::i18n::t("尚未连接 SMB 路径"));
+                hint(ui, crate::i18n::t("尚未连接远程路径"));
             } else {
                 ui.vertical(|ui| {
                     for conn in &connected {
                         ui.horizontal(|ui| {
-                            ui.label(conn.display_path());
+                            ui.label(format!(
+                                "[{}] {}",
+                                conn.protocol_label(),
+                                conn.display_path()
+                            ));
                             ui.label(
                                 RichText::new(crate::i18n::t("已连接"))
                                     .size(crate::ui::tokens::font_px(11.5))
@@ -607,30 +745,29 @@ impl ImageBrowser {
             }
         });
 
-        let saved = self.settings.smb_connections.clone();
+        let saved = remote::saved_connections(&self.settings);
         if !saved.is_empty() {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 field_label(ui, crate::i18n::t("已保存路径"));
                 ui.vertical(|ui| {
                     for c in &saved {
-                        let is_connected = smb::is_connected_path(c);
+                        let is_connected = remote::is_connected_path(c);
                         ui.horizontal(|ui| {
-                            let who = if c.guest {
-                                crate::i18n::t("访客").to_string()
-                            } else if c.domain.is_empty() {
-                                c.username.clone()
-                            } else {
-                                format!("{}\\{}", c.domain, c.username)
-                            };
-                            ui.label(format!("{}  ·  {}", c.display_path(), who));
+                            let who = connection_user_label(c);
+                            ui.label(format!(
+                                "[{}] {}  ·  {}",
+                                c.protocol_label(),
+                                c.display_path(),
+                                who
+                            ));
                             if is_connected {
                                 if ui.button(crate::i18n::t("断开")).clicked() {
                                     actions.disconnect_request = Some(c.clone());
                                 }
                             } else if ui
                                 .add_enabled(
-                                    !self.smb_form.busy,
+                                    !self.remote_form.busy,
                                     egui::Button::new(crate::i18n::t("连接")),
                                 )
                                 .clicked()
@@ -647,84 +784,189 @@ impl ImageBrowser {
         }
     }
 
-    fn settings_smb_form(&mut self, ui: &mut egui::Ui, actions: &mut SettingsActions) {
+    fn settings_remote_form(&mut self, ui: &mut egui::Ui, actions: &mut SettingsActions) {
         ui.add_space(8.0);
         ui.horizontal(|ui| {
             field_label(ui, crate::i18n::t("添加连接"));
             ui.label(
-                RichText::new(crate::i18n::t("填写主机、共享与可选子目录后添加路径"))
+                RichText::new(crate::i18n::t("填写协议、地址与可选路径后添加连接"))
                     .size(crate::ui::tokens::font_px(11.5))
                     .color(pal().text_muted),
             );
         });
+        ui.horizontal(|ui| {
+            field_label(ui, crate::i18n::t("协议"));
+            for kind in RemoteKind::all() {
+                ui.selectable_value(&mut self.remote_form.kind, kind, kind.label());
+            }
+        });
         ui.add_space(2.0);
 
-        ui.horizontal(|ui| {
-            field_label(ui, crate::i18n::t("主机"));
-            ui.add(
-                egui::TextEdit::singleline(&mut self.smb_form.host)
-                    .hint_text(crate::i18n::t("192.168.1.10 或 nas.local"))
-                    .desired_width(300.0),
-            );
-        });
-        ui.horizontal(|ui| {
-            field_label(ui, crate::i18n::t("共享"));
-            ui.add(
-                egui::TextEdit::singleline(&mut self.smb_form.share)
-                    .hint_text("photos")
-                    .desired_width(300.0),
-            );
-        });
-        ui.horizontal(|ui| {
-            field_label(ui, crate::i18n::t("路径（可选）"));
-            ui.add(
-                egui::TextEdit::singleline(&mut self.smb_form.path)
-                    .hint_text(crate::i18n::t(
-                        "共享内子目录，例如 2024/旅行（留空为共享根）",
-                    ))
-                    .desired_width(300.0),
-            );
-        });
-        ui.horizontal(|ui| {
-            field_label(ui, crate::i18n::t("认证"));
-            ui.checkbox(&mut self.smb_form.guest, crate::i18n::t("访客 / 匿名访问"));
-        });
-        if !self.smb_form.guest {
-            ui.horizontal(|ui| {
-                field_label(ui, crate::i18n::t("域（可选）"));
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.smb_form.domain)
-                        .hint_text("WORKGROUP")
-                        .desired_width(300.0),
-                );
-            });
-            ui.horizontal(|ui| {
-                field_label(ui, crate::i18n::t("用户名"));
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.smb_form.username).desired_width(300.0),
-                );
-            });
-            ui.horizontal(|ui| {
-                field_label(ui, crate::i18n::t("密码"));
-                ui.vertical(|ui| {
+        match self.remote_form.kind {
+            RemoteKind::Smb => {
+                ui.horizontal(|ui| {
+                    field_label(ui, crate::i18n::t("主机"));
                     ui.add(
-                        egui::TextEdit::singleline(&mut self.smb_form.password)
-                            .password(!self.smb_form.show_password)
+                        egui::TextEdit::singleline(&mut self.remote_form.smb_host)
+                            .hint_text(crate::i18n::t("192.168.1.10 或 nas.local"))
                             .desired_width(300.0),
                     );
-                    ui.checkbox(&mut self.smb_form.show_password, crate::i18n::t("显示密码"));
                 });
-            });
+                ui.horizontal(|ui| {
+                    field_label(ui, crate::i18n::t("共享"));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.remote_form.smb_share)
+                            .hint_text("photos")
+                            .desired_width(300.0),
+                    );
+                });
+                ui.horizontal(|ui| {
+                    field_label(ui, crate::i18n::t("路径（可选）"));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.remote_form.smb_path)
+                            .hint_text(crate::i18n::t(
+                                "共享内子目录，例如 2024/旅行（留空为共享根）",
+                            ))
+                            .desired_width(300.0),
+                    );
+                });
+                ui.horizontal(|ui| {
+                    field_label(ui, crate::i18n::t("认证"));
+                    ui.checkbox(
+                        &mut self.remote_form.smb_guest,
+                        crate::i18n::t("访客 / 匿名访问"),
+                    );
+                });
+                if !self.remote_form.smb_guest {
+                    ui.horizontal(|ui| {
+                        field_label(ui, crate::i18n::t("域（可选）"));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.remote_form.smb_domain)
+                                .hint_text("WORKGROUP")
+                                .desired_width(300.0),
+                        );
+                    });
+                    ui.horizontal(|ui| {
+                        field_label(ui, crate::i18n::t("用户名"));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.remote_form.smb_username)
+                                .desired_width(300.0),
+                        );
+                    });
+                    ui.horizontal(|ui| {
+                        field_label(ui, crate::i18n::t("密码"));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.remote_form.smb_password)
+                                .password(!self.remote_form.show_password)
+                                .desired_width(300.0),
+                        );
+                    });
+                }
+            }
+            RemoteKind::WebDav => {
+                ui.horizontal(|ui| {
+                    field_label(ui, crate::i18n::t("服务器地址"));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.remote_form.webdav_url)
+                            .hint_text("https://nas.local:5006/dav")
+                            .desired_width(300.0),
+                    );
+                });
+                ui.horizontal(|ui| {
+                    field_label(ui, crate::i18n::t("路径（可选）"));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.remote_form.webdav_path)
+                            .hint_text(crate::i18n::t("服务器地址下的子目录，留空为地址根"))
+                            .desired_width(300.0),
+                    );
+                });
+                ui.horizontal(|ui| {
+                    field_label(ui, crate::i18n::t("用户名（可选）"));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.remote_form.webdav_username)
+                            .desired_width(300.0),
+                    );
+                });
+                ui.horizontal(|ui| {
+                    field_label(ui, crate::i18n::t("密码（可选）"));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.remote_form.webdav_password)
+                            .password(!self.remote_form.show_password)
+                            .desired_width(300.0),
+                    );
+                });
+                ui.horizontal(|ui| {
+                    field_label(ui, crate::i18n::t("选项"));
+                    ui.checkbox(
+                        &mut self.remote_form.webdav_insecure_tls,
+                        crate::i18n::t("忽略 HTTPS 证书校验（仅本地 NAS）"),
+                    );
+                });
+            }
+            RemoteKind::Sftp => {
+                ui.horizontal(|ui| {
+                    field_label(ui, crate::i18n::t("主机"));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.remote_form.sftp_host)
+                            .hint_text(crate::i18n::t("192.168.1.10 或 nas.local"))
+                            .desired_width(220.0),
+                    );
+                    ui.label(crate::i18n::t("端口"));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.remote_form.sftp_port)
+                            .desired_width(64.0),
+                    );
+                });
+                ui.horizontal(|ui| {
+                    field_label(ui, crate::i18n::t("路径（可选）"));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.remote_form.sftp_path)
+                            .hint_text(crate::i18n::t(
+                                "远程目录，例如 /home/user/Pictures（留空为 /）",
+                            ))
+                            .desired_width(300.0),
+                    );
+                });
+                ui.horizontal(|ui| {
+                    field_label(ui, crate::i18n::t("用户名"));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.remote_form.sftp_username)
+                            .desired_width(300.0),
+                    );
+                });
+                ui.horizontal(|ui| {
+                    field_label(ui, crate::i18n::t("私钥文件（可选）"));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.remote_form.sftp_key_path)
+                            .hint_text("~/.ssh/id_ed25519")
+                            .desired_width(300.0),
+                    );
+                });
+                ui.horizontal(|ui| {
+                    field_label(ui, crate::i18n::t("密码 / 密钥口令"));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.remote_form.sftp_password)
+                            .password(!self.remote_form.show_password)
+                            .desired_width(300.0),
+                    );
+                });
+            }
         }
         ui.horizontal(|ui| {
             field_label(ui, crate::i18n::t("选项"));
             ui.checkbox(
-                &mut self.smb_form.save,
+                &mut self.remote_form.save,
                 crate::i18n::t("保存连接（密码保存到系统凭据库）"),
             );
+            if !matches!(self.remote_form.kind, RemoteKind::Smb) || !self.remote_form.smb_guest {
+                ui.checkbox(
+                    &mut self.remote_form.show_password,
+                    crate::i18n::t("显示密码"),
+                );
+            }
         });
 
-        if let Some(err) = &self.smb_form.error {
+        if let Some(err) = &self.remote_form.error {
             ui.label(
                 RichText::new(err)
                     .size(crate::ui::tokens::font_px(12.0))
@@ -734,33 +976,22 @@ impl ImageBrowser {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             field_label(ui, "");
-            let text = if self.smb_form.busy {
+            let text = if self.remote_form.busy {
                 crate::i18n::t("连接中…")
             } else {
                 crate::i18n::t("连接")
             };
             if ui
-                .add_enabled(!self.smb_form.busy, egui::Button::new(text))
+                .add_enabled(!self.remote_form.busy, egui::Button::new(text))
                 .clicked()
             {
-                let conn = SmbConnection {
-                    host: self.smb_form.host.clone(),
-                    share: self.smb_form.share.clone(),
-                    path: self.smb_form.path.clone(),
-                    domain: self.smb_form.domain.clone(),
-                    username: self.smb_form.username.clone(),
-                    password: self.smb_form.password.clone(),
-                    password_saved: false,
-                    guest: self.smb_form.guest,
-                }
-                .normalized();
-                match conn.validate() {
-                    Ok(()) => {
-                        self.smb_form.busy = true;
-                        self.smb_form.error = None;
-                        actions.connect_request = Some((conn, self.smb_form.save));
+                match self.remote_form.build_connection() {
+                    Ok(conn) => {
+                        self.remote_form.busy = true;
+                        self.remote_form.error = None;
+                        actions.connect_request = Some((conn, self.remote_form.save));
                     }
-                    Err(e) => self.smb_form.error = Some(e),
+                    Err(e) => self.remote_form.error = Some(e),
                 }
             }
             hint(ui, crate::i18n::t("保存后作为独立根节点显示在左侧目录树"));
@@ -836,7 +1067,7 @@ impl ImageBrowser {
             if let Some(db) = &self._db {
                 db.clear();
             }
-            smb::clear_caches();
+            remote::clear_caches();
             self.refresh_dir();
             self.toast = Some((crate::i18n::t("已清空缩略图缓存"), Instant::now()));
         }
@@ -869,32 +1100,45 @@ impl ImageBrowser {
             }
         }
         if let Some((conn, save)) = actions.connect_request {
-            self.spawn_smb_connect(conn, save, ctx);
+            self.spawn_remote_connect(conn, save, ctx);
         }
         if let Some(conn) = actions.delete_saved {
-            if smb::is_connected_path(&conn) {
-                smb::disconnect(&conn);
+            if remote::is_connected_path(&conn) {
+                remote::disconnect(&conn);
             }
-            smb::forget_saved_password(&conn);
-            self.settings
-                .smb_connections
-                .retain(|c| c.key() != conn.key());
+            remote::forget_saved_password(&conn);
+            match &conn {
+                RemoteConnection::Smb(c) => {
+                    self.settings.smb_connections.retain(|x| x.key() != c.key())
+                }
+                RemoteConnection::WebDav(c) => self
+                    .settings
+                    .webdav_connections
+                    .retain(|x| x.key() != c.key()),
+                RemoteConnection::Sftp(c) => self
+                    .settings
+                    .sftp_connections
+                    .retain(|x| x.key() != c.key()),
+            }
             self.settings_dirty = true;
             let _ = self.save_settings_with_feedback();
             self.subdirs_clear();
-            if smb::conn_contains_path(&conn, &self.current_dir) {
+            if remote::conn_contains_path(&conn, &self.current_dir) {
                 self.navigate_to_fallback();
             }
             ctx.request_repaint();
         }
         if let Some(conn) = actions.disconnect_request {
-            smb::disconnect(&conn);
+            remote::disconnect(&conn);
             self.subdirs_clear();
-            if smb::conn_contains_path(&conn, &self.current_dir) {
+            if remote::conn_contains_path(&conn, &self.current_dir) {
                 self.navigate_to_fallback();
             }
             self.toast = Some((
-                crate::i18n::tf("已断开 SMB {}", &[&conn.display_path()]),
+                crate::i18n::tf(
+                    "已断开 {} {}",
+                    &[conn.protocol_label(), &conn.display_path()],
+                ),
                 Instant::now(),
             ));
             ctx.request_repaint();
@@ -917,26 +1161,76 @@ impl ImageBrowser {
         self.navigate(&fallback);
     }
 
-    pub(crate) fn spawn_smb_connect(
+    pub(crate) fn spawn_remote_connect(
         &mut self,
-        conn: SmbConnection,
+        conn: RemoteConnection,
         save: bool,
         ctx: &egui::Context,
     ) {
-        let tx = self.smb_connect_tx.clone();
+        let tx = self.remote_connect_tx.clone();
         let ctx = ctx.clone();
-        self.smb_form.busy = true;
-        self.smb_form.error = None;
+        self.remote_form.busy = true;
+        self.remote_form.error = None;
         let spawned = std::thread::Builder::new()
-            .name("smb-connect".into())
+            .name("remote-connect".into())
             .spawn(move || {
-                let result = smb::connect(&conn);
-                let _ = tx.send(smb::ConnectResult { conn, save, result });
+                let result = remote::connect(&conn);
+                let _ = tx.send(remote::ConnectResult { conn, save, result });
                 ctx.request_repaint();
             });
         if spawned.is_err() {
-            self.smb_form.busy = false;
-            self.smb_form.error = Some(crate::i18n::t("无法启动 SMB 连接线程"));
+            self.remote_form.busy = false;
+            self.remote_form.error = Some(crate::i18n::t("无法启动远程连接线程"));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remote_form_builds_each_protocol() {
+        let mut form = RemoteForm {
+            smb_host: "nas".into(),
+            smb_share: "photos".into(),
+            smb_guest: true,
+            ..Default::default()
+        };
+        let smb = form.build_connection().unwrap();
+        assert_eq!(smb.kind(), RemoteKind::Smb);
+        assert_eq!(
+            smb.root_path(),
+            std::path::PathBuf::from("smb://nas/photos")
+        );
+
+        form.kind = RemoteKind::WebDav;
+        form.webdav_url = "https://nas.local:5006/dav".into();
+        form.webdav_path = "photos".into();
+        form.webdav_username = "alice".into();
+        form.webdav_password = "secret".into();
+        let dav = form.build_connection().unwrap();
+        assert_eq!(dav.kind(), RemoteKind::WebDav);
+        assert_eq!(
+            dav.root_path(),
+            std::path::PathBuf::from("webdavs://nas.local:5006/dav/photos")
+        );
+        assert!(dav.key().contains("webdav|https://nas.local:5006/dav"));
+
+        form.kind = RemoteKind::Sftp;
+        form.sftp_host = "nas.local".into();
+        form.sftp_port = "2222".into();
+        form.sftp_path = "home/alice".into();
+        form.sftp_username = "alice".into();
+        form.sftp_password = "secret".into();
+        let sftp = form.build_connection().unwrap();
+        assert_eq!(sftp.kind(), RemoteKind::Sftp);
+        assert_eq!(
+            sftp.root_path(),
+            std::path::PathBuf::from("sftp://alice@nas.local:2222/home/alice")
+        );
+
+        form.sftp_port = "bad".into();
+        assert!(form.build_connection().is_err());
     }
 }

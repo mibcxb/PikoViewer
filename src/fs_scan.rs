@@ -12,7 +12,7 @@ use crate::archive::ArchiveService;
 use crate::media::{ext_lower, is_media_ext};
 use crate::model::SortType;
 use crate::paths::{FileStat, file_stat, io_path, is_archive_ext, split_archive, strip_verbatim};
-use crate::smb;
+use crate::remote;
 
 use crossbeam_channel::{Receiver as XReceiver, Sender as XSender, unbounded};
 
@@ -182,7 +182,7 @@ fn has_hidden_or_system_attr(_p: &Path) -> bool {
 }
 
 pub(crate) fn hidden_or_system(p: &Path) -> bool {
-    if !smb::is_smb_path(p) && has_hidden_or_system_attr(p) {
+    if !remote::is_remote_path(p) && has_hidden_or_system_attr(p) {
         return true;
     }
     let name = p
@@ -251,8 +251,8 @@ pub(crate) fn list_fs_dir(
     dir: &Path,
     show_unsupported: bool,
 ) -> Result<(Vec<PathBuf>, HashSet<PathBuf>, usize), String> {
-    if smb::is_smb_path(dir) {
-        return smb::list_dir(dir, show_unsupported);
+    if remote::is_remote_path(dir) {
+        return remote::list_dir(dir, show_unsupported);
     }
     let mut files: Vec<PathBuf> = Vec::new();
     let mut dirs: HashSet<PathBuf> = HashSet::new();
@@ -278,8 +278,8 @@ pub(crate) fn list_fs_dir(
 
 /// List child directories of `path` for the navigation tree (runs off the UI thread).
 pub(crate) fn list_subdirs(path: &Path) -> Vec<PathBuf> {
-    if smb::is_smb_path(path) {
-        return smb::list_subdirs(path);
+    if remote::is_remote_path(path) {
+        return remote::list_subdirs(path);
     }
     let mut v: Vec<PathBuf> = fs::read_dir(io_path(path))
         .ok()

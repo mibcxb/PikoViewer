@@ -1,0 +1,787 @@
+//! SFTP (SSH File Transfer Protocol) client and virtual `sftp://user@host:port/path`
+//! path helpers.
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex as StdMutex, OnceLock};
+use std::time::Duration;
+
+use russh::client::Config as SshConfig;
+use russh::keys::PrivateKeyWithHashAlg;
+use russh_sftp::client::SftpSession;
+use serde::{Deserialize, Serialize};
+use tokio::sync::Mutex as AsyncMutex;
+
+use crate::fs_scan::hidden_or_system;
+use crate::media::is_media_ext;
+use crate::paths::is_archive_ext;
+use crate::remote::{
+    MAX_REMOTE_READ_BYTES, RemoteCaches, RemoteMeta, materialize_cached, remote_runtime,
+};
+
+pub(crate) const PREFIX: &str = "sftp://";
+const SECRET_SERVICE: &str = "PikoViewer.SFTP";
+
+fn default_port() -> u16 {
+    22
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SftpConnection {
+    #[serde(default)]
+    pub host: String,
+    #[serde(default = "default_port")]
+    pub port: u16,
+    /// Remote directory root; empty means `/`.
+    #[serde(default)]
+    pub path: String,
+    #[serde(default)]
+    pub username: String,
+    /// Optional private key path; when set, password is used as key passphrase.
+    #[serde(default)]
+    pub key_path: String,
+    /// Runtime-only password / key passphrase; saved secrets live in the OS keyring.
+    #[serde(default, skip_serializing)]
+    pub password: String,
+    #[serde(default)]
+    pub password_saved: bool,
+}
+
+impl Default for SftpConnection {
+    fn default() -> Self {
+        Self {
+            host: String::new(),
+            port: default_port(),
+            path: String::new(),
+            username: String::new(),
+            key_path: String::new(),
+            password: String::new(),
+            password_saved: false,
+        }
+    }
+}
+
+impl SftpConnection {
+    pub(crate) fn normalized(&self) -> Self {
+        let host = self
+            .host
+            .trim()
+            .trim_start_matches("sftp://")
+            .trim_end_matches('/')
+            .to_string();
+        let port = if self.port == 0 {
+            default_port()
+        } else {
+            self.port
+        };
+        let raw_path = self.path.trim().replace('\\', "/");
+        let trimmed = raw_path.trim_matches('/');
+        let path = if trimmed.is_empty() {
+            "/".to_string()
+        } else {
+            format!("/{trimmed}")
+        };
+        let key_path = self.key_path.trim().to_string();
+        Self {
+            host,
+            port,
+            path,
+            username: self.username.trim().to_string(),
+            key_path: if key_path.is_empty() {
+                String::new()
+            } else {
+                key_path
+            },
+            password: self.password.clone(),
+            password_saved: self.password_saved,
+        }
+    }
+
+    pub(crate) fn key(&self) -> String {
+        let c = self.normalized();
+        format!(
+            "sftp|{}@{}:{}{}",
+            c.username,
+            c.host.to_lowercase(),
+            c.port,
+            c.path
+        )
+    }
+
+    fn authority(&self) -> String {
+        format!("{}@{}:{}", self.username, self.host, self.port)
+    }
+
+    fn virtual_for_remote(&self, remote_path: &str) -> PathBuf {
+        let authority = self.authority();
+        if remote_path == "/" || remote_path.is_empty() {
+            PathBuf::from(format!("{PREFIX}{authority}"))
+        } else {
+            PathBuf::from(format!("{PREFIX}{authority}{remote_path}"))
+        }
+    }
+
+    pub(crate) fn root_path(&self) -> PathBuf {
+        let c = self.normalized();
+        c.virtual_for_remote(&c.path)
+    }
+
+    pub(crate) fn display_path(&self) -> String {
+        let c = self.normalized();
+        let authority = c.authority();
+        if c.path == "/" {
+            format!("{PREFIX}{authority}/")
+        } else {
+            format!("{PREFIX}{authority}{}", c.path)
+        }
+    }
+
+    pub(crate) fn validate(&self) -> Result<(), String> {
+        let c = self.normalized();
+        if c.host.is_empty() {
+            return Err(crate::i18n::t("请填写 SFTP 主机地址").to_string());
+        }
+        if c.host.contains(char::is_whitespace) || c.host.contains('/') {
+            return Err(crate::i18n::t("主机地址格式不正确").to_string());
+        }
+        if c.username.is_empty() {
+            return Err(crate::i18n::t("请填写 SFTP 用户名").to_string());
+        }
+        if c.key_path.is_empty() && c.password.is_empty() && !c.password_saved {
+            return Err(crate::i18n::t("请填写密码或选择私钥文件").to_string());
+        }
+        if c.path.split('/').any(|p| p == ".." || p == ".") {
+            return Err(crate::i18n::t("路径格式不正确").to_string());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn with_persisted_credentials(&self) -> Result<Self, String> {
+        let mut c = self.normalized();
+        if !c.password.is_empty() {
+            crate::secrets::save_password_for(SECRET_SERVICE, &c.key(), &c.password)?;
+            c.password.clear();
+            c.password_saved = true;
+        }
+        Ok(c)
+    }
+
+    fn effective_password(&self) -> Result<String, String> {
+        let c = self.normalized();
+        if !c.password.is_empty() {
+            return Ok(c.password);
+        }
+        if c.password_saved {
+            return crate::secrets::load_password_for(SECRET_SERVICE, &c.key()).ok_or_else(|| {
+                crate::i18n::t("系统凭据库中未找到该连接的密码，请重新添加路径").to_string()
+            });
+        }
+        Ok(String::new())
+    }
+}
+
+#[derive(Clone, Debug)]
+struct SftpPath {
+    user: String,
+    host: String,
+    port: u16,
+    /// Absolute POSIX path, `/` for root, no trailing slash otherwise.
+    path: String,
+}
+
+impl SftpPath {
+    fn virtual_path(&self, remote_path: &str) -> PathBuf {
+        let authority = format!("{}@{}:{}", self.user, self.host, self.port);
+        if remote_path == "/" || remote_path.is_empty() {
+            PathBuf::from(format!("{PREFIX}{authority}"))
+        } else {
+            PathBuf::from(format!("{PREFIX}{authority}{remote_path}"))
+        }
+    }
+}
+
+fn parse_path(p: &Path) -> Option<SftpPath> {
+    let s = p.to_string_lossy();
+    let rest = s.strip_prefix(PREFIX)?.trim_end_matches('/');
+    let (authority, path_part) = match rest.split_once('/') {
+        Some((authority, path_part)) => (authority, path_part),
+        None => (rest, ""),
+    };
+    let (user, host_port) = authority.split_once('@')?;
+    if user.is_empty() || host_port.is_empty() {
+        return None;
+    }
+    let (host, port) = match host_port.rsplit_once(':') {
+        Some((host, port)) if port.parse::<u16>().is_ok() => (host, port.parse().ok()?),
+        _ => (host_port, 22),
+    };
+    if host.is_empty() {
+        return None;
+    }
+    let trimmed = path_part.trim_matches('/');
+    let path = if trimmed.is_empty() {
+        "/".to_string()
+    } else {
+        format!("/{trimmed}")
+    };
+    Some(SftpPath {
+        user: user.to_string(),
+        host: host.to_string(),
+        port,
+        path,
+    })
+}
+
+pub(crate) fn is_sftp_path(p: &Path) -> bool {
+    p.to_string_lossy().starts_with(PREFIX)
+}
+
+struct ClientHandler;
+
+impl russh::client::Handler for ClientHandler {
+    type Error = russh::Error;
+
+    async fn check_server_key(
+        &mut self,
+        _server_public_key: &russh::keys::PublicKeyOrCertificate,
+    ) -> Result<bool, Self::Error> {
+        // Local NAS/self-hosted usage: accept the host key on first connect.
+        // (A known_hosts/TOFU prompt can be layered on later.)
+        Ok(true)
+    }
+}
+
+struct SessionInner {
+    _handle: russh::client::Handle<ClientHandler>,
+    sftp: SftpSession,
+}
+
+struct Session {
+    conn: SftpConnection,
+    inner: AsyncMutex<SessionInner>,
+}
+
+struct SftpManager {
+    sessions: StdMutex<HashMap<String, Arc<Session>>>,
+    caches: RemoteCaches,
+}
+
+static MANAGER: OnceLock<SftpManager> = OnceLock::new();
+
+fn manager() -> &'static SftpManager {
+    MANAGER.get_or_init(|| SftpManager {
+        sessions: StdMutex::new(HashMap::new()),
+        caches: RemoteCaches::new(),
+    })
+}
+
+fn session_for_path(path: &Path) -> Option<(SftpPath, Arc<Session>)> {
+    let sp = parse_path(path)?;
+    let sessions = manager().sessions.lock().ok()?;
+    let mut best: Option<(usize, Arc<Session>)> = None;
+    for session in sessions.values() {
+        let c = &session.conn;
+        if !c.username.eq(&sp.user) || !c.host.eq_ignore_ascii_case(&sp.host) || c.port != sp.port {
+            continue;
+        }
+        let inside = if c.path == "/" {
+            true
+        } else {
+            sp.path == c.path || sp.path.starts_with(&format!("{}/", c.path))
+        };
+        if inside && best.as_ref().is_none_or(|(len, _)| c.path.len() > *len) {
+            best = Some((c.path.len(), session.clone()));
+        }
+    }
+    best.map(|(_, s)| (sp, s))
+}
+
+fn session_for_conn(conn: &SftpConnection) -> Option<Arc<Session>> {
+    manager()
+        .sessions
+        .lock()
+        .ok()?
+        .get(&conn.normalized().key())
+        .cloned()
+}
+
+fn expand_tilde(path: &str) -> PathBuf {
+    if path == "~" {
+        return crate::fs_scan::home_dir();
+    }
+    if let Some(rest) = path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\")) {
+        return crate::fs_scan::home_dir().join(rest);
+    }
+    PathBuf::from(path)
+}
+
+fn friendly_error(e: impl std::fmt::Display) -> String {
+    let msg = e.to_string();
+    let lower = msg.to_lowercase();
+    if lower.contains("auth") || lower.contains("password") || lower.contains("publickey") {
+        crate::i18n::t("SFTP 认证失败，请检查用户名、密码或私钥").to_string()
+    } else if lower.contains("timed out") || lower.contains("timeout") {
+        crate::i18n::t("连接超时，请检查主机地址和网络").to_string()
+    } else if lower.contains("refused") || lower.contains("connect") {
+        crate::i18n::tf("无法连接到 SFTP 主机：{}", &[&msg])
+    } else if lower.contains("no such file") || lower.contains("not found") {
+        crate::i18n::t("找不到 SFTP 路径").to_string()
+    } else {
+        crate::i18n::tf("SFTP 错误：{}", &[&msg])
+    }
+}
+
+pub(crate) fn connect(conn: &SftpConnection) -> Result<(), String> {
+    conn.validate()?;
+    let c = conn.normalized();
+    let key = c.key();
+    if manager()
+        .sessions
+        .lock()
+        .ok()
+        .is_some_and(|m| m.contains_key(&key))
+    {
+        return Ok(());
+    }
+    let password = c.effective_password()?;
+    let session = remote_runtime().block_on(async {
+        let config = SshConfig {
+            inactivity_timeout: Some(Duration::from_secs(60)),
+            keepalive_interval: Some(Duration::from_secs(20)),
+            ..Default::default()
+        };
+        let mut handle = tokio::time::timeout(
+            Duration::from_secs(10),
+            russh::client::connect(Arc::new(config), (c.host.as_str(), c.port), ClientHandler),
+        )
+        .await
+        .map_err(|_| crate::i18n::t("连接超时，请检查主机地址和网络").to_string())?
+        .map_err(friendly_error)?;
+
+        let auth = if !c.key_path.is_empty() {
+            let pass = if password.is_empty() {
+                None
+            } else {
+                Some(password.as_str())
+            };
+            let key_path = expand_tilde(&c.key_path);
+            let key_pair = russh::keys::load_secret_key(&key_path, pass)
+                .map_err(|e| crate::i18n::tf("无法读取私钥文件：{}", &[&e.to_string()]))?;
+            let hash_alg = handle
+                .best_supported_rsa_hash()
+                .await
+                .map_err(friendly_error)?
+                .flatten();
+            handle
+                .authenticate_publickey(
+                    &c.username,
+                    PrivateKeyWithHashAlg::new(Arc::new(key_pair), hash_alg),
+                )
+                .await
+                .map_err(friendly_error)?
+        } else {
+            handle
+                .authenticate_password(&c.username, &password)
+                .await
+                .map_err(friendly_error)?
+        };
+        if !auth.success() {
+            return Err(crate::i18n::t("SFTP 认证失败，请检查用户名、密码或私钥").to_string());
+        }
+        let channel = handle
+            .channel_open_session()
+            .await
+            .map_err(friendly_error)?;
+        channel
+            .request_subsystem(true, "sftp")
+            .await
+            .map_err(friendly_error)?;
+        let sftp = SftpSession::new(channel.into_stream())
+            .await
+            .map_err(friendly_error)?;
+        let root_meta = sftp
+            .metadata(c.path.as_str())
+            .await
+            .map_err(|_| crate::i18n::t("找不到 SFTP 路径").to_string())?;
+        if !root_meta.is_dir() {
+            return Err(crate::i18n::t("SFTP 路径不是文件夹").to_string());
+        }
+        Ok::<_, String>(Session {
+            conn: c.clone(),
+            inner: AsyncMutex::new(SessionInner {
+                _handle: handle,
+                sftp,
+            }),
+        })
+    })?;
+    if let Ok(mut sessions) = manager().sessions.lock() {
+        sessions.insert(key, Arc::new(session));
+    }
+    Ok(())
+}
+
+pub(crate) fn disconnect(conn: &SftpConnection) {
+    if let Ok(mut sessions) = manager().sessions.lock() {
+        sessions.remove(&conn.normalized().key());
+    }
+    manager().caches.clear();
+}
+
+pub(crate) fn forget_saved_password(conn: &SftpConnection) {
+    crate::secrets::delete_password_for(SECRET_SERVICE, &conn.normalized().key());
+}
+
+pub(crate) fn clear_caches() {
+    manager().caches.clear();
+}
+
+pub(crate) fn is_connected_path(conn: &SftpConnection) -> bool {
+    session_for_conn(conn).is_some()
+}
+
+pub(crate) fn connected_paths() -> Vec<SftpConnection> {
+    let mut v: Vec<SftpConnection> = manager()
+        .sessions
+        .lock()
+        .ok()
+        .map(|m| m.values().map(|s| s.conn.clone()).collect())
+        .unwrap_or_default();
+    v.sort_by_key(|a| a.display_path());
+    v
+}
+
+pub(crate) fn conn_contains_path(conn: &SftpConnection, path: &Path) -> bool {
+    let root = conn.root_path().to_string_lossy().to_string();
+    let root = root.trim_end_matches('/');
+    let target = path.to_string_lossy();
+    let target = target.trim_end_matches('/');
+    target == root
+        || target
+            .strip_prefix(root)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
+pub(crate) fn parent(p: &Path) -> Option<PathBuf> {
+    let sp = parse_path(p)?;
+    if sp.path == "/" {
+        return None;
+    }
+    if let Some(session) = session_for_path(p).map(|(_, s)| s)
+        && sp.path == session.conn.path
+    {
+        return None;
+    }
+    let (parent_part, _) = sp.path.rsplit_once('/')?;
+    let parent_path = if parent_part.is_empty() {
+        "/"
+    } else {
+        parent_part
+    };
+    Some(sp.virtual_path(parent_path))
+}
+
+pub(crate) fn has_session_for(path: &Path) -> bool {
+    session_for_path(path).is_some()
+}
+
+pub(crate) fn is_session_root(path: &Path) -> bool {
+    session_for_path(path).is_some_and(|(sp, s)| sp.path == s.conn.path)
+}
+
+pub(crate) fn path_components(p: &Path) -> Vec<PathBuf> {
+    let Some(sp) = parse_path(p) else {
+        return Vec::new();
+    };
+    let root = sp.virtual_path("/");
+    let mut parts = vec![root];
+    let mut acc = String::new();
+    for comp in sp.path.split('/').filter(|c| !c.is_empty()) {
+        if !acc.is_empty() {
+            acc.push('/');
+        }
+        acc.push_str(comp);
+        parts.push(sp.virtual_path(&format!("/{acc}")));
+    }
+    parts
+}
+
+pub(crate) fn session_path_components(p: &Path) -> Vec<PathBuf> {
+    let Some((sp, session)) = session_for_path(p) else {
+        return path_components(p);
+    };
+    let root = session.conn.root_path();
+    let mut parts = vec![root];
+    let root_path = session.conn.path.trim_end_matches('/');
+    let rest = sp
+        .path
+        .strip_prefix(root_path)
+        .unwrap_or("")
+        .trim_matches('/');
+    let mut acc = session.conn.path.trim_end_matches('/').to_string();
+    for comp in rest.split('/').filter(|c| !c.is_empty()) {
+        if acc.is_empty() || !acc.ends_with('/') {
+            acc.push('/');
+        }
+        acc.push_str(comp);
+        parts.push(sp.virtual_path(&acc));
+    }
+    parts
+}
+
+pub(crate) fn display_path(p: &Path) -> String {
+    let Some(sp) = parse_path(p) else {
+        return p.to_string_lossy().to_string();
+    };
+    let authority = format!("{}@{}:{}", sp.user, sp.host, sp.port);
+    if sp.path == "/" {
+        format!("{PREFIX}{authority}/")
+    } else {
+        format!("{PREFIX}{authority}{}", sp.path)
+    }
+}
+
+pub(crate) fn crumb_label(p: &Path) -> String {
+    if is_session_root(p) {
+        return display_path(p);
+    }
+    let Some(sp) = parse_path(p) else {
+        return p.to_string_lossy().to_string();
+    };
+    if sp.path == "/" {
+        return format!("{PREFIX}{}@{}:{}/", sp.user, sp.host, sp.port);
+    }
+    sp.path
+        .rsplit('/')
+        .next()
+        .unwrap_or(sp.path.as_str())
+        .to_string()
+}
+
+pub(crate) fn cached_metadata(path: &Path) -> Option<RemoteMeta> {
+    manager().caches.raw_cached_meta(path)
+}
+
+fn meta_from_attrs(attrs: &russh_sftp::protocol::FileAttributes) -> RemoteMeta {
+    RemoteMeta {
+        len: attrs.size.unwrap_or(0),
+        modified: attrs.modified().ok(),
+        created: None,
+        is_dir: attrs.is_dir(),
+    }
+}
+
+pub(crate) fn metadata(path: &Path) -> Option<RemoteMeta> {
+    let caches = &manager().caches;
+    if let Some(meta) = caches.cached_meta(path) {
+        return Some(meta);
+    }
+    let (sp, session) = session_for_path(path)?;
+    if sp.path == session.conn.path {
+        let meta = RemoteMeta {
+            len: 0,
+            modified: None,
+            created: None,
+            is_dir: true,
+        };
+        caches.store_meta(path, meta.clone());
+        return Some(meta);
+    }
+    let remote = sp.path.clone();
+    let meta = remote_runtime()
+        .block_on(async {
+            let guard = session.inner.lock().await;
+            guard.sftp.metadata(remote.as_str()).await
+        })
+        .ok()?;
+    let meta = meta_from_attrs(&meta);
+    caches.store_meta(path, meta.clone());
+    Some(meta)
+}
+
+pub(crate) fn list_dir(
+    dir: &Path,
+    show_unsupported: bool,
+) -> Result<(Vec<PathBuf>, HashSet<PathBuf>, usize), String> {
+    let (sp, session) =
+        session_for_path(dir).ok_or_else(|| crate::i18n::t("SFTP 连接未建立").to_string())?;
+    let remote = sp.path.clone();
+    let entries = remote_runtime().block_on(async {
+        let guard = session.inner.lock().await;
+        let rd = guard
+            .sftp
+            .read_dir(remote.as_str())
+            .await
+            .map_err(friendly_error)?;
+        let mut out: Vec<(String, bool, bool, RemoteMeta)> = Vec::new();
+        for entry in rd {
+            let name = entry.file_name();
+            let attrs = entry.metadata();
+            let file_type = attrs.file_type();
+            out.push((
+                name.to_string(),
+                file_type.is_dir(),
+                file_type.is_symlink(),
+                meta_from_attrs(&attrs),
+            ));
+        }
+        Ok::<_, String>(out)
+    })?;
+    let caches = &manager().caches;
+    let mut files = Vec::new();
+    let mut dirs = HashSet::new();
+    let mut hidden_unsupported = 0usize;
+    for (name, is_dir, is_link, meta) in entries {
+        if name.is_empty() || name == "." || name == ".." || is_link {
+            continue;
+        }
+        let full = join(dir, &name);
+        if hidden_or_system(&full) {
+            continue;
+        }
+        caches.store_meta(&full, meta);
+        if is_dir {
+            dirs.insert(full);
+        } else if is_media_ext(&full) || is_archive_ext(&full) || show_unsupported {
+            files.push(full);
+        } else {
+            hidden_unsupported += 1;
+        }
+    }
+    Ok((files, dirs, hidden_unsupported))
+}
+
+pub(crate) fn join(parent: &Path, name: &str) -> PathBuf {
+    let base = parent.to_string_lossy();
+    if base.ends_with('/') {
+        PathBuf::from(format!("{base}{name}"))
+    } else {
+        PathBuf::from(format!(
+            "{}/{}",
+            base.trim_end_matches('/'),
+            name.trim_matches('/')
+        ))
+    }
+}
+
+pub(crate) fn list_subdirs(path: &Path) -> Vec<PathBuf> {
+    let Ok((_, dirs, _)) = list_dir(path, false) else {
+        return Vec::new();
+    };
+    let mut v: Vec<PathBuf> = dirs.into_iter().collect();
+    v.sort_by_key(|a| crate::fs_scan::name_key(a));
+    v
+}
+
+pub(crate) fn read_file(path: &Path) -> Option<Arc<Vec<u8>>> {
+    let meta = metadata(path)?;
+    if meta.is_dir || meta.len > MAX_REMOTE_READ_BYTES {
+        return None;
+    }
+    let caches = &manager().caches;
+    if let Some(data) = caches.cached_bytes(path, &meta) {
+        return Some(data);
+    }
+    let _fetch = caches.fetch_lock()?;
+    if let Some(data) = caches.cached_bytes(path, &meta) {
+        return Some(data);
+    }
+    let (sp, session) = session_for_path(path)?;
+    let remote = sp.path.clone();
+    let data = remote_runtime()
+        .block_on(async {
+            let guard = session.inner.lock().await;
+            guard.sftp.read(remote.as_str()).await
+        })
+        .ok()?;
+    let data = Arc::new(data);
+    caches.store_bytes(path, &meta, data.clone());
+    Some(data)
+}
+
+pub(crate) fn materialize(path: &Path) -> Option<PathBuf> {
+    let meta = metadata(path)?;
+    materialize_cached(path, &meta, || read_file(path))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_and_joins_sftp_paths() {
+        let conn = SftpConnection {
+            host: "nas.local".into(),
+            port: 2222,
+            path: "home/alice/".into(),
+            username: "alice".into(),
+            key_path: String::new(),
+            password: "secret".into(),
+            password_saved: false,
+        };
+        let n = conn.normalized();
+        assert_eq!(n.path, "/home/alice");
+        assert_eq!(
+            n.root_path(),
+            PathBuf::from("sftp://alice@nas.local:2222/home/alice")
+        );
+        assert_eq!(n.display_path(), "sftp://alice@nas.local:2222/home/alice");
+        assert!(n.key().starts_with("sftp|alice@nas.local:2222/"));
+        let root = n.root_path();
+        let child = join(&root, "a.jpg");
+        assert_eq!(
+            child,
+            PathBuf::from("sftp://alice@nas.local:2222/home/alice/a.jpg")
+        );
+        let sp = parse_path(&child).unwrap();
+        assert_eq!(sp.user, "alice");
+        assert_eq!(sp.host, "nas.local");
+        assert_eq!(sp.port, 2222);
+        assert_eq!(sp.path, "/home/alice/a.jpg");
+        assert_eq!(parent(&child), Some(root));
+        assert_eq!(
+            path_components(&child),
+            vec![
+                PathBuf::from("sftp://alice@nas.local:2222"),
+                PathBuf::from("sftp://alice@nas.local:2222/home"),
+                PathBuf::from("sftp://alice@nas.local:2222/home/alice"),
+                child.clone(),
+            ]
+        );
+        assert_eq!(crumb_label(&child), "a.jpg");
+        assert_eq!(
+            display_path(Path::new("sftp://alice@nas.local:2222")),
+            "sftp://alice@nas.local:2222/"
+        );
+    }
+
+    #[test]
+    fn sftp_root_defaults_to_slash_and_normalizes_validation() {
+        let c = SftpConnection {
+            host: " sftp://nas.local/ ".into(),
+            username: "bob".into(),
+            password: "x".into(),
+            ..Default::default()
+        }
+        .normalized();
+        assert_eq!(c.host, "nas.local");
+        assert_eq!(c.port, 22);
+        assert_eq!(c.path, "/");
+        assert_eq!(c.root_path(), PathBuf::from("sftp://bob@nas.local:22"));
+        assert_eq!(c.display_path(), "sftp://bob@nas.local:22/");
+        assert!(c.validate().is_ok());
+        let bad = SftpConnection {
+            host: "nas".into(),
+            path: "../etc".into(),
+            username: "bob".into(),
+            password: "x".into(),
+            ..Default::default()
+        };
+        assert!(bad.validate().is_err());
+        let missing_auth = SftpConnection {
+            host: "nas".into(),
+            username: "bob".into(),
+            ..Default::default()
+        };
+        assert!(missing_auth.validate().is_err());
+    }
+}

@@ -175,13 +175,6 @@ fn smb_addr(host: &str) -> String {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct ConnectResult {
-    pub(crate) conn: SmbConnection,
-    pub(crate) save: bool,
-    pub(crate) result: Result<(), String>,
-}
-
-#[derive(Clone, Debug)]
 pub(crate) struct SmbPath {
     pub(crate) host: String,
     pub(crate) share: String,
@@ -602,10 +595,6 @@ pub(crate) fn metadata(path: &Path) -> Option<SmbMeta> {
         }
         Err(_) => None,
     }
-}
-
-pub(crate) fn is_dir(path: &Path) -> bool {
-    metadata(path).is_some_and(|m| m.is_dir)
 }
 
 fn entry_meta(entry: &smb2::DirectoryEntry) -> SmbMeta {

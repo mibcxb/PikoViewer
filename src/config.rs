@@ -7,7 +7,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::model::{GridSize, SortType, ThemePref, UiFontPref};
 use crate::paths::{AppDirKind, app_data_dir};
+use crate::sftp::SftpConnection;
 use crate::smb::SmbConnection;
+use crate::webdav::WebDavConnection;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub(crate) struct Settings {
@@ -39,6 +41,10 @@ pub(crate) struct Settings {
     pub(crate) video_muted: bool,
     #[serde(default)]
     pub(crate) smb_connections: Vec<SmbConnection>,
+    #[serde(default)]
+    pub(crate) webdav_connections: Vec<WebDavConnection>,
+    #[serde(default)]
+    pub(crate) sftp_connections: Vec<SftpConnection>,
     /// UI language preference: empty = follow system locale, otherwise a
     /// built-in or custom language pack code (e.g. `zh-CN`, `en`, `ja`).
     #[serde(default)]
@@ -89,6 +95,8 @@ impl Default for Settings {
             video_volume: default_volume(),
             video_muted: false,
             smb_connections: Vec::new(),
+            webdav_connections: Vec::new(),
+            sftp_connections: Vec::new(),
             locale: String::new(),
             font_scale: default_font_scale(),
             ui_font: UiFontPref::Bundled,
@@ -111,7 +119,7 @@ pub(crate) fn load() -> Settings {
     let mut settings: Settings = serde_json::from_str(&text).unwrap_or_default();
     settings.font_scale = crate::ui::tokens::clamp_font_scale(settings.font_scale);
     settings.ui_font = crate::ui::fonts::normalize_ui_font_pref(settings.ui_font);
-    if migrate_legacy_smb_passwords(&mut settings)
+    if migrate_legacy_remote_passwords(&mut settings)
         && let Err(e) = save(&settings)
     {
         eprintln!("PikoViewer: failed to save migrated settings: {e}");
@@ -121,7 +129,7 @@ pub(crate) fn load() -> Settings {
 
 /// Move plaintext passwords from legacy `settings.json` files into the OS
 /// credential store. Returns whether settings need to be written back.
-fn migrate_legacy_smb_passwords(settings: &mut Settings) -> bool {
+fn migrate_legacy_remote_passwords(settings: &mut Settings) -> bool {
     let mut changed = false;
     for conn in &mut settings.smb_connections {
         if conn.guest || conn.password.is_empty() {
@@ -135,6 +143,40 @@ fn migrate_legacy_smb_passwords(settings: &mut Settings) -> bool {
         // Keep the flag set even after a failed migration so the next connect
         // reports a missing saved password instead of retrying with an empty one.
         conn.password_saved = true;
+        changed = true;
+    }
+    for conn in &mut settings.webdav_connections {
+        if conn.password.is_empty() {
+            continue;
+        }
+        let stored = match conn.with_persisted_credentials() {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("PikoViewer: failed to migrate WebDAV password: {e}");
+                let mut c = conn.normalized();
+                c.password.clear();
+                c.password_saved = true;
+                c
+            }
+        };
+        *conn = stored;
+        changed = true;
+    }
+    for conn in &mut settings.sftp_connections {
+        if conn.password.is_empty() {
+            continue;
+        }
+        let stored = match conn.with_persisted_credentials() {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("PikoViewer: failed to migrate SFTP password: {e}");
+                let mut c = conn.normalized();
+                c.password.clear();
+                c.password_saved = true;
+                c
+            }
+        };
+        *conn = stored;
         changed = true;
     }
     changed
@@ -201,6 +243,8 @@ mod tests {
         assert_eq!(back.video_volume, 1.0);
         assert!(!back.video_muted);
         assert!(back.smb_connections.is_empty());
+        assert!(back.webdav_connections.is_empty());
+        assert!(back.sftp_connections.is_empty());
         assert!(back.locale.is_empty());
         assert_eq!(back.font_scale, crate::ui::tokens::DEFAULT_FONT_SCALE);
         assert_eq!(back.slide_interval_ms, 3000);
@@ -237,10 +281,48 @@ mod tests {
 
         let empty: Settings = serde_json::from_str("{}").unwrap();
         assert!(empty.smb_connections.is_empty());
+        assert!(empty.webdav_connections.is_empty());
+        assert!(empty.sftp_connections.is_empty());
         assert_eq!(legacy.font_scale, crate::ui::tokens::DEFAULT_FONT_SCALE);
         assert_eq!(empty.font_scale, crate::ui::tokens::DEFAULT_FONT_SCALE);
         assert_eq!(legacy.ui_font, UiFontPref::Bundled);
         assert_eq!(empty.ui_font, UiFontPref::Bundled);
+    }
+
+    #[test]
+    fn webdav_and_sftp_connections_roundtrip_without_plaintext_passwords() {
+        let mut s = Settings::default();
+        s.webdav_connections.push(crate::webdav::WebDavConnection {
+            url: "https://nas.local:5006/dav".into(),
+            path: "photos".into(),
+            username: "alice".into(),
+            password: "dav-secret".into(),
+            password_saved: false,
+            insecure_tls: true,
+        });
+        s.sftp_connections.push(crate::sftp::SftpConnection {
+            host: "nas.local".into(),
+            port: 2222,
+            path: "home/alice".into(),
+            username: "alice".into(),
+            key_path: "~/.ssh/id_ed25519".into(),
+            password: "sftp-secret".into(),
+            password_saved: true,
+        });
+        let json = serde_json::to_string(&s).unwrap();
+        assert!(!json.contains("dav-secret"));
+        assert!(!json.contains("sftp-secret"));
+        let back: Settings = serde_json::from_str(&json).unwrap();
+        let dav = &back.webdav_connections[0];
+        assert_eq!(dav.url, "https://nas.local:5006/dav");
+        assert_eq!(dav.username, "alice");
+        assert!(dav.password.is_empty());
+        assert!(dav.insecure_tls);
+        let sftp = &back.sftp_connections[0];
+        assert_eq!(sftp.port, 2222);
+        assert_eq!(sftp.key_path, "~/.ssh/id_ed25519");
+        assert!(sftp.password.is_empty());
+        assert!(sftp.password_saved);
     }
 
     #[test]

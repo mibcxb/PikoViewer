@@ -84,8 +84,8 @@ pub(crate) fn decode_video_thumb(path: &Path) -> Option<ColorImage> {
     if !ffmpeg_available() {
         return None;
     }
-    let local = if crate::smb::is_smb_path(path) {
-        crate::smb::materialize(path)?
+    let local = if crate::remote::is_remote_path(path) {
+        crate::remote::materialize(path)?
     } else {
         path.to_path_buf()
     };
@@ -348,8 +348,8 @@ pub(crate) fn video_worker(cmd_rx: XReceiver<VideoCmd>, ev_tx: XSender<VideoEven
                         });
                         continue;
                     }
-                    let local_path = if crate::smb::is_smb_path(&path) {
-                        match crate::smb::materialize(&path) {
+                    let local_path = if crate::remote::is_remote_path(&path) {
+                        match crate::remote::materialize(&path) {
                             Some(p) => p,
                             None => {
                                 let _ = ev_tx.send(VideoEvent::Error {

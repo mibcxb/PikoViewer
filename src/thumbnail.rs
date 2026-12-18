@@ -189,7 +189,7 @@ impl ThumbDb {
                 // Remote thumbnails cannot be checked without an active SMB
                 // session; keep them and let the size quota evict old entries.
                 let p = Path::new(path);
-                !crate::smb::is_smb_path(p) && !matches!(p.try_exists(), Ok(true))
+                !crate::remote::is_remote_path(p) && !matches!(p.try_exists(), Ok(true))
             })
             .map(|(hash, _)| hash)
             .collect();

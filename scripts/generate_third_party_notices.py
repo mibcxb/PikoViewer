@@ -56,8 +56,16 @@ DIRECT_PURPOSES = {
     "sevenz-rust": "7z archive reading",
     "sha2": "Path/cache hashing",
     "smb2": "Pure-Rust SMB2/3 client",
+    "reqwest": "HTTP/WebDAV client with rustls TLS",
+    "roxmltree": "WebDAV PROPFIND XML parsing",
+    "url": "WebDAV URL parsing and manipulation",
+    "percent-encoding": "WebDAV URL path encoding/decoding",
+    "httpdate": "WebDAV Last-Modified timestamp parsing",
+    "russh": "Pure-Rust SSH transport for SFTP",
+    "russh-sftp": "SFTP protocol client",
+    "keyring": "OS credential storage for saved remote passwords",
     "tempfile": "Temporary files in tests (dev dependency)",
-    "tokio": "Async runtime for SMB I/O",
+    "tokio": "Async runtime for SMB/SFTP I/O",
     "trash": "Move files to the system trash",
     "walkdir": "Recursive directory search",
     "windows-sys": "Windows platform APIs",
@@ -223,6 +231,12 @@ def classify_text(name: str, text: str) -> set[str]:
         ids.add("Unlicense")
     if "cc0 1.0 universal" in t:
         ids.add("CC0-1.0")
+    if (
+        "community data license agreement" in t
+        and "permissive" in t
+        and "version 2.0" in t
+    ):
+        ids.add("CDLA-Permissive-2.0")
     if "mit no attribution" in t:
         ids.add("MIT-0")
     if not ids:

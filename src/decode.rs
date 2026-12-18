@@ -14,7 +14,7 @@ use crate::media::is_video_ext;
 use crate::media::video::decode_video_thumb;
 use crate::model::FileMetaInfo;
 use crate::paths::{file_bytes, file_stat, io_path, is_archive_entry};
-use crate::smb;
+use crate::remote;
 
 pub(crate) const THUMB_SIZE: u32 = 224;
 
@@ -111,7 +111,7 @@ pub(crate) fn exif_summary(path: &Path) -> Option<String> {
     if is_archive_entry(path) {
         return None;
     }
-    if smb::is_smb_path(path) {
+    if remote::is_remote_path(path) {
         let bytes = file_bytes(path)?;
         let mut reader = Cursor::new(bytes.as_slice());
         return exif_summary_reader(&mut reader);
@@ -200,7 +200,7 @@ pub(crate) fn load_image_from_path(path: &Path, archive: &ArchiveService) -> Opt
             let bytes = archive.read_entry_bytes_of_path(path)?;
             return render_svg(&bytes);
         }
-        if smb::is_smb_path(path) {
+        if remote::is_remote_path(path) {
             let bytes = file_bytes(path)?;
             return render_svg(bytes.as_slice());
         }
@@ -213,7 +213,7 @@ pub(crate) fn load_image_from_path(path: &Path, archive: &ArchiveService) -> Opt
         let orientation = exif_orientation(&mut cur);
         let img = decode_bytes_limited(&bytes)?;
         (img, orientation)
-    } else if smb::is_smb_path(path) {
+    } else if remote::is_remote_path(path) {
         let bytes = file_bytes(path)?;
         let mut cur = Cursor::new(bytes.as_slice());
         let orientation = exif_orientation(&mut cur);
@@ -288,7 +288,7 @@ fn tiff_page_count(path: &Path) -> Option<u32> {
     if ext != "tif" && ext != "tiff" {
         return None;
     }
-    if smb::is_smb_path(path) {
+    if remote::is_remote_path(path) {
         let bytes = file_bytes(path)?;
         let mut cur = Cursor::new(bytes.as_slice());
         return tiff_page_count_reader(&mut cur);
@@ -308,10 +308,10 @@ fn bytes_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
 /// Collect non-preview file metadata once at the UI boundary.
 pub(crate) fn collect_file_meta(path: &Path) -> FileMetaInfo {
     let archive = is_archive_entry(path);
-    let remote = smb::is_smb_path(path);
+    let remote = remote::is_remote_path(path);
     let is_dir = !archive
         && if remote {
-            smb::is_dir(path)
+            remote::is_dir(path)
         } else {
             path.is_dir()
         };
@@ -380,7 +380,7 @@ fn read_prefix(path: &Path, max: usize) -> Option<Vec<u8>> {
     if is_archive_entry(path) {
         return None;
     }
-    if smb::is_smb_path(path) {
+    if remote::is_remote_path(path) {
         let bytes = file_bytes(path)?;
         return Some(bytes[..bytes.len().min(max)].to_vec());
     }

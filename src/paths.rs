@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use crate::smb;
+use crate::remote;
 
 const ARCHIVE_SEP: &str = "\0/";
 
@@ -243,7 +243,7 @@ pub(crate) fn migrate_legacy_data() {
 
 /// Normalize a path for cache keys: resolve when possible and strip Windows `\\?\`.
 pub(crate) fn normalize_path(p: &Path) -> PathBuf {
-    if is_archive_entry(p) || smb::is_smb_path(p) {
+    if is_archive_entry(p) || remote::is_remote_path(p) {
         return strip_verbatim(p);
     }
     match dunce::canonicalize(p) {
@@ -305,8 +305,8 @@ pub(crate) struct FileStat {
 
 /// Metadata for a local file or connected SMB path.
 pub(crate) fn file_stat(p: &Path) -> Option<FileStat> {
-    if smb::is_smb_path(p) {
-        let m = smb::cached_metadata(p)?;
+    if remote::is_remote_path(p) {
+        let m = remote::cached_metadata(p)?;
         return Some(FileStat {
             len: m.len,
             modified: m.modified,
@@ -325,8 +325,8 @@ pub(crate) fn file_stat(p: &Path) -> Option<FileStat> {
 
 /// Read full file bytes for a local file or connected SMB path.
 pub(crate) fn file_bytes(p: &Path) -> Option<Arc<Vec<u8>>> {
-    if smb::is_smb_path(p) {
-        return smb::read_file(p);
+    if remote::is_remote_path(p) {
+        return remote::read_file(p);
     }
     std::fs::read(io_path(p)).ok().map(Arc::new)
 }
@@ -340,8 +340,8 @@ pub(crate) fn is_file(p: &Path) -> bool {
 }
 
 pub(crate) fn display_path(p: &Path) -> String {
-    if smb::is_smb_path(p) {
-        smb::display_path(p)
+    if remote::is_remote_path(p) {
+        remote::display_path(p)
     } else {
         key_text(p)
     }
@@ -349,8 +349,8 @@ pub(crate) fn display_path(p: &Path) -> String {
 
 /// Breadcrumb components for a filesystem directory, SMB path or archive entry.
 pub(crate) fn path_components(current_dir: &Path) -> Vec<PathBuf> {
-    if smb::is_smb_path(current_dir) {
-        return smb::session_path_components(current_dir);
+    if remote::is_remote_path(current_dir) {
+        return remote::session_path_components(current_dir);
     }
     if let Some((archive, inner)) = split_archive(current_dir) {
         let mut parts = path_components(&archive);

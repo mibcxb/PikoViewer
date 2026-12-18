@@ -46,7 +46,10 @@ use fs_scan::{
 
 mod platform;
 
+mod remote;
+mod sftp;
 mod smb;
+mod webdav;
 
 mod decode;
 
@@ -199,13 +202,13 @@ struct ImageBrowser {
     tree_state: HashMap<PathBuf, bool>,
     tree_quick_open: bool,
     tree_computer_open: bool,
-    smb_pending_navigate: Option<PathBuf>,
-    smb_form: ui::settings::SmbForm,
-    smb_connect_tx: XSender<smb::ConnectResult>,
-    smb_connect_rx: XReceiver<smb::ConnectResult>,
-    smb_meta_tx: XSender<(PathBuf, (u64, u64), FileMetaInfo)>,
-    smb_meta_rx: XReceiver<(PathBuf, (u64, u64), FileMetaInfo)>,
-    smb_meta_pending: HashSet<PathBuf>,
+    remote_pending_navigate: Option<PathBuf>,
+    remote_form: ui::settings::RemoteForm,
+    remote_connect_tx: XSender<remote::ConnectResult>,
+    remote_connect_rx: XReceiver<remote::ConnectResult>,
+    remote_meta_tx: XSender<(PathBuf, (u64, u64), FileMetaInfo)>,
+    remote_meta_rx: XReceiver<(PathBuf, (u64, u64), FileMetaInfo)>,
+    remote_meta_pending: HashSet<PathBuf>,
     tree_scroll_to: u8,
     tree_scroll_y: Option<f32>,
     tree_scroll_offset: Option<f32>,
@@ -263,8 +266,8 @@ impl ImageBrowser {
 
         let (tree_tx, tree_rx) = unbounded();
         let (copy_tx, copy_rx) = unbounded();
-        let (smb_connect_tx, smb_connect_rx) = unbounded();
-        let (smb_meta_tx, smb_meta_rx) = unbounded();
+        let (remote_connect_tx, remote_connect_rx) = unbounded();
+        let (remote_meta_tx, remote_meta_rx) = unbounded();
 
         let (video_cmd_tx, video_cmd_rx) = unbounded();
         let (video_ev_tx, video_ev_rx) = unbounded();
@@ -380,13 +383,13 @@ impl ImageBrowser {
             tree_state: HashMap::new(),
             tree_quick_open: true,
             tree_computer_open: true,
-            smb_pending_navigate: None,
-            smb_form: ui::settings::SmbForm::default(),
-            smb_connect_tx,
-            smb_connect_rx,
-            smb_meta_tx,
-            smb_meta_rx,
-            smb_meta_pending: HashSet::new(),
+            remote_pending_navigate: None,
+            remote_form: ui::settings::RemoteForm::default(),
+            remote_connect_tx,
+            remote_connect_rx,
+            remote_meta_tx,
+            remote_meta_rx,
+            remote_meta_pending: HashSet::new(),
             tree_scroll_to: 2,
             tree_scroll_y: None,
             tree_scroll_offset: None,
@@ -437,7 +440,7 @@ impl ImageBrowser {
         self.search_generation.fetch_add(1, Ordering::Relaxed);
         self.last_search_key = (PathBuf::new(), String::new());
         self.search_debounce = None;
-        self.watch_stamp = if smb::is_smb_path(&dir) {
+        self.watch_stamp = if remote::is_remote_path(&dir) {
             None
         } else {
             fs::metadata(io_path(&dir))
@@ -480,8 +483,8 @@ impl ImageBrowser {
         self.current_dir = path.to_path_buf();
         self.settings.last_dir = Some(path.to_path_buf());
         self.settings_dirty = true;
-        let comps = if smb::is_smb_path(path) {
-            smb::session_path_components(path)
+        let comps = if remote::is_remote_path(path) {
+            remote::session_path_components(path)
         } else {
             crate::paths::fs_path_components(path)
         };
@@ -500,9 +503,9 @@ impl ImageBrowser {
     }
 
     fn go_up(&mut self) {
-        if smb::is_smb_path(&self.current_dir) {
-            if let Some(parent) = smb::parent(&self.current_dir)
-                && smb::has_session_for(&parent)
+        if remote::is_remote_path(&self.current_dir) {
+            if let Some(parent) = remote::parent(&self.current_dir)
+                && remote::has_session_for(&parent)
             {
                 self.navigate(&parent);
             }
@@ -618,11 +621,11 @@ impl ImageBrowser {
         {
             return meta.clone();
         }
-        if smb::is_smb_path(path) {
-            if !self.smb_meta_pending.contains(path) {
-                self.smb_meta_pending.insert(path.to_path_buf());
+        if remote::is_remote_path(path) {
+            if !self.remote_meta_pending.contains(path) {
+                self.remote_meta_pending.insert(path.to_path_buf());
                 let p = path.to_path_buf();
-                let tx = self.smb_meta_tx.clone();
+                let tx = self.remote_meta_tx.clone();
                 let ctx = ctx.clone();
                 let _ = thread::Builder::new()
                     .name("smb-meta".into())
@@ -632,7 +635,7 @@ impl ImageBrowser {
                         ctx.request_repaint();
                     });
             }
-            let cached = smb::cached_metadata(path);
+            let cached = remote::cached_metadata(path);
             return FileMetaInfo {
                 dims: None,
                 size: cached.as_ref().map(|m| m.len),
@@ -717,8 +720,8 @@ impl ImageBrowser {
     }
 
     fn parent_is_current(&self, path: &Path) -> bool {
-        if smb::is_smb_path(&self.current_dir) {
-            return smb::parent(path).as_deref() == Some(self.current_dir.as_path());
+        if remote::is_remote_path(&self.current_dir) {
+            return remote::parent(path).as_deref() == Some(self.current_dir.as_path());
         }
         if let Some((cur_arc, cur_inner)) = split_archive(&self.current_dir) {
             if let Some((p_arc, p_inner)) = split_archive(path) {
@@ -864,8 +867,8 @@ impl ImageBrowser {
     }
 
     fn poll_worker(&mut self, ctx: &egui::Context) {
-        self.poll_smb_meta(ctx);
-        self.poll_smb_connect(ctx);
+        self.poll_remote_meta(ctx);
+        self.poll_remote_connect(ctx);
         self.poll_copy_results(ctx);
         self.poll_tree_results(ctx);
         self.poll_search_results(ctx);
@@ -882,9 +885,9 @@ impl ImageBrowser {
         }
     }
 
-    fn poll_smb_meta(&mut self, ctx: &egui::Context) {
-        while let Ok((path, stamp, meta)) = self.smb_meta_rx.try_recv() {
-            self.smb_meta_pending.remove(&path);
+    fn poll_remote_meta(&mut self, ctx: &egui::Context) {
+        while let Ok((path, stamp, meta)) = self.remote_meta_rx.try_recv() {
+            self.remote_meta_pending.remove(&path);
             if self.selected.as_ref() == Some(&path) || self.view_image.as_ref() == Some(&path) {
                 self.meta_cache = Some((path, stamp, meta));
             }
@@ -892,46 +895,76 @@ impl ImageBrowser {
         }
     }
 
-    fn poll_smb_connect(&mut self, ctx: &egui::Context) {
-        while let Ok(res) = self.smb_connect_rx.try_recv() {
-            self.smb_form.busy = false;
+    fn poll_remote_connect(&mut self, ctx: &egui::Context) {
+        while let Ok(res) = self.remote_connect_rx.try_recv() {
+            self.remote_form.busy = false;
+            let label = res.conn.protocol_label();
             match res.result {
                 Ok(()) => {
-                    self.handle_smb_connected(res.conn, res.save);
+                    self.handle_remote_connected(res.conn, res.save);
                     self.settings_dirty = true;
                 }
                 Err(e) => {
-                    self.smb_pending_navigate = None;
-                    self.toast = Some((crate::i18n::tf("SMB 连接失败：{}", &[&e]), Instant::now()));
-                    self.smb_form.error = Some(e);
+                    self.remote_pending_navigate = None;
+                    self.toast = Some((
+                        crate::i18n::tf("{} 连接失败：{}", &[label, &e]),
+                        Instant::now(),
+                    ));
+                    self.remote_form.error = Some(e);
                 }
             }
             ctx.request_repaint();
         }
     }
 
-    fn handle_smb_connected(&mut self, conn: crate::smb::SmbConnection, save: bool) {
+    fn handle_remote_connected(&mut self, conn: remote::RemoteConnection, save: bool) {
         let mut conn = conn.normalized();
-        if conn.guest {
-            conn.username.clear();
-            conn.password.clear();
-            conn.domain.clear();
-        }
+        let label = conn.protocol_label();
         let mut save_error = None;
         if save {
             match conn.with_persisted_credentials() {
                 Ok(stored) => {
                     conn = stored;
-                    let key = conn.key();
-                    if let Some(slot) = self
-                        .settings
-                        .smb_connections
-                        .iter_mut()
-                        .find(|c| c.key() == key)
-                    {
-                        *slot = conn.clone();
-                    } else {
-                        self.settings.smb_connections.push(conn.clone());
+                    match &conn {
+                        remote::RemoteConnection::Smb(c) => {
+                            let key = c.key();
+                            if let Some(slot) = self
+                                .settings
+                                .smb_connections
+                                .iter_mut()
+                                .find(|x| x.key() == key)
+                            {
+                                *slot = c.clone();
+                            } else {
+                                self.settings.smb_connections.push(c.clone());
+                            }
+                        }
+                        remote::RemoteConnection::WebDav(c) => {
+                            let key = c.key();
+                            if let Some(slot) = self
+                                .settings
+                                .webdav_connections
+                                .iter_mut()
+                                .find(|x| x.key() == key)
+                            {
+                                *slot = c.clone();
+                            } else {
+                                self.settings.webdav_connections.push(c.clone());
+                            }
+                        }
+                        remote::RemoteConnection::Sftp(c) => {
+                            let key = c.key();
+                            if let Some(slot) = self
+                                .settings
+                                .sftp_connections
+                                .iter_mut()
+                                .find(|x| x.key() == key)
+                            {
+                                *slot = c.clone();
+                            } else {
+                                self.settings.sftp_connections.push(c.clone());
+                            }
+                        }
                     }
                     if let Err(e) = config::save(&self.settings) {
                         save_error = Some(crate::i18n::tf("保存设置失败：{}", &[&e]));
@@ -943,26 +976,14 @@ impl ImageBrowser {
             }
         }
         self.settings_dirty = true;
-        self.smb_form.error = save_error.clone();
-        self.smb_form.busy = false;
-        let form_key = crate::smb::SmbConnection {
-            host: self.smb_form.host.clone(),
-            share: self.smb_form.share.clone(),
-            path: self.smb_form.path.clone(),
-            ..Default::default()
-        }
-        .key();
-        if form_key == conn.key() {
-            self.smb_form.host.clear();
-            self.smb_form.share.clear();
-            self.smb_form.path.clear();
-            self.smb_form.domain.clear();
-            self.smb_form.username.clear();
-            self.smb_form.password.clear();
+        self.remote_form.error = save_error.clone();
+        self.remote_form.busy = false;
+        if self.remote_form.form_key().as_deref() == Some(conn.key().as_str()) {
+            self.remote_form.clear_inputs();
         }
         self.rebuild_drives();
         self.subdirs_clear();
-        if let Some(target) = self.smb_pending_navigate.take()
+        if let Some(target) = self.remote_pending_navigate.take()
             && target == conn.root_path()
         {
             self.navigate(&target);
@@ -970,7 +991,7 @@ impl ImageBrowser {
         self.toast = Some(match save_error {
             Some(err) => (err, Instant::now()),
             None => (
-                crate::i18n::tf("已连接 SMB {}", &[&conn.display_path()]),
+                crate::i18n::tf("已连接 {} {}", &[label, &conn.display_path()]),
                 Instant::now(),
             ),
         });
@@ -1269,7 +1290,7 @@ impl ImageBrowser {
 
     fn update_search_and_watcher(&mut self, ctx: &egui::Context) {
         // Recursive search: 250 ms debounce, results replace the grid.
-        let smb_dir = smb::is_smb_path(&self.current_dir);
+        let smb_dir = remote::is_remote_path(&self.current_dir);
         if self.settings.recursive_search && !smb_dir {
             let q = self.filter.trim().to_string();
             let key = (self.current_dir.clone(), q.to_lowercase());
@@ -1441,7 +1462,7 @@ impl ImageBrowser {
             let paths: Vec<PathBuf> = self
                 .selected_paths()
                 .into_iter()
-                .filter(|p| !is_archive_entry(p) && !smb::is_smb_path(p))
+                .filter(|p| !is_archive_entry(p) && !remote::is_remote_path(p))
                 .collect();
             if !paths.is_empty() {
                 if self.settings.confirm_delete {
@@ -1454,7 +1475,7 @@ impl ImageBrowser {
         if pressed(Key::F2)
             && let Some(p) = self.selected.clone()
             && !is_archive_entry(&p)
-            && !smb::is_smb_path(&p)
+            && !remote::is_remote_path(&p)
         {
             let name = p
                 .file_name()

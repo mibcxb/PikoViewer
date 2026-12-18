@@ -16,7 +16,7 @@ pub(crate) fn decode_gif(
         let bytes = archive.read_entry_bytes_of_path(path)?;
         return decode_gif_reader(Cursor::new(bytes.as_slice()));
     }
-    if crate::smb::is_smb_path(path) {
+    if crate::remote::is_remote_path(path) {
         let bytes = crate::paths::file_bytes(path)?;
         return decode_gif_reader(Cursor::new(bytes.as_slice()));
     }

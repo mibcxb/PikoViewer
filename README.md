@@ -12,7 +12,7 @@
   <a href="https://apps.mibcxb.org/PikoViewer/">Website</a> · <a href="https://apps.mibcxb.org/">Apps</a> · <a href="https://apps.mibcxb.org/donate/">Support</a> · <a href="https://github.com/mibcxb/PikoViewer">GitHub</a> · <a href="https://github.com/mibcxb/PikoViewer/releases">Releases</a>
 </p>
 
-<p align="center">A minimal, cross-platform image browser and viewer built with Rust + egui. Browse local folders, archives and SMB/Samba shares; inspect images, GIFs and videos in a focused dark canvas.</p>
+<p align="center">A minimal, cross-platform image browser and viewer built with Rust + egui. Browse local folders, archives and remote shares (SMB/Samba, WebDAV, SFTP); inspect images, GIFs and videos in a focused dark canvas.</p>
 
 ## Brand & Icon
 
@@ -44,15 +44,15 @@
 - Video: FFmpeg video frames + cpal PCM audio output, play/pause, seek, mute and volume (persisted); audio playback clock drives frame pacing and falls back to wall clock when unavailable.
 - Archives: browse ZIP / 7z and tar family (`.tar`, `.tar.gz`/`.tgz`, `.tar.bz2`/`.tbz2`, `.tar.xz`/`.txz`) entries, nested archives, copy images out of archives, GIF playback inside archives, UTF-8 / GBK / CP437 ZIP filename decoding, read size limits, clear errors for encrypted/corrupt packages. Virtual archive paths use an unambiguous internal separator (displayed as `archive!/inner`), so file or entry names containing `!/` no longer confuse parsing.
 
-### SMB / Samba
+### Remote Connections (SMB / WebDAV / SFTP)
 
-- Dedicated settings section to add multiple paths: host, share, optional subdirectory, guest/anonymous or domain/username/password, save connection.
-- Each saved SMB path is an independent **tree root parallel to "This PC"**, not nested under a group. Disconnected roots are still visible; clicking one connects in the background and opens it.
+- Unified remote layer (`src/remote.rs`) dispatches directory listing, metadata, reads, materialization and path helpers across protocols; each saved/connected path is an independent **tree root parallel to "This PC"**, not nested under a group. Disconnected roots are still visible; clicking one connects in the background and opens it.
+- Dedicated settings section with a protocol selector to add multiple paths: **SMB** (host, share, optional subdirectory, guest/anonymous or domain/username/password), **WebDAV** (HTTP/HTTPS URL, optional subdirectory, optional username/password, anonymous allowed, optional self-signed TLS opt-in), and **SFTP** (host, port, remote directory, username, password or private key file; encrypted key passphrase uses the password field).
 - Connected/saved path management: connect, disconnect, delete (deleting a connected path disconnects first).
 - Remote browsing: lazy directory tree, sorting, thumbnails, preview panel, full/tiled image viewing, rotation/flip, EXIF/dimensions, GIF playback, copy image/path.
 - Remote video is downloaded to the local cache on demand and then played with FFmpeg.
 - Saved passwords are stored in the OS credential store (Windows Credential Manager, macOS Keychain, Linux Secret Service) via `keyring`; `settings.json` only keeps a `password_saved` flag. Deleting a saved path also deletes its stored password. Legacy plaintext passwords from older `settings.json` files are migrated automatically on startup.
-- Limitations: remote archives are not browsed directly; recursive search and mtime watching are disabled for SMB directories; passwords stored in the OS credential store are machine/user-bound, so portable copies on another machine need the password re-entered.
+- Limitations: remote archives are not browsed directly; recursive search and mtime watching are disabled for remote directories; passwords stored in the OS credential store are machine/user-bound, so portable copies on another machine need the password re-entered. SFTP currently accepts the server host key on first connect without known_hosts verification; WebDAV over plain HTTP sends credentials unencrypted, so prefer HTTPS.
 
 ### Localization & Portable Mode
 
@@ -157,15 +157,18 @@ Additional flags: `--smoke-scale <f32>` (e.g. `1.5` for DPI simulation), `--smok
 ```text
 src/
   main.rs        Entry point, UI orchestration, worker scheduling
-  paths.rs       Virtual archive paths, unified local/SMB file helpers, app data dirs & migration
+  paths.rs       Virtual archive paths, unified local/remote file helpers, app data dirs & migration
+  remote.rs      Unified remote filesystem facade, connection enum, shared caches
   smb.rs         Pure-Rust SMB/Samba client, connection/root management, remote caches
-  secrets.rs     OS credential store wrapper for saved SMB passwords
+  webdav.rs      WebDAV client (PROPFIND/GET), URL/path mapping and caches
+  sftp.rs        SFTP client (russh/russh-sftp), connection/session and path mapping
+  secrets.rs     OS credential store wrapper for saved remote passwords
   model.rs       Sort/grid types and worker messages
   archive.rs     ZIP / 7z / tar family reading and directory listing
   decode.rs      Thumbnail/preview/full decode, dimension limits, SVG rendering, EXIF
   thumbnail.rs   SQLite thumbnail cache + decode workers
   tile.rs        Large-image tile service (overview + 1024px LRU tiles)
-  config.rs      Settings persistence (window, theme, video, SMB saved paths, locale)
+  config.rs      Settings persistence (window, theme, video, remote saved paths, locale)
   i18n.rs        Runtime localization, system locale detection, custom language packs
   platform.rs    Trash, clipboard, wallpaper, default apps, virtual screen bounds
   fs_scan.rs     Async scanning, search, sorting
@@ -185,8 +188,8 @@ scripts/         notice/font tools and download deployment script
 - Compressed tar archives (`.tar.gz`, `.tar.bz2`, `.tar.xz`) have no random access: listing or reading an entry scans from the beginning of the stream.
 - 7z solid blocks cache only the most recently decoded entry; other entries re-decode from the block start.
 - HEIC / AVIF / RAW are not supported yet.
-- SMB remote archives/recursive search/auto-watching are not implemented; remote video requires downloading to cache first. On Linux without a Secret Service daemon (e.g. minimal window managers), saving SMB passwords is unavailable.
-- Built-in UI translations cover Simplified Chinese and English; other languages require custom language packs, and right-to-left text is not fully supported. macOS arm64 and Linux x86_64 have been smoke-tested on real hardware (Linux headless via Xvfb); real desktop clipboard/wallpaper/IME and real SMB NAS behavior still need manual verification on each OS.
+- Remote archives/recursive search/auto-watching are not implemented for SMB/WebDAV/SFTP; remote video requires downloading to cache first. SFTP host keys are not checked against known_hosts yet. On Linux without a Secret Service daemon (e.g. minimal window managers), saving remote passwords is unavailable.
+- Built-in UI translations cover Simplified Chinese and English; other languages require custom language packs, and right-to-left text is not fully supported. macOS arm64 and Linux x86_64 have been smoke-tested on real hardware (Linux headless via Xvfb); real desktop clipboard/wallpaper/IME and real remote-server behavior still need manual verification on each OS.
 - Windows may show SmartScreen warnings for newly built unsigned executables.
 
 ## Debugging

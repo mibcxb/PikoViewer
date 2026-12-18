@@ -12,7 +12,7 @@
   <a href="https://apps.mibcxb.org/PikoViewer/">主页</a> · <a href="https://apps.mibcxb.org/">应用站</a> · <a href="https://apps.mibcxb.org/donate/">支持项目</a> · <a href="https://github.com/mibcxb/PikoViewer">GitHub</a> · <a href="https://github.com/mibcxb/PikoViewer/releases">发布版</a>
 </p>
 
-<p align="center">基于 Rust + egui 的极简跨平台图片浏览器：支持本地目录、压缩包与 SMB/Samba 共享浏览，在专注的深色画布中查看图片、GIF 与视频。</p>
+<p align="center">基于 Rust + egui 的极简跨平台图片浏览器：支持本地目录、压缩包与远程共享（SMB/Samba、WebDAV、SFTP）浏览，在专注的深色画布中查看图片、GIF 与视频。</p>
 
 ## 品牌与图标
 
@@ -44,15 +44,15 @@
 - 视频：FFmpeg 视频帧 + cpal PCM 音频输出，播放/暂停、Seek、静音与音量持久化；音频时钟驱动视频节奏，无音频时回退墙钟。
 - 压缩包：浏览 ZIP / 7z 与 tar 家族（`.tar`、`.tar.gz`/`.tgz`、`.tar.bz2`/`.tbz2`、`.tar.xz`/`.txz`）条目、嵌套压缩包、复制包内图片、压缩包内 GIF 播放；ZIP 文件名支持 UTF-8 / GBK / CP437 解码；读取有大小上限；损坏/加密包给出明确错误。归档虚拟路径使用无歧义的内部编码（界面显示为 `archive!/inner`），文件名或包内条目含 `!/` 时不再误解析。
 
-### SMB / Samba
+### 远程连接（SMB / WebDAV / SFTP）
 
-- 设置页可添加多个 SMB 路径：主机、共享、可选子目录、访客/匿名或域/用户名/密码，并可选择保存连接。
-- 每条已保存 SMB 路径都是与“此电脑”并列的独立树根，不嵌套在分组中；未连接的树根也会显示，点击后会后台自动连接并进入。
+- 统一远程层（`src/remote.rs`）负责分发目录列举、元数据、文件读取、本地缓存与路径解析；每条已保存/已连接的路径都是与“此电脑”并列的独立树根，不嵌套在分组中。未连接的树根也会显示，点击后会后台自动连接并进入。
+- 设置页提供协议选择以添加多个路径：**SMB**（主机、共享、可选子目录、访客/匿名或域/用户名/密码）、**WebDAV**（HTTP/HTTPS 地址、可选子目录、可选用户名/密码、支持匿名、可显式允许自签名 TLS 证书）、**SFTP**（主机、端口、远程目录、用户名、密码或私钥文件；加密私钥口令复用密码字段）。
 - 已连接 / 已保存路径管理：连接、断开、删除（删除已连接路径会先断开）。
 - 远程浏览：目录树懒加载、排序、缩略图、预览面板、全图/分块查看、旋转/翻转、EXIF/尺寸信息、GIF 播放、复制图片/路径。
 - 远程视频按需下载到本地缓存后交给 FFmpeg 播放。
 - 已保存密码通过 `keyring` 写入系统凭据库（Windows 凭据管理器 / macOS 钥匙串 / Linux Secret Service），`settings.json` 仅保存 `password_saved` 标记；删除已保存路径时会同时删除对应密码。旧版 `settings.json` 中的明文密码会在启动时自动迁移到系统凭据库。
-- 限制：暂不支持直接浏览远程压缩包；远程目录不启用递归搜索与 mtime 自动监听；系统凭据库与当前用户/机器绑定，便携目录复制到其他机器后需重新输入密码。
+- 限制：远程协议暂不支持直接浏览远程压缩包；远程目录不启用递归搜索与 mtime 自动监听；系统凭据库与当前用户/机器绑定，便携目录复制到其他机器后需重新输入密码。SFTP 当前首次连接直接接受服务器主机密钥，尚未做 known_hosts 校验；WebDAV 使用明文 HTTP 时凭据不会被加密，建议使用 HTTPS。
 
 ### 多语言与便携模式
 
@@ -157,15 +157,18 @@ PikoViewer.exe --smoke-screenshot out-about.png --smoke-about "D:/Pictures"
 ```text
 src/
   main.rs        入口、UI 编排与 worker 调度
-  paths.rs       压缩包虚拟路径、本地/SMB 统一文件接口、应用数据目录与迁移
+  paths.rs       压缩包虚拟路径、本地/远程统一文件接口、应用数据目录与迁移
+  remote.rs      远程文件系统统一抽象、连接枚举与共享缓存
   smb.rs         SMB/Samba 客户端（smb2）、连接/根路径管理与远程缓存
-  secrets.rs     已保存 SMB 密码的系统凭据库封装
+  webdav.rs      WebDAV 客户端（PROPFIND/GET）、URL/路径映射与缓存
+  sftp.rs        SFTP 客户端（russh/russh-sftp）、连接会话与路径映射
+  secrets.rs     已保存远程密码的系统凭据库封装
   model.rs       排序/网格类型与 worker 消息
   archive.rs     zip / 7z / tar 家族读取与目录列举
   decode.rs      缩略图/预览/全图解码、尺寸限制、SVG 渲染、EXIF
   thumbnail.rs   SQLite 缩略图缓存与解码 worker
   tile.rs        大图分块服务（概览 + 1024px LRU 瓦片）
-  config.rs      设置持久化（窗口、主题、视频、SMB 已保存路径、语言）
+  config.rs      设置持久化（窗口、主题、视频、远程已保存路径、语言）
   i18n.rs        运行时多语言、系统语言检测、自定义语言包
   platform.rs    回收站、剪贴板、壁纸、默认程序、虚拟桌面范围
   fs_scan.rs     异步扫描、搜索、排序
@@ -185,8 +188,8 @@ scripts/         许可/字体工具与下载文件部署脚本
 - 压缩后的 tar（`.tar.gz`、`.tar.bz2`、`.tar.xz`）不支持随机访问：列目录或读取条目需要从头流式解压扫描。
 - 7z 固实块目前仅缓存最近解码的一个条目，其他条目仍从块首解压。
 - 暂不支持 HEIC / AVIF / RAW。
-- SMB 暂不支持远程压缩包、远程递归搜索/自动监听；远程视频需先下载到缓存再播放。Linux 缺少 Secret Service 守护进程（如部分精简窗口管理器）时无法保存 SMB 密码。
-- 内置界面翻译覆盖简体中文与英文，其他语言需通过自定义语言包扩展；从右到左（RTL）排版支持不完整。macOS arm64 与 Linux x86_64 已在真实机器完成冒烟验证（Linux 为 Xvfb 无头验证）；各系统真实桌面下的剪贴板/壁纸/输入法以及真实 SMB NAS 仍需手动验证。
+- SMB/WebDAV/SFTP 暂不支持远程压缩包、远程递归搜索/自动监听；远程视频需先下载到缓存再播放。SFTP 尚未校验 known_hosts 主机密钥。Linux 缺少 Secret Service 守护进程（如部分精简窗口管理器）时无法保存远程密码。
+- 内置界面翻译覆盖简体中文与英文，其他语言需通过自定义语言包扩展；从右到左（RTL）排版支持不完整。macOS arm64 与 Linux x86_64 已在真实机器完成冒烟验证（Linux 为 Xvfb 无头验证）；各系统真实桌面下的剪贴板/壁纸/输入法以及真实远程服务器仍需手动验证。
 - Windows 可能对新编译的未签名可执行文件弹出 SmartScreen 提示。
 
 ## 调试
