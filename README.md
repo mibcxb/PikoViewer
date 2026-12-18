@@ -135,6 +135,8 @@ cargo test
 
 The repository includes a Windows / macOS / Ubuntu GitHub Actions CI matrix (`.github/workflows/ci.yml`); the Linux job also generates an LLVM coverage report. Windows, macOS (Apple Silicon) and Ubuntu 24.04 x86_64 have been built, tested and screenshot-smoke verified on real machines (Linux under Xvfb with software OpenGL).
 
+The release workflow (`.github/workflows/release.yml`) runs on `v*` tags or manually via `workflow_dispatch` and builds six packages: the signed Windows x64 executable and portable zip, macOS arm64/x64 app zips (ad-hoc signed `PikoViewer.app`), and Linux x64/arm64 zips, then generates `SHA256SUMS.txt`. Manual runs publish a GitHub Release only when the `publish_release` input is enabled; tag pushes publish automatically. Windows signing uses the repository secrets `WINDOWS_CERT_PFX_BASE64` and `WINDOWS_CERT_PASSWORD`.
+
 ### Smoke Screenshot Mode (Developer)
 
 The app waits for scans/thumbs/decoding to settle, saves a screenshot, and exits:

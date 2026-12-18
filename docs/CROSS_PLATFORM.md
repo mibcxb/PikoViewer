@@ -207,6 +207,7 @@ cargo build --release
 - `src/remote.rs`：远程文件系统统一抽象（路径判断/父级/面包屑/目录列表/元数据/读取/本地缓存分发与连接枚举）；`src/smb.rs`：SMB/Samba 连接与远程路径/缓存（纯 Rust `smb2`）；`src/webdav.rs`：WebDAV 客户端；`src/sftp.rs`：SFTP 客户端；`src/secrets.rs`：系统凭据库封装（Windows Credential Manager / macOS Keychain / Linux Secret Service）
 - `src/i18n.rs`：界面多语言、系统语言检测（Windows `GetUserDefaultLocaleName` / Unix `LC_ALL` `LANG` / macOS `AppleLocale`）、自定义语言包加载
 - `.github/workflows/ci.yml`：Windows/macOS/Ubuntu 三平台 fmt + clippy + test 矩阵
+- `.github/workflows/release.yml`：`v*` tag / `workflow_dispatch` 发布构建，产出 Windows 签名 EXE + 便携 ZIP、macOS arm64/x64 `.app` ZIP、Linux x64/arm64 ZIP 共 6 种包与 `SHA256SUMS.txt`；打包脚本位于 `scripts/package-{windows.ps1,macos.sh,linux.sh}`，Windows 签名校验位于 `scripts/verify-windows-signatures.ps1`
 
 ## 5. 验证命令
 
@@ -228,6 +229,6 @@ python3 scripts/smoke_screenshots.py --exe target/release/PikoViewer
 ```
 
 - 测试数量随平台条件编译略有差异：Windows 为 **88 passed**，macOS / Linux 为 **85 passed**（3 个 Windows 专属路径/长路径测试不在 Unix 上运行）。
-- 当前 CI（`.github/workflows/ci.yml`）在 Windows / macOS / Ubuntu 上执行 fmt、clippy、test、release build；Linux job 额外生成 LLVM `lcov.info` 覆盖率报告并上传 artifact。
+- 当前 CI（`.github/workflows/ci.yml`）在 Windows / macOS / Ubuntu 上执行 fmt、clippy、test、release build；Linux job 额外生成 LLVM `lcov.info` 覆盖率报告并上传 artifact。发布工作流已手动触发验证，5 个构建 job 与 release 汇总 job 全部成功。
 - `scripts/generate_third_party_notices.py` 可在依赖变化后重新生成三方声明；`scripts/smoke_screenshots.py` 可生成临时图片和 `.tar.gz` 归档并校验四张 PNG 截图。
 - 各平台真实桌面环境下的剪贴板、壁纸、输入法、系统凭据库弹窗以及真实 SMB/WebDAV/SFTP 连接仍需在对应环境手动验证；CI 不覆盖这些 GUI/网络交互。

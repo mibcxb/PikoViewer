@@ -135,6 +135,8 @@ cargo test
 
 仓库包含 Windows / macOS / Ubuntu 三平台 GitHub Actions CI 矩阵（`.github/workflows/ci.yml`）；Linux job 还会生成 LLVM 覆盖率报告。Windows、macOS（Apple Silicon）与 Ubuntu 24.04 x86_64 均已在真实机器完成构建、测试与截图冒烟验证（Linux 在 Xvfb + 软件 OpenGL 下完成）。
 
+发布工作流（`.github/workflows/release.yml`）在推送 `v*` tag 或手动 `workflow_dispatch` 时构建 6 种包：Windows x64 签名可执行文件与便携 ZIP、macOS arm64/x64 的 `PikoViewer.app`（ad-hoc 签名）ZIP、Linux x64/arm64 ZIP，并生成 `SHA256SUMS.txt`。手动触发默认只构建产物，勾选 `publish_release` 才创建 GitHub Release；tag 推送会自动发布。Windows 签名使用仓库 Secrets `WINDOWS_CERT_PFX_BASE64` 与 `WINDOWS_CERT_PASSWORD`。
+
 ### 截图冒烟（开发用）
 
 应用会等待扫描/缩略图/解码稳定后保存截图并退出：
