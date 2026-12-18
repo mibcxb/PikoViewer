@@ -119,7 +119,7 @@ cargo run --release -- --debug "D:/Pictures"
 powershell -ExecutionPolicy Bypass -File scripts\deploy-download.ps1
 ```
 
-脚本会把发布可执行文件、`THIRD_PARTY_NOTICES.md`、`THIRD_PARTY_LICENSES.txt`、`LICENSE` 与 `NOTICE` 上传到 `/opt/winapp-updater/build/public/PikoViewer/download/`（线上路径 `https://apps.mibcxb.org/PikoViewer/download/`）。可传 `-PortableZipPath` 同时上传便携压缩包，或传 `-DryRun` 只打印文件大小与 SHA-256 而不上传。脚本不会上传 HTML 页面。
+脚本会把发布可执行文件、`THIRD_PARTY_NOTICES.md`、`THIRD_PARTY_LICENSES.txt`、`LICENSE` 与 `NOTICE` 上传到 `/opt/winapp-updater/build/public/PikoViewer/download/`（线上路径 `https://apps.mibcxb.org/PikoViewer/download/`）。未传 `-PortableZipPath` 时会自动上传最新的 `target/release/PikoViewer-*-portable.zip`；传 `-DryRun` 只打印文件大小与 SHA-256 而不上传。正式上传后，脚本会更新 `apps.mibcxb.org` 项目里的 `PikoViewer/release.json` 并重新生成 `PikoViewer/index.html`（`-UpdateSiteOnly` 只同步元数据不上传，`-SkipSiteUpdate` 跳过同步）。脚本不会上传 HTML 页面，页面由 apps 项目的 `scripts/deploy-pages.ps1` 发布。
 
 ### 视频支持
 

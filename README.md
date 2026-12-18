@@ -119,7 +119,7 @@ Web pages are maintained in the `apps.mibcxb.org` project; this repository only 
 powershell -ExecutionPolicy Bypass -File scripts\deploy-download.ps1
 ```
 
-The script uploads the release executable, `THIRD_PARTY_NOTICES.md`, `THIRD_PARTY_LICENSES.txt`, `LICENSE` and `NOTICE` to `/opt/winapp-updater/build/public/PikoViewer/download/` (`https://apps.mibcxb.org/PikoViewer/download/`). Pass `-PortableZipPath` to upload a portable archive too, or `-DryRun` to print sizes and SHA-256 without uploading. It never uploads HTML pages.
+The script uploads the release executable, `THIRD_PARTY_NOTICES.md`, `THIRD_PARTY_LICENSES.txt`, `LICENSE` and `NOTICE` to `/opt/winapp-updater/build/public/PikoViewer/download/` (`https://apps.mibcxb.org/PikoViewer/download/`). If `-PortableZipPath` is omitted, the newest `target/release/PikoViewer-*-portable.zip` is uploaded automatically. Use `-DryRun` to print sizes and SHA-256 without uploading. After a real upload, the script updates `PikoViewer/release.json` and regenerates `PikoViewer/index.html` in the `apps.mibcxb.org` project (`-UpdateSiteOnly` syncs metadata without uploading; `-SkipSiteUpdate` skips the sync). It never uploads HTML pages—publish pages with the apps project's `scripts/deploy-pages.ps1`.
 
 ### Video Support
 

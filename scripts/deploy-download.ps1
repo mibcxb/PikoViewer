@@ -4,6 +4,9 @@ param(
     [string]$IdentityFile = "",
     [string]$ExePath = "",
     [string]$PortableZipPath = "",
+    [string]$SiteRepo = "",
+    [switch]$SkipSiteUpdate,
+    [switch]$UpdateSiteOnly,
     [switch]$DryRun
 )
 
@@ -14,9 +17,6 @@ $Root = Split-Path -Parent $PSScriptRoot
 if (-not $IdentityFile) {
     $IdentityFile = Join-Path $env:USERPROFILE ".ssh\servers\mibcxb_deploy"
 }
-if (-not (Test-Path -LiteralPath $IdentityFile)) {
-    throw "SSH identity file not found: $IdentityFile"
-}
 
 if (-not $ExePath) {
     $ExePath = @(
@@ -26,6 +26,18 @@ if (-not $ExePath) {
 }
 if (-not $ExePath -or -not (Test-Path -LiteralPath $ExePath)) {
     throw "Missing release executable. Build with: cargo build --release"
+}
+
+if (-not $PortableZipPath) {
+    $releaseDir = Join-Path $Root "target\release"
+    if (Test-Path -LiteralPath $releaseDir) {
+        $candidate = Get-ChildItem -LiteralPath $releaseDir -Filter "PikoViewer-*-portable.zip" -ErrorAction SilentlyContinue |
+            Sort-Object LastWriteTime -Descending |
+            Select-Object -First 1
+        if ($candidate) {
+            $PortableZipPath = $candidate.FullName
+        }
+    }
 }
 
 $artifacts = @($ExePath)
@@ -51,26 +63,142 @@ foreach ($path in $noticeFiles) {
 
 $allFiles = $artifacts + $noticeFiles
 
+function Format-Size {
+    param([long]$Bytes)
+    return [string]::Format([Globalization.CultureInfo]::InvariantCulture, "{0:0.0} MB", ($Bytes / 1MB))
+}
+
+function Get-Sha256 {
+    param([string]$Path)
+    return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash
+}
+
+function Write-Utf8NoBom {
+    param([string]$Path, [string]$Content)
+    [IO.File]::WriteAllText($Path, $Content, (New-Object System.Text.UTF8Encoding($false)))
+}
+
+function Find-SiteRepo {
+    $candidates = @()
+    if ($SiteRepo) {
+        $candidates += $SiteRepo
+    }
+    $candidates += @(
+        (Join-Path $Root "..\apps.mibcxb.org"),
+        (Join-Path $Root "..\..\apps.mibcxb.org"),
+        (Join-Path $Root "..\..\..\apps.mibcxb.org")
+    )
+    foreach ($candidate in $candidates) {
+        if (-not $candidate) { continue }
+        $full = [IO.Path]::GetFullPath($candidate)
+        if (Test-Path -LiteralPath (Join-Path $full "scripts\render-pikoviewer.mjs")) {
+            return $full
+        }
+    }
+    if ($SiteRepo) {
+        throw "apps.mibcxb.org repo not found at SiteRepo: $SiteRepo"
+    }
+    return $null
+}
+
+function Get-PackageVersion {
+    $cargo = Get-Content -LiteralPath (Join-Path $Root "Cargo.toml") -Raw
+    $match = [regex]::Match($cargo, '(?ms)^\[package\].*?^version\s*=\s*"([^"]+)"')
+    if (-not $match.Success) {
+        throw "Could not read [package] version from Cargo.toml."
+    }
+    return $match.Groups[1].Value
+}
+
+function Update-SiteRelease {
+    if ($SkipSiteUpdate) {
+        Write-Host "Skipped apps.mibcxb.org metadata update (-SkipSiteUpdate)."
+        return
+    }
+    $repo = Find-SiteRepo
+    if (-not $repo) {
+        Write-Warning "apps.mibcxb.org repo not found; update PikoViewer/release.json and run render-pikoviewer.mjs manually."
+        return
+    }
+    if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
+        throw "node was not found; cannot render PikoViewer/index.html."
+    }
+
+    $releasePath = Join-Path $repo "PikoViewer\release.json"
+    $release = [ordered]@{}
+    if (Test-Path -LiteralPath $releasePath) {
+        $existing = [IO.File]::ReadAllText($releasePath) | ConvertFrom-Json
+        foreach ($property in $existing.PSObject.Properties) {
+            $release[$property.Name] = $property.Value
+        }
+    }
+
+    $exeItem = Get-Item -LiteralPath $ExePath
+    $release["version"] = Get-PackageVersion
+    $release["buildDate"] = $exeItem.LastWriteTime.ToString("yyyy-MM-dd")
+    $release["exeName"] = $exeItem.Name
+    $release["exeSize"] = Format-Size $exeItem.Length
+    $release["exeSha256"] = Get-Sha256 $ExePath
+
+    if ($PortableZipPath) {
+        $zipItem = Get-Item -LiteralPath $PortableZipPath
+        $release["portableName"] = $zipItem.Name
+        $release["portableSize"] = Format-Size $zipItem.Length
+        $release["portableSha256"] = Get-Sha256 $PortableZipPath
+    }
+
+    foreach ($field in @("version", "buildDate", "exeName", "exeSize", "exeSha256", "portableName", "portableSize", "portableSha256")) {
+        if (-not $release.Contains($field) -or -not [string]$release[$field]) {
+            throw "PikoViewer/release.json is missing '$field'. Pass -PortableZipPath if the portable archive is not built yet."
+        }
+    }
+
+    $jsonText = ($release | ConvertTo-Json -Depth 4) + "`n"
+    Write-Utf8NoBom -Path $releasePath -Content $jsonText
+
+    Push-Location -LiteralPath $repo
+    try {
+        & node "scripts/render-pikoviewer.mjs"
+        if ($LASTEXITCODE -ne 0) {
+            throw "node scripts/render-pikoviewer.mjs failed with exit code $LASTEXITCODE."
+        }
+    } finally {
+        Pop-Location
+    }
+    Write-Host ""
+    Write-Host "Updated: $releasePath"
+    Write-Host "Regenerated: $repo\PikoViewer\index.html"
+    Write-Host "Publish the page with: powershell -ExecutionPolicy Bypass -File `"$repo\scripts\deploy-pages.ps1`""
+}
+
 function Write-FileInfo {
     param([string[]]$Paths)
     foreach ($path in $Paths) {
         $item = Get-Item -LiteralPath $path
-        $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
         Write-Host "  $($item.Name)"
         Write-Host "    file:   $path"
         Write-Host "    bytes:  $($item.Length)"
-        Write-Host "    sha256: $hash"
+        Write-Host "    sha256: $(Get-Sha256 $path)"
     }
 }
 
+if ($UpdateSiteOnly) {
+    Update-SiteRelease
+    return
+}
+
+if (-not $DryRun -and -not (Test-Path -LiteralPath $IdentityFile)) {
+    throw "SSH identity file not found: $IdentityFile"
+}
+
 if ($DryRun) {
-    Write-Host "Dry run; no files uploaded."
+    Write-Host "Dry run; no files uploaded and no site files changed."
     Write-Host "Target: ${HostName}:${RemoteDir}/"
     Write-Host ""
     Write-Host "Files to upload:"
     Write-FileInfo $allFiles
     Write-Host ""
-    Write-Host "The app page is maintained in the apps.mibcxb.org project."
+    Write-Host "After upload, the script updates PikoViewer/release.json and regenerates PikoViewer/index.html in apps.mibcxb.org."
     return
 }
 
@@ -96,5 +224,5 @@ Invoke-Copy (@($allFiles) + @("${HostName}:${RemoteDir}/"))
 Write-Host ""
 Write-Host "Uploaded download files:"
 Write-FileInfo $allFiles
-Write-Host ""
-Write-Host "The app page is maintained in the apps.mibcxb.org project. Update links there if filenames change."
+
+Update-SiteRelease
