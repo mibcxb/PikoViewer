@@ -222,7 +222,7 @@ impl ImageBrowser {
         let roots = self.remote_sidebar_roots();
         for conn in roots {
             let root = conn.root_path();
-            if crate::remote::is_connected_path(&conn) {
+            if conn.is_connected() {
                 self.tree_node(ui, &root, 0, &mut go, &mut toggle);
             } else {
                 let selected = self.current_dir == root;

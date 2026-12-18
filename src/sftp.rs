@@ -12,11 +12,9 @@ use russh_sftp::client::SftpSession;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex as AsyncMutex;
 
-use crate::fs_scan::hidden_or_system;
-use crate::media::is_media_ext;
-use crate::paths::is_archive_ext;
 use crate::remote::{
-    MAX_REMOTE_READ_BYTES, RemoteCaches, RemoteMeta, materialize_cached, remote_runtime,
+    MAX_REMOTE_READ_BYTES, RemoteCaches, RemoteMeta, classify_dir_entries, materialize_cached,
+    path_within_root, remote_runtime,
 };
 
 pub(crate) const PREFIX: &str = "sftp://";
@@ -109,16 +107,11 @@ impl SftpConnection {
     }
 
     fn authority(&self) -> String {
-        format!("{}@{}:{}", self.username, self.host, self.port)
+        authority_string(&self.username, &self.host, self.port)
     }
 
     fn virtual_for_remote(&self, remote_path: &str) -> PathBuf {
-        let authority = self.authority();
-        if remote_path == "/" || remote_path.is_empty() {
-            PathBuf::from(format!("{PREFIX}{authority}"))
-        } else {
-            PathBuf::from(format!("{PREFIX}{authority}{remote_path}"))
-        }
+        virtual_path_for(&self.authority(), remote_path)
     }
 
     pub(crate) fn root_path(&self) -> PathBuf {
@@ -158,25 +151,18 @@ impl SftpConnection {
 
     pub(crate) fn with_persisted_credentials(&self) -> Result<Self, String> {
         let mut c = self.normalized();
-        if !c.password.is_empty() {
-            crate::secrets::save_password_for(SECRET_SERVICE, &c.key(), &c.password)?;
-            c.password.clear();
-            c.password_saved = true;
-        }
+        crate::secrets::persist_password(
+            SECRET_SERVICE,
+            &c.key(),
+            &mut c.password,
+            &mut c.password_saved,
+        )?;
         Ok(c)
     }
 
     fn effective_password(&self) -> Result<String, String> {
         let c = self.normalized();
-        if !c.password.is_empty() {
-            return Ok(c.password);
-        }
-        if c.password_saved {
-            return crate::secrets::load_password_for(SECRET_SERVICE, &c.key()).ok_or_else(|| {
-                crate::i18n::t("系统凭据库中未找到该连接的密码，请重新添加路径").to_string()
-            });
-        }
-        Ok(String::new())
+        crate::secrets::effective_password(SECRET_SERVICE, &c.key(), &c.password, c.password_saved)
     }
 }
 
@@ -189,14 +175,25 @@ struct SftpPath {
     path: String,
 }
 
+fn authority_string(user: &str, host: &str, port: u16) -> String {
+    format!("{user}@{host}:{port}")
+}
+
+fn virtual_path_for(authority: &str, remote_path: &str) -> PathBuf {
+    if remote_path == "/" || remote_path.is_empty() {
+        PathBuf::from(format!("{PREFIX}{authority}"))
+    } else {
+        PathBuf::from(format!("{PREFIX}{authority}{remote_path}"))
+    }
+}
+
 impl SftpPath {
+    fn authority(&self) -> String {
+        authority_string(&self.user, &self.host, self.port)
+    }
+
     fn virtual_path(&self, remote_path: &str) -> PathBuf {
-        let authority = format!("{}@{}:{}", self.user, self.host, self.port);
-        if remote_path == "/" || remote_path.is_empty() {
-            PathBuf::from(format!("{PREFIX}{authority}"))
-        } else {
-            PathBuf::from(format!("{PREFIX}{authority}{remote_path}"))
-        }
+        virtual_path_for(&self.authority(), remote_path)
     }
 }
 
@@ -331,6 +328,69 @@ fn friendly_error(e: impl std::fmt::Display) -> String {
     }
 }
 
+async fn authenticate(
+    handle: &mut russh::client::Handle<ClientHandler>,
+    conn: &SftpConnection,
+    password: &str,
+) -> Result<(), String> {
+    let auth = if !conn.key_path.is_empty() {
+        let pass = if password.is_empty() {
+            None
+        } else {
+            Some(password)
+        };
+        let key_path = expand_tilde(&conn.key_path);
+        let key_pair = russh::keys::load_secret_key(&key_path, pass)
+            .map_err(|e| crate::i18n::tf("无法读取私钥文件：{}", &[&e.to_string()]))?;
+        let hash_alg = handle
+            .best_supported_rsa_hash()
+            .await
+            .map_err(friendly_error)?
+            .flatten();
+        handle
+            .authenticate_publickey(
+                &conn.username,
+                PrivateKeyWithHashAlg::new(Arc::new(key_pair), hash_alg),
+            )
+            .await
+            .map_err(friendly_error)?
+    } else {
+        handle
+            .authenticate_password(&conn.username, password)
+            .await
+            .map_err(friendly_error)?
+    };
+    if !auth.success() {
+        return Err(crate::i18n::t("SFTP 认证失败，请检查用户名、密码或私钥").to_string());
+    }
+    Ok(())
+}
+
+async fn open_sftp(
+    handle: &russh::client::Handle<ClientHandler>,
+    root: &str,
+) -> Result<SftpSession, String> {
+    let channel = handle
+        .channel_open_session()
+        .await
+        .map_err(friendly_error)?;
+    channel
+        .request_subsystem(true, "sftp")
+        .await
+        .map_err(friendly_error)?;
+    let sftp = SftpSession::new(channel.into_stream())
+        .await
+        .map_err(friendly_error)?;
+    let root_meta = sftp
+        .metadata(root)
+        .await
+        .map_err(|_| crate::i18n::t("找不到 SFTP 路径").to_string())?;
+    if !root_meta.is_dir() {
+        return Err(crate::i18n::t("SFTP 路径不是文件夹").to_string());
+    }
+    Ok(sftp)
+}
+
 pub(crate) fn connect(conn: &SftpConnection) -> Result<(), String> {
     conn.validate()?;
     let c = conn.normalized();
@@ -357,55 +417,8 @@ pub(crate) fn connect(conn: &SftpConnection) -> Result<(), String> {
         .await
         .map_err(|_| crate::i18n::t("连接超时，请检查主机地址和网络").to_string())?
         .map_err(friendly_error)?;
-
-        let auth = if !c.key_path.is_empty() {
-            let pass = if password.is_empty() {
-                None
-            } else {
-                Some(password.as_str())
-            };
-            let key_path = expand_tilde(&c.key_path);
-            let key_pair = russh::keys::load_secret_key(&key_path, pass)
-                .map_err(|e| crate::i18n::tf("无法读取私钥文件：{}", &[&e.to_string()]))?;
-            let hash_alg = handle
-                .best_supported_rsa_hash()
-                .await
-                .map_err(friendly_error)?
-                .flatten();
-            handle
-                .authenticate_publickey(
-                    &c.username,
-                    PrivateKeyWithHashAlg::new(Arc::new(key_pair), hash_alg),
-                )
-                .await
-                .map_err(friendly_error)?
-        } else {
-            handle
-                .authenticate_password(&c.username, &password)
-                .await
-                .map_err(friendly_error)?
-        };
-        if !auth.success() {
-            return Err(crate::i18n::t("SFTP 认证失败，请检查用户名、密码或私钥").to_string());
-        }
-        let channel = handle
-            .channel_open_session()
-            .await
-            .map_err(friendly_error)?;
-        channel
-            .request_subsystem(true, "sftp")
-            .await
-            .map_err(friendly_error)?;
-        let sftp = SftpSession::new(channel.into_stream())
-            .await
-            .map_err(friendly_error)?;
-        let root_meta = sftp
-            .metadata(c.path.as_str())
-            .await
-            .map_err(|_| crate::i18n::t("找不到 SFTP 路径").to_string())?;
-        if !root_meta.is_dir() {
-            return Err(crate::i18n::t("SFTP 路径不是文件夹").to_string());
-        }
+        authenticate(&mut handle, &c, &password).await?;
+        let sftp = open_sftp(&handle, c.path.as_str()).await?;
         Ok::<_, String>(Session {
             conn: c.clone(),
             inner: AsyncMutex::new(SessionInner {
@@ -451,14 +464,7 @@ pub(crate) fn connected_paths() -> Vec<SftpConnection> {
 }
 
 pub(crate) fn conn_contains_path(conn: &SftpConnection, path: &Path) -> bool {
-    let root = conn.root_path().to_string_lossy().to_string();
-    let root = root.trim_end_matches('/');
-    let target = path.to_string_lossy();
-    let target = target.trim_end_matches('/');
-    target == root
-        || target
-            .strip_prefix(root)
-            .is_some_and(|rest| rest.starts_with('/'))
+    path_within_root(&conn.root_path(), path)
 }
 
 pub(crate) fn parent(p: &Path) -> Option<PathBuf> {
@@ -532,7 +538,7 @@ pub(crate) fn display_path(p: &Path) -> String {
     let Some(sp) = parse_path(p) else {
         return p.to_string_lossy().to_string();
     };
-    let authority = format!("{}@{}:{}", sp.user, sp.host, sp.port);
+    let authority = sp.authority();
     if sp.path == "/" {
         format!("{PREFIX}{authority}/")
     } else {
@@ -548,7 +554,7 @@ pub(crate) fn crumb_label(p: &Path) -> String {
         return p.to_string_lossy().to_string();
     };
     if sp.path == "/" {
-        return format!("{PREFIX}{}@{}:{}/", sp.user, sp.host, sp.port);
+        return format!("{PREFIX}{}/", sp.authority());
     }
     sp.path
         .rsplit('/')
@@ -626,28 +632,19 @@ pub(crate) fn list_dir(
         }
         Ok::<_, String>(out)
     })?;
-    let caches = &manager().caches;
-    let mut files = Vec::new();
-    let mut dirs = HashSet::new();
-    let mut hidden_unsupported = 0usize;
-    for (name, is_dir, is_link, meta) in entries {
-        if name.is_empty() || name == "." || name == ".." || is_link {
-            continue;
-        }
-        let full = join(dir, &name);
-        if hidden_or_system(&full) {
-            continue;
-        }
-        caches.store_meta(&full, meta);
-        if is_dir {
-            dirs.insert(full);
-        } else if is_media_ext(&full) || is_archive_ext(&full) || show_unsupported {
-            files.push(full);
-        } else {
-            hidden_unsupported += 1;
-        }
-    }
-    Ok((files, dirs, hidden_unsupported))
+    let entries = entries
+        .into_iter()
+        .filter_map(|(name, _is_dir, is_link, meta)| {
+            if name.is_empty() || name == "." || name == ".." || is_link {
+                return None;
+            }
+            Some((join(dir, &name), meta))
+        });
+    Ok(classify_dir_entries(
+        entries,
+        &manager().caches,
+        show_unsupported,
+    ))
 }
 
 pub(crate) fn join(parent: &Path, name: &str) -> PathBuf {
@@ -663,39 +660,22 @@ pub(crate) fn join(parent: &Path, name: &str) -> PathBuf {
     }
 }
 
-pub(crate) fn list_subdirs(path: &Path) -> Vec<PathBuf> {
-    let Ok((_, dirs, _)) = list_dir(path, false) else {
-        return Vec::new();
-    };
-    let mut v: Vec<PathBuf> = dirs.into_iter().collect();
-    v.sort_by_key(|a| crate::fs_scan::name_key(a));
-    v
-}
-
 pub(crate) fn read_file(path: &Path) -> Option<Arc<Vec<u8>>> {
     let meta = metadata(path)?;
     if meta.is_dir || meta.len > MAX_REMOTE_READ_BYTES {
         return None;
     }
-    let caches = &manager().caches;
-    if let Some(data) = caches.cached_bytes(path, &meta) {
-        return Some(data);
-    }
-    let _fetch = caches.fetch_lock()?;
-    if let Some(data) = caches.cached_bytes(path, &meta) {
-        return Some(data);
-    }
-    let (sp, session) = session_for_path(path)?;
-    let remote = sp.path.clone();
-    let data = remote_runtime()
-        .block_on(async {
-            let guard = session.inner.lock().await;
-            guard.sftp.read(remote.as_str()).await
-        })
-        .ok()?;
-    let data = Arc::new(data);
-    caches.store_bytes(path, &meta, data.clone());
-    Some(data)
+    manager().caches.cached_or_load_bytes(path, &meta, || {
+        let (sp, session) = session_for_path(path)?;
+        let remote = sp.path.clone();
+        let data = remote_runtime()
+            .block_on(async {
+                let guard = session.inner.lock().await;
+                guard.sftp.read(remote.as_str()).await
+            })
+            .ok()?;
+        Some(Arc::new(data))
+    })
 }
 
 pub(crate) fn materialize(path: &Path) -> Option<PathBuf> {
@@ -783,5 +763,47 @@ mod tests {
             ..Default::default()
         };
         assert!(missing_auth.validate().is_err());
+        let zero_port = SftpConnection {
+            port: 0,
+            ..Default::default()
+        }
+        .normalized();
+        assert_eq!(zero_port.port, 22);
+    }
+
+    #[test]
+    fn sftp_path_helpers_reject_bad_paths_and_handle_roots() {
+        assert!(parse_path(Path::new("sftp://host/path")).is_none());
+        assert!(parse_path(Path::new("sftp://@host:22/path")).is_none());
+        assert!(parse_path(Path::new("sftp://user@/path")).is_none());
+
+        let conn = SftpConnection {
+            host: "nas.local".into(),
+            port: 2222,
+            path: "home/alice".into(),
+            username: "alice".into(),
+            password: "secret".into(),
+            ..Default::default()
+        };
+        let root = conn.root_path();
+        let child = join(&root, "a.jpg");
+        assert!(conn_contains_path(&conn, &child));
+        assert!(!conn_contains_path(
+            &conn,
+            Path::new("sftp://alice@nas.local:2222/home/alice2/a.jpg")
+        ));
+
+        // Without a live session, `parent` uses the path structure and
+        // breadcrumbs fall back to the virtual root.
+        assert_eq!(parent(&child), Some(root.clone()));
+        assert_eq!(parent(Path::new("sftp://alice@nas.local:2222")), None);
+        assert_eq!(session_path_components(&child), path_components(&child));
+        assert!(!is_session_root(&root));
+        assert!(list_dir(&root, false).is_err());
+        assert!(metadata(&root).is_none());
+        assert_eq!(
+            crumb_label(Path::new("sftp://alice@nas.local:2222")),
+            "sftp://alice@nas.local:2222/"
+        );
     }
 }

@@ -649,15 +649,6 @@ pub(crate) fn list_dir(
     Ok((files, dirs, hidden_unsupported))
 }
 
-pub(crate) fn list_subdirs(path: &Path) -> Vec<PathBuf> {
-    let Ok((_, dirs, _)) = list_dir(path, false) else {
-        return Vec::new();
-    };
-    let mut v: Vec<PathBuf> = dirs.into_iter().collect();
-    v.sort_by_key(|a| crate::fs_scan::name_key(a));
-    v
-}
-
 /// Download a remote file into the in-memory cache (bounded by count and size).
 pub(crate) fn read_file(path: &Path) -> Option<Arc<Vec<u8>>> {
     let meta = metadata(path)?;

@@ -13,7 +13,9 @@ use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 use std::time::SystemTime;
 
 use crate::config::Settings;
-use crate::paths::AppDirKind;
+use crate::fs_scan::hidden_or_system;
+use crate::media::is_media_ext;
+use crate::paths::{AppDirKind, is_archive_ext};
 use crate::sftp::{self, SftpConnection};
 use crate::smb::{self, SmbConnection};
 use crate::webdav::{self, WebDavConnection};
@@ -62,6 +64,33 @@ impl RemoteKind {
     pub(crate) fn all() -> [Self; 3] {
         [Self::Smb, Self::WebDav, Self::Sftp]
     }
+
+    /// Resolve the backend that owns a virtual remote path.
+    pub(crate) fn of_path(path: &Path) -> Option<Self> {
+        if smb::is_smb_path(path) {
+            Some(Self::Smb)
+        } else if webdav::is_webdav_path(path) {
+            Some(Self::WebDav)
+        } else if sftp::is_sftp_path(path) {
+            Some(Self::Sftp)
+        } else {
+            None
+        }
+    }
+}
+
+/// Dispatch a path operation to the backend that owns the path, falling back
+/// to the last arm for local or unsupported paths. Only the selected match arm
+/// is evaluated.
+macro_rules! dispatch_path {
+    ($path:expr, $smb:expr, $webdav:expr, $sftp:expr, $fallback:expr) => {
+        match RemoteKind::of_path($path) {
+            Some(RemoteKind::Smb) => $smb,
+            Some(RemoteKind::WebDav) => $webdav,
+            Some(RemoteKind::Sftp) => $sftp,
+            None => $fallback,
+        }
+    };
 }
 
 #[derive(Clone, Debug)]
@@ -156,7 +185,7 @@ pub(crate) struct ConnectResult {
 }
 
 pub(crate) fn is_remote_path(p: &Path) -> bool {
-    smb::is_smb_path(p) || webdav::is_webdav_path(p) || sftp::is_sftp_path(p)
+    RemoteKind::of_path(p).is_some()
 }
 
 pub(crate) fn connect(conn: &RemoteConnection) -> Result<(), String> {
@@ -173,18 +202,6 @@ pub(crate) fn disconnect(conn: &RemoteConnection) {
         RemoteConnection::WebDav(c) => webdav::disconnect(c),
         RemoteConnection::Sftp(c) => sftp::disconnect(c),
     }
-}
-
-pub(crate) fn forget_saved_password(conn: &RemoteConnection) {
-    conn.forget_saved_password();
-}
-
-pub(crate) fn is_connected_path(conn: &RemoteConnection) -> bool {
-    conn.is_connected()
-}
-
-pub(crate) fn conn_contains_path(conn: &RemoteConnection, path: &Path) -> bool {
-    conn.contains_path(path)
 }
 
 pub(crate) fn connected_paths() -> Vec<RemoteConnection> {
@@ -241,110 +258,80 @@ pub(crate) fn clear_caches() {
 }
 
 pub(crate) fn parent(p: &Path) -> Option<PathBuf> {
-    let s = p.to_string_lossy();
-    if s.starts_with("smb://") {
-        smb::parent(p)
-    } else if s.starts_with("webdav://") || s.starts_with("webdavs://") {
-        webdav::parent(p)
-    } else if s.starts_with("sftp://") {
-        sftp::parent(p)
-    } else {
-        None
-    }
+    dispatch_path!(p, smb::parent(p), webdav::parent(p), sftp::parent(p), None)
 }
 
 pub(crate) fn session_path_components(p: &Path) -> Vec<PathBuf> {
-    let s = p.to_string_lossy();
-    if s.starts_with("smb://") {
-        smb::session_path_components(p)
-    } else if s.starts_with("webdav://") || s.starts_with("webdavs://") {
-        webdav::session_path_components(p)
-    } else if s.starts_with("sftp://") {
-        sftp::session_path_components(p)
-    } else {
+    dispatch_path!(
+        p,
+        smb::session_path_components(p),
+        webdav::session_path_components(p),
+        sftp::session_path_components(p),
         Vec::new()
-    }
+    )
 }
 
 pub(crate) fn has_session_for(p: &Path) -> bool {
-    let s = p.to_string_lossy();
-    if s.starts_with("smb://") {
-        smb::has_session_for(p)
-    } else if s.starts_with("webdav://") || s.starts_with("webdavs://") {
-        webdav::has_session_for(p)
-    } else if s.starts_with("sftp://") {
-        sftp::has_session_for(p)
-    } else {
+    dispatch_path!(
+        p,
+        smb::has_session_for(p),
+        webdav::has_session_for(p),
+        sftp::has_session_for(p),
         false
-    }
+    )
 }
 
 pub(crate) fn is_session_root(p: &Path) -> bool {
-    let s = p.to_string_lossy();
-    if s.starts_with("smb://") {
-        smb::is_session_root(p)
-    } else if s.starts_with("webdav://") || s.starts_with("webdavs://") {
-        webdav::is_session_root(p)
-    } else if s.starts_with("sftp://") {
-        sftp::is_session_root(p)
-    } else {
+    dispatch_path!(
+        p,
+        smb::is_session_root(p),
+        webdav::is_session_root(p),
+        sftp::is_session_root(p),
         false
-    }
+    )
 }
 
 pub(crate) fn display_path(p: &Path) -> String {
-    let s = p.to_string_lossy();
-    if s.starts_with("smb://") {
-        smb::display_path(p)
-    } else if s.starts_with("webdav://") || s.starts_with("webdavs://") {
-        webdav::display_path(p)
-    } else if s.starts_with("sftp://") {
-        sftp::display_path(p)
-    } else {
+    dispatch_path!(
+        p,
+        smb::display_path(p),
+        webdav::display_path(p),
+        sftp::display_path(p),
         crate::paths::key_text(p)
-    }
+    )
 }
 
 pub(crate) fn crumb_label(p: &Path) -> String {
-    let s = p.to_string_lossy();
-    if s.starts_with("smb://") {
-        smb::crumb_label(p)
-    } else if s.starts_with("webdav://") || s.starts_with("webdavs://") {
-        webdav::crumb_label(p)
-    } else if s.starts_with("sftp://") {
-        sftp::crumb_label(p)
-    } else {
+    dispatch_path!(
+        p,
+        smb::crumb_label(p),
+        webdav::crumb_label(p),
+        sftp::crumb_label(p),
         p.file_name()
             .unwrap_or_default()
             .to_string_lossy()
             .to_string()
-    }
+    )
 }
 
 pub(crate) fn metadata(p: &Path) -> Option<RemoteMeta> {
-    let s = p.to_string_lossy();
-    if s.starts_with("smb://") {
-        smb::metadata(p).map(RemoteMeta::from)
-    } else if s.starts_with("webdav://") || s.starts_with("webdavs://") {
-        webdav::metadata(p)
-    } else if s.starts_with("sftp://") {
-        sftp::metadata(p)
-    } else {
+    dispatch_path!(
+        p,
+        smb::metadata(p).map(RemoteMeta::from),
+        webdav::metadata(p),
+        sftp::metadata(p),
         None
-    }
+    )
 }
 
 pub(crate) fn cached_metadata(p: &Path) -> Option<RemoteMeta> {
-    let s = p.to_string_lossy();
-    if s.starts_with("smb://") {
-        smb::cached_metadata(p).map(RemoteMeta::from)
-    } else if s.starts_with("webdav://") || s.starts_with("webdavs://") {
-        webdav::cached_metadata(p)
-    } else if s.starts_with("sftp://") {
-        sftp::cached_metadata(p)
-    } else {
+    dispatch_path!(
+        p,
+        smb::cached_metadata(p).map(RemoteMeta::from),
+        webdav::cached_metadata(p),
+        sftp::cached_metadata(p),
         None
-    }
+    )
 }
 
 pub(crate) fn is_dir(p: &Path) -> bool {
@@ -355,55 +342,86 @@ pub(crate) fn list_dir(
     dir: &Path,
     show_unsupported: bool,
 ) -> Result<(Vec<PathBuf>, HashSet<PathBuf>, usize), String> {
-    let s = dir.to_string_lossy();
-    if s.starts_with("smb://") {
-        smb::list_dir(dir, show_unsupported)
-    } else if s.starts_with("webdav://") || s.starts_with("webdavs://") {
-        webdav::list_dir(dir, show_unsupported)
-    } else if s.starts_with("sftp://") {
-        sftp::list_dir(dir, show_unsupported)
-    } else {
+    dispatch_path!(
+        dir,
+        smb::list_dir(dir, show_unsupported),
+        webdav::list_dir(dir, show_unsupported),
+        sftp::list_dir(dir, show_unsupported),
         Err(crate::i18n::t("远程路径协议不受支持").to_string())
-    }
+    )
 }
 
+/// List immediate subdirectories sorted by display name, regardless of protocol.
 pub(crate) fn list_subdirs(path: &Path) -> Vec<PathBuf> {
-    let s = path.to_string_lossy();
-    if s.starts_with("smb://") {
-        smb::list_subdirs(path)
-    } else if s.starts_with("webdav://") || s.starts_with("webdavs://") {
-        webdav::list_subdirs(path)
-    } else if s.starts_with("sftp://") {
-        sftp::list_subdirs(path)
-    } else {
-        Vec::new()
+    if !is_remote_path(path) {
+        return Vec::new();
     }
+    let Ok((_, dirs, _)) = list_dir(path, false) else {
+        return Vec::new();
+    };
+    let mut v: Vec<PathBuf> = dirs.into_iter().collect();
+    v.sort_by_key(|a| crate::fs_scan::name_key(a));
+    v
 }
 
 pub(crate) fn read_file(path: &Path) -> Option<Arc<Vec<u8>>> {
-    let s = path.to_string_lossy();
-    if s.starts_with("smb://") {
-        smb::read_file(path)
-    } else if s.starts_with("webdav://") || s.starts_with("webdavs://") {
-        webdav::read_file(path)
-    } else if s.starts_with("sftp://") {
-        sftp::read_file(path)
-    } else {
+    dispatch_path!(
+        path,
+        smb::read_file(path),
+        webdav::read_file(path),
+        sftp::read_file(path),
         None
-    }
+    )
 }
 
 pub(crate) fn materialize(path: &Path) -> Option<PathBuf> {
-    let s = path.to_string_lossy();
-    if s.starts_with("smb://") {
-        smb::materialize(path)
-    } else if s.starts_with("webdav://") || s.starts_with("webdavs://") {
-        webdav::materialize(path)
-    } else if s.starts_with("sftp://") {
-        sftp::materialize(path)
-    } else {
+    dispatch_path!(
+        path,
+        smb::materialize(path),
+        webdav::materialize(path),
+        sftp::materialize(path),
         None
+    )
+}
+
+/// Whether `target` equals `root` or is nested below it on a path boundary.
+pub(crate) fn path_within_root(root: &Path, target: &Path) -> bool {
+    let root = root.to_string_lossy();
+    let root = root.trim_end_matches('/');
+    let target = target.to_string_lossy();
+    let target = target.trim_end_matches('/');
+    target == root
+        || target
+            .strip_prefix(root)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// Shared directory classification policy for network backends: hidden/system
+/// entries are dropped, metadata is cached and files are limited to supported
+/// media/archives unless `show_unsupported` is set.
+pub(crate) fn classify_dir_entries(
+    entries: impl IntoIterator<Item = (PathBuf, RemoteMeta)>,
+    caches: &RemoteCaches,
+    show_unsupported: bool,
+) -> (Vec<PathBuf>, HashSet<PathBuf>, usize) {
+    let mut files = Vec::new();
+    let mut dirs = HashSet::new();
+    let mut hidden_unsupported = 0usize;
+    for (full, meta) in entries {
+        if hidden_or_system(&full) {
+            continue;
+        }
+        let is_dir = meta.is_dir;
+        caches.store_meta(&full, meta);
+        if is_dir {
+            dirs.insert(full);
+        } else if is_media_ext(&full) || is_archive_ext(&full) || show_unsupported {
+            files.push(full);
+        } else {
+            hidden_unsupported += 1;
+        }
     }
+    (files, dirs, hidden_unsupported)
 }
 
 /// Shared on-disk cache used by network protocols that need a local path for
@@ -508,6 +526,26 @@ impl RemoteCaches {
         (c.len == meta.len && c.modified == meta.modified).then(|| c.data.clone())
     }
 
+    /// Return cached bytes or run `loader` once under the fetch lock, caching
+    /// the result by size/modified time.
+    pub(crate) fn cached_or_load_bytes(
+        &self,
+        path: &Path,
+        meta: &RemoteMeta,
+        loader: impl FnOnce() -> Option<Arc<Vec<u8>>>,
+    ) -> Option<Arc<Vec<u8>>> {
+        if let Some(data) = self.cached_bytes(path, meta) {
+            return Some(data);
+        }
+        let _fetch = self.fetch_lock()?;
+        if let Some(data) = self.cached_bytes(path, meta) {
+            return Some(data);
+        }
+        let data = loader()?;
+        self.store_bytes(path, meta, data.clone());
+        Some(data)
+    }
+
     pub(crate) fn store_bytes(&self, path: &Path, meta: &RemoteMeta, data: Arc<Vec<u8>>) {
         if data.len() as u64 > BYTE_CACHE_MAX_FILE_BYTES {
             return;
@@ -553,4 +591,122 @@ pub(crate) fn remote_runtime() -> &'static tokio::runtime::Runtime {
             .build()
             .expect("failed to create remote runtime")
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn meta(is_dir: bool, len: u64) -> RemoteMeta {
+        RemoteMeta {
+            len,
+            modified: None,
+            created: None,
+            is_dir,
+        }
+    }
+
+    #[test]
+    fn resolves_protocol_from_virtual_path() {
+        assert_eq!(
+            RemoteKind::of_path(Path::new("smb://nas/photos")),
+            Some(RemoteKind::Smb)
+        );
+        assert_eq!(
+            RemoteKind::of_path(Path::new("webdav://nas/dav/a.jpg")),
+            Some(RemoteKind::WebDav)
+        );
+        assert_eq!(
+            RemoteKind::of_path(Path::new("webdavs://nas/dav/a.jpg")),
+            Some(RemoteKind::WebDav)
+        );
+        assert_eq!(
+            RemoteKind::of_path(Path::new("sftp://alice@nas:22/home/a.jpg")),
+            Some(RemoteKind::Sftp)
+        );
+        assert_eq!(RemoteKind::of_path(Path::new("D:/Pictures/a.jpg")), None);
+        assert!(!is_remote_path(Path::new("D:/Pictures/a.jpg")));
+        assert_eq!(parent(Path::new("D:/Pictures/a.jpg")), None);
+        assert!(list_subdirs(Path::new("D:/Pictures")).is_empty());
+        assert!(list_dir(Path::new("D:/Pictures"), false).is_err());
+    }
+
+    #[test]
+    fn path_within_root_checks_slash_boundary() {
+        let root = Path::new("webdavs://nas/dav/photos");
+        assert!(path_within_root(
+            root,
+            Path::new("webdavs://nas/dav/photos")
+        ));
+        assert!(path_within_root(
+            root,
+            Path::new("webdavs://nas/dav/photos/2024/a.jpg")
+        ));
+        assert!(!path_within_root(
+            root,
+            Path::new("webdavs://nas/dav/photos2/a.jpg")
+        ));
+        assert!(!path_within_root(
+            root,
+            Path::new("webdavs://nas/dav/other/a.jpg")
+        ));
+    }
+
+    #[test]
+    fn classify_dir_entries_filters_and_caches_metadata() {
+        let caches = RemoteCaches::new();
+        let child = |name: &str| PathBuf::from(format!("webdav://nas/dav/{name}"));
+        let entries = vec![
+            (child("sub"), meta(true, 0)),
+            (child("photo.JPG"), meta(false, 10)),
+            (child("book.zip"), meta(false, 20)),
+            (child("note.txt"), meta(false, 30)),
+            (child(".hidden.jpg"), meta(false, 40)),
+        ];
+        let (files, dirs, hidden) = classify_dir_entries(entries, &caches, false);
+        assert_eq!(files.len(), 2);
+        assert!(dirs.contains(&child("sub")));
+        assert_eq!(hidden, 1);
+        assert!(caches.cached_meta(&child("photo.JPG")).is_some());
+        assert!(caches.cached_meta(&child(".hidden.jpg")).is_none());
+
+        let (files, _, hidden) =
+            classify_dir_entries(vec![(child("note.txt"), meta(false, 30))], &caches, true);
+        assert_eq!(files.len(), 1);
+        assert_eq!(hidden, 0);
+    }
+
+    #[test]
+    fn byte_cache_serves_repeated_reads_once_and_evicts_oldest() {
+        let caches = RemoteCaches::new();
+        let path = Path::new("webdav://nas/dav/a.jpg");
+        let m = meta(false, 4);
+        let mut loads = 0;
+        let first = caches
+            .cached_or_load_bytes(path, &m, || {
+                loads += 1;
+                Some(Arc::new(b"data".to_vec()))
+            })
+            .unwrap();
+        let second = caches
+            .cached_or_load_bytes(path, &m, || {
+                loads += 1;
+                Some(Arc::new(b"other".to_vec()))
+            })
+            .unwrap();
+        assert_eq!(loads, 1);
+        assert_eq!(first.as_slice(), b"data");
+        assert_eq!(second.as_slice(), b"data");
+
+        let changed = meta(false, 5);
+        assert!(caches.cached_bytes(path, &changed).is_none());
+
+        for i in 0..=BYTE_CACHE_MAX_ENTRIES {
+            let p = PathBuf::from(format!("webdav://nas/dav/{i}.jpg"));
+            caches.store_bytes(&p, &meta(false, 1), Arc::new(vec![i as u8]));
+        }
+        assert!(caches.cached_bytes(path, &m).is_none());
+        let newest = PathBuf::from(format!("webdav://nas/dav/{BYTE_CACHE_MAX_ENTRIES}.jpg"));
+        assert!(caches.cached_bytes(&newest, &meta(false, 1)).is_some());
+    }
 }

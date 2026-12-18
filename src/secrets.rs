@@ -35,6 +35,43 @@ pub(crate) fn delete_password_for(service: &str, key: &str) {
     }
 }
 
+/// Move an inline password into the credential store, clearing it from the
+/// connection and marking it saved. A connection without an inline password is
+/// left untouched.
+pub(crate) fn persist_password(
+    service: &str,
+    key: &str,
+    password: &mut String,
+    password_saved: &mut bool,
+) -> Result<(), String> {
+    if password.is_empty() {
+        return Ok(());
+    }
+    save_password_for(service, key, password)?;
+    password.clear();
+    *password_saved = true;
+    Ok(())
+}
+
+/// Resolve the password for a connection: prefer an inline password, otherwise
+/// load the saved credential when the connection is marked as saved.
+pub(crate) fn effective_password(
+    service: &str,
+    key: &str,
+    password: &str,
+    password_saved: bool,
+) -> Result<String, String> {
+    if !password.is_empty() {
+        return Ok(password.to_string());
+    }
+    if password_saved {
+        return load_password_for(service, key).ok_or_else(|| {
+            crate::i18n::t("系统凭据库中未找到该连接的密码，请重新添加路径").to_string()
+        });
+    }
+    Ok(String::new())
+}
+
 /// Save or replace a saved SMB password. An empty password deletes any stored
 /// credential for the key.
 pub(crate) fn save_password(key: &str, password: &str) -> Result<(), String> {
@@ -47,4 +84,30 @@ pub(crate) fn load_password(key: &str) -> Option<String> {
 
 pub(crate) fn delete_password(key: &str) {
     delete_password_for(SERVICE, key);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn effective_password_prefers_inline_and_returns_empty_when_unsaved() {
+        assert_eq!(
+            effective_password("test.service", "key", "inline", false).unwrap(),
+            "inline"
+        );
+        assert_eq!(
+            effective_password("test.service", "key", "", false).unwrap(),
+            ""
+        );
+    }
+
+    #[test]
+    fn persist_password_ignores_empty_inline_passwords() {
+        let mut password = String::new();
+        let mut saved = false;
+        persist_password("test.service", "key", &mut password, &mut saved).unwrap();
+        assert!(password.is_empty());
+        assert!(!saved);
+    }
 }

@@ -17,10 +17,10 @@ use roxmltree::Document;
 use serde::{Deserialize, Serialize};
 use url::Url;
 
-use crate::fs_scan::hidden_or_system;
-use crate::media::is_media_ext;
-use crate::paths::is_archive_ext;
-use crate::remote::{MAX_REMOTE_READ_BYTES, RemoteCaches, RemoteMeta, materialize_cached};
+use crate::remote::{
+    MAX_REMOTE_READ_BYTES, RemoteCaches, RemoteMeta, classify_dir_entries, materialize_cached,
+    path_within_root,
+};
 
 pub(crate) const PREFIX_HTTP: &str = "webdav://";
 pub(crate) const PREFIX_HTTPS: &str = "webdavs://";
@@ -158,16 +158,8 @@ impl WebDavConnection {
         let c = self.normalized();
         match normalized_url(&c) {
             Ok(url) => {
-                let root = virtual_root_for_url(&url);
-                let path = join_virtual(&root, &c.path);
-                let s = path.to_string_lossy();
-                if let Some(rest) = s.strip_prefix(PREFIX_HTTPS) {
-                    format!("https://{rest}")
-                } else if let Some(rest) = s.strip_prefix(PREFIX_HTTP) {
-                    format!("http://{rest}")
-                } else {
-                    s.to_string()
-                }
+                let root = join_virtual(&virtual_root_for_url(&url), &c.path);
+                display_path(&root)
             }
             Err(_) => c.url,
         }
@@ -184,25 +176,18 @@ impl WebDavConnection {
 
     pub(crate) fn with_persisted_credentials(&self) -> Result<Self, String> {
         let mut c = self.normalized();
-        if !c.password.is_empty() {
-            crate::secrets::save_password_for(SECRET_SERVICE, &c.key(), &c.password)?;
-            c.password.clear();
-            c.password_saved = true;
-        }
+        crate::secrets::persist_password(
+            SECRET_SERVICE,
+            &c.key(),
+            &mut c.password,
+            &mut c.password_saved,
+        )?;
         Ok(c)
     }
 
     fn effective_password(&self) -> Result<String, String> {
         let c = self.normalized();
-        if !c.password.is_empty() {
-            return Ok(c.password);
-        }
-        if c.password_saved {
-            return crate::secrets::load_password_for(SECRET_SERVICE, &c.key()).ok_or_else(|| {
-                crate::i18n::t("系统凭据库中未找到该连接的密码，请重新添加路径").to_string()
-            });
-        }
-        Ok(String::new())
+        crate::secrets::effective_password(SECRET_SERVICE, &c.key(), &c.password, c.password_saved)
     }
 
     fn client(&self) -> Result<Client, String> {
@@ -251,7 +236,7 @@ pub(crate) fn is_webdav_path(p: &Path) -> bool {
     s.starts_with(PREFIX_HTTP) || s.starts_with(PREFIX_HTTPS)
 }
 
-pub(crate) fn parse_path_parts(p: &Path) -> Option<(String, bool, String, String)> {
+pub(crate) fn parse_path_parts(p: &Path) -> Option<(String, bool, String)> {
     let s = p.to_string_lossy();
     let (tls, rest) = if let Some(r) = s.strip_prefix(PREFIX_HTTPS) {
         (true, r)
@@ -266,12 +251,7 @@ pub(crate) fn parse_path_parts(p: &Path) -> Option<(String, bool, String, String
     if host.is_empty() {
         return None;
     }
-    Some((
-        host.to_string(),
-        tls,
-        path.to_string(),
-        if tls { "https" } else { "http" }.to_string(),
-    ))
+    Some((host.to_string(), tls, path.to_string()))
 }
 
 fn session_for_path(path: &Path) -> Option<(String, Arc<Session>)> {
@@ -414,6 +394,62 @@ fn href_is_self(request_url: &Url, href: &str) -> bool {
         .is_some_and(|url| decoded_url_path(&url) == decoded_url_path(request_url))
 }
 
+fn response_href(response: roxmltree::Node<'_, '_>) -> String {
+    response
+        .children()
+        .find(|n| n.has_tag_name("href"))
+        .and_then(|n| n.text())
+        .or_else(|| {
+            response
+                .descendants()
+                .find(|n| n.has_tag_name("href"))
+                .and_then(|n| n.text())
+        })
+        .unwrap_or("")
+        .trim()
+        .to_string()
+}
+
+fn response_prop<'a, 'input>(
+    response: roxmltree::Node<'a, 'input>,
+) -> Option<roxmltree::Node<'a, 'input>> {
+    let propstat = response
+        .children()
+        .filter(|n| n.has_tag_name("propstat"))
+        .find(|n| {
+            n.children()
+                .find(|c| c.has_tag_name("status"))
+                .and_then(|c| c.text())
+                .is_some_and(|s| s.contains(" 200"))
+        })
+        .or_else(|| response.children().find(|n| n.has_tag_name("propstat")));
+    propstat
+        .and_then(|ps| ps.children().find(|n| n.has_tag_name("prop")))
+        .or_else(|| response.children().find(|n| n.has_tag_name("prop")))
+}
+
+fn parse_propfind_entry(prop: roxmltree::Node<'_, '_>) -> WebDavEntry {
+    let is_dir = prop.descendants().any(|n| {
+        n.has_tag_name("resourcetype") && n.children().any(|c| c.has_tag_name("collection"))
+    });
+    let len = prop
+        .children()
+        .find(|n| n.has_tag_name("getcontentlength"))
+        .and_then(|n| n.text())
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .unwrap_or(0);
+    let modified = prop
+        .children()
+        .find(|n| n.has_tag_name("getlastmodified"))
+        .and_then(|n| n.text())
+        .and_then(|s| httpdate::parse_http_date(s.trim()).ok());
+    WebDavEntry {
+        is_dir,
+        len,
+        modified,
+    }
+}
+
 fn parse_propfind(xml: &str) -> Result<Vec<(String, WebDavEntry)>, String> {
     let doc = Document::parse(xml)
         .map_err(|e| crate::i18n::tf("无法解析 WebDAV 响应：{}", &[&e.to_string()]))?;
@@ -422,60 +458,14 @@ fn parse_propfind(xml: &str) -> Result<Vec<(String, WebDavEntry)>, String> {
         .descendants()
         .filter(|n| n.is_element() && n.has_tag_name("response"))
     {
-        let href = response
-            .children()
-            .find(|n| n.has_tag_name("href"))
-            .and_then(|n| n.text())
-            .or_else(|| {
-                response
-                    .descendants()
-                    .find(|n| n.has_tag_name("href"))
-                    .and_then(|n| n.text())
-            })
-            .unwrap_or("")
-            .trim()
-            .to_string();
+        let href = response_href(response);
         if href.is_empty() {
             continue;
         }
-        let propstat = response
-            .children()
-            .filter(|n| n.has_tag_name("propstat"))
-            .find(|n| {
-                n.children()
-                    .find(|c| c.has_tag_name("status"))
-                    .and_then(|c| c.text())
-                    .is_some_and(|s| s.contains(" 200"))
-            })
-            .or_else(|| response.children().find(|n| n.has_tag_name("propstat")));
-        let prop = propstat
-            .and_then(|ps| ps.children().find(|n| n.has_tag_name("prop")))
-            .or_else(|| response.children().find(|n| n.has_tag_name("prop")));
-        let Some(prop) = prop else {
+        let Some(prop) = response_prop(response) else {
             continue;
         };
-        let is_dir = prop.descendants().any(|n| {
-            n.has_tag_name("resourcetype") && n.children().any(|c| c.has_tag_name("collection"))
-        });
-        let len = prop
-            .children()
-            .find(|n| n.has_tag_name("getcontentlength"))
-            .and_then(|n| n.text())
-            .and_then(|s| s.trim().parse::<u64>().ok())
-            .unwrap_or(0);
-        let modified = prop
-            .children()
-            .find(|n| n.has_tag_name("getlastmodified"))
-            .and_then(|n| n.text())
-            .and_then(|s| httpdate::parse_http_date(s.trim()).ok());
-        out.push((
-            href,
-            WebDavEntry {
-                is_dir,
-                len,
-                modified,
-            },
-        ));
+        out.push((href, parse_propfind_entry(prop)));
     }
     Ok(out)
 }
@@ -589,14 +579,7 @@ pub(crate) fn connected_paths() -> Vec<WebDavConnection> {
 }
 
 pub(crate) fn conn_contains_path(conn: &WebDavConnection, path: &Path) -> bool {
-    let root = conn.root_path().to_string_lossy().to_string();
-    let root = root.trim_end_matches('/');
-    let target = path.to_string_lossy();
-    let target = target.trim_end_matches('/');
-    target == root
-        || target
-            .strip_prefix(root)
-            .is_some_and(|rest| rest.starts_with('/'))
+    path_within_root(&conn.root_path(), path)
 }
 
 pub(crate) fn parent(p: &Path) -> Option<PathBuf> {
@@ -617,7 +600,7 @@ pub(crate) fn is_session_root(path: &Path) -> bool {
 }
 
 pub(crate) fn path_components(p: &Path) -> Vec<PathBuf> {
-    let Some((host, tls, path, _)) = parse_path_parts(p) else {
+    let Some((host, tls, path)) = parse_path_parts(p) else {
         return Vec::new();
     };
     let scheme = if tls { PREFIX_HTTPS } else { PREFIX_HTTP };
@@ -708,41 +691,19 @@ pub(crate) fn list_dir(
     let (rel, session) =
         session_for_path(dir).ok_or_else(|| crate::i18n::t("WebDAV 连接未建立").to_string())?;
     let (url, entries) = propfind(&session, &rel, "1")?;
-    let caches = &manager().caches;
-    let mut files = Vec::new();
-    let mut dirs = HashSet::new();
-    let mut hidden_unsupported = 0usize;
-    for (href, entry) in entries {
-        let Some(name) = href_relative_to(&url, &href) else {
-            continue;
-        };
+    let entries = entries.into_iter().filter_map(|(href, entry)| {
+        let name = href_relative_to(&url, &href)?;
         if name.is_empty() || name == "." || name == ".." || name.contains('/') {
-            continue;
+            return None;
         }
         let full = join_virtual(&dir.to_string_lossy(), &name);
-        if hidden_or_system(&full) {
-            continue;
-        }
-        let meta = metadata_from_entry(&entry);
-        caches.store_meta(&full, meta);
-        if entry.is_dir {
-            dirs.insert(full);
-        } else if is_media_ext(&full) || is_archive_ext(&full) || show_unsupported {
-            files.push(full);
-        } else {
-            hidden_unsupported += 1;
-        }
-    }
-    Ok((files, dirs, hidden_unsupported))
-}
-
-pub(crate) fn list_subdirs(path: &Path) -> Vec<PathBuf> {
-    let Ok((_, dirs, _)) = list_dir(path, false) else {
-        return Vec::new();
-    };
-    let mut v: Vec<PathBuf> = dirs.into_iter().collect();
-    v.sort_by_key(|a| crate::fs_scan::name_key(a));
-    v
+        Some((full, metadata_from_entry(&entry)))
+    });
+    Ok(classify_dir_entries(
+        entries,
+        &manager().caches,
+        show_unsupported,
+    ))
 }
 
 pub(crate) fn read_file(path: &Path) -> Option<Arc<Vec<u8>>> {
@@ -750,24 +711,16 @@ pub(crate) fn read_file(path: &Path) -> Option<Arc<Vec<u8>>> {
     if meta.is_dir || meta.len > MAX_REMOTE_READ_BYTES {
         return None;
     }
-    let caches = &manager().caches;
-    if let Some(data) = caches.cached_bytes(path, &meta) {
-        return Some(data);
-    }
-    let _fetch = caches.fetch_lock()?;
-    if let Some(data) = caches.cached_bytes(path, &meta) {
-        return Some(data);
-    }
-    let (rel, session) = session_for_path(path)?;
-    let url = request_url(&session, &rel).ok()?;
-    let req = session.client.get(url).header("Accept", "*/*");
-    let resp = apply_auth(&session, req).send().ok()?;
-    if !resp.status().is_success() {
-        return None;
-    }
-    let data = Arc::new(resp.bytes().ok()?.to_vec());
-    caches.store_bytes(path, &meta, data.clone());
-    Some(data)
+    manager().caches.cached_or_load_bytes(path, &meta, || {
+        let (rel, session) = session_for_path(path)?;
+        let url = request_url(&session, &rel).ok()?;
+        let req = session.client.get(url).header("Accept", "*/*");
+        let resp = apply_auth(&session, req).send().ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        Some(Arc::new(resp.bytes().ok()?.to_vec()))
+    })
 }
 
 pub(crate) fn materialize(path: &Path) -> Option<PathBuf> {
@@ -806,10 +759,10 @@ mod tests {
             child,
             PathBuf::from("webdavs://nas.local:5006/dav/photos/2024/a.jpg")
         );
-        let parts = parse_path_parts(&child).unwrap();
-        assert_eq!(parts.0, "nas.local:5006");
-        assert!(parts.1);
-        assert_eq!(parts.2, "dav/photos/2024/a.jpg");
+        let (host, tls, path) = parse_path_parts(&child).unwrap();
+        assert_eq!(host, "nas.local:5006");
+        assert!(tls);
+        assert_eq!(path, "dav/photos/2024/a.jpg");
         assert_eq!(
             display_path(&child),
             "https://nas.local:5006/dav/photos/2024/a.jpg"
@@ -882,10 +835,34 @@ mod tests {
             href_relative_to(&req, &entries[1].0).as_deref(),
             Some("a b.jpg")
         );
+        assert_eq!(href_relative_to(&req, &entries[0].0), None);
+        assert_eq!(href_relative_to(&req, "/dav/photos/sub/deep.jpg"), None);
+        assert_eq!(href_relative_to(&req, "/dav/other.jpg"), None);
         let e = &entries[1].1;
         assert!(!e.is_dir);
         assert_eq!(e.len, 1234);
         assert!(e.modified.is_some());
+        assert!(parse_propfind("<D:multistatus>").is_err());
+    }
+
+    #[test]
+    fn webdav_validation_rejects_parent_segments_and_bad_scheme() {
+        let bad_path = WebDavConnection {
+            url: "https://nas.local/dav".into(),
+            path: "photos/../secret".into(),
+            ..Default::default()
+        };
+        assert!(bad_path.validate().is_err());
+        let bad_scheme = WebDavConnection {
+            url: "ftp://nas.local/dav".into(),
+            ..Default::default()
+        };
+        assert!(bad_scheme.validate().is_err());
+        let empty_url = WebDavConnection {
+            url: "   ".into(),
+            ..Default::default()
+        };
+        assert!(empty_url.validate().is_err());
     }
 
     #[test]
@@ -1018,6 +995,19 @@ mod tests {
         assert_eq!(hidden, 1);
         let file = files[0].clone();
         assert_eq!(file.file_name().unwrap(), "图 1.jpg");
+        assert!(is_session_root(&root));
+        assert!(!is_session_root(&file));
+        assert_eq!(parent(&file), Some(root.clone()));
+        assert_eq!(parent(&root), None);
+        assert_eq!(
+            session_path_components(&file),
+            vec![root.clone(), file.clone()]
+        );
+        assert!(conn_contains_path(&conn, &file));
+        assert!(!conn_contains_path(
+            &conn,
+            Path::new("webdav://127.0.0.1:1/dav2/a.jpg")
+        ));
         let data = read_file(&file).unwrap();
         assert_eq!(data.as_slice(), b"jpegdata");
         assert_eq!(metadata(&file).unwrap().len, 8);

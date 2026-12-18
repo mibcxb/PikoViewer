@@ -752,7 +752,7 @@ impl ImageBrowser {
                 field_label(ui, crate::i18n::t("已保存路径"));
                 ui.vertical(|ui| {
                     for c in &saved {
-                        let is_connected = remote::is_connected_path(c);
+                        let is_connected = c.is_connected();
                         ui.horizontal(|ui| {
                             let who = connection_user_label(c);
                             ui.label(format!(
@@ -1103,10 +1103,10 @@ impl ImageBrowser {
             self.spawn_remote_connect(conn, save, ctx);
         }
         if let Some(conn) = actions.delete_saved {
-            if remote::is_connected_path(&conn) {
+            if conn.is_connected() {
                 remote::disconnect(&conn);
             }
-            remote::forget_saved_password(&conn);
+            conn.forget_saved_password();
             match &conn {
                 RemoteConnection::Smb(c) => {
                     self.settings.smb_connections.retain(|x| x.key() != c.key())
@@ -1123,7 +1123,7 @@ impl ImageBrowser {
             self.settings_dirty = true;
             let _ = self.save_settings_with_feedback();
             self.subdirs_clear();
-            if remote::conn_contains_path(&conn, &self.current_dir) {
+            if conn.contains_path(&self.current_dir) {
                 self.navigate_to_fallback();
             }
             ctx.request_repaint();
@@ -1131,7 +1131,7 @@ impl ImageBrowser {
         if let Some(conn) = actions.disconnect_request {
             remote::disconnect(&conn);
             self.subdirs_clear();
-            if remote::conn_contains_path(&conn, &self.current_dir) {
+            if conn.contains_path(&self.current_dir) {
                 self.navigate_to_fallback();
             }
             self.toast = Some((
