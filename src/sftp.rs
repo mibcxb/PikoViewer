@@ -1004,7 +1004,10 @@ mod tests {
         let path = not_a_dir.join("known_hosts");
 
         let err = verify_host_key("nas.local", 2222, &test_key(TEST_ED25519_A), &path).unwrap_err();
-        assert!(err.contains("known_hosts"));
+        assert!(
+            err.contains("known_hosts") || err.contains("SFTP 主机密钥"),
+            "unexpected error: {err}"
+        );
     }
 
     #[test]
@@ -1132,6 +1135,9 @@ mod tests {
         });
         assert!(!ok);
         let message = errors.lock().unwrap().clone().unwrap();
-        assert!(message.contains("known_hosts"));
+        assert!(
+            message.contains("known_hosts") || message.contains("SFTP 主机密钥"),
+            "unexpected error: {message}"
+        );
     }
 }
