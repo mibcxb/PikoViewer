@@ -188,6 +188,11 @@ impl ImageBrowser {
 
     pub(crate) fn select_range(&mut self, p: &Path) {
         let files = self.filtered_files();
+        if files.is_empty() {
+            self.selection_multi.clear();
+            self.selected = Some(p.to_path_buf());
+            return;
+        }
         let anchor = self
             .selection_anchor
             .clone()

@@ -1226,7 +1226,6 @@ impl ImageBrowser {
                 true
             }
             Err(e) => {
-                self.settings_dirty = false;
                 self.toast = Some((crate::i18n::tf("保存设置失败：{}", &[&e]), Instant::now()));
                 false
             }

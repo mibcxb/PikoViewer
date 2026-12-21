@@ -113,10 +113,7 @@ pub(crate) fn settings_path() -> PathBuf {
 
 pub(crate) fn load() -> Settings {
     let path = settings_path();
-    let Ok(text) = fs::read_to_string(&path) else {
-        return Settings::default();
-    };
-    let mut settings: Settings = serde_json::from_str(&text).unwrap_or_default();
+    let mut settings = load_from_path(&path);
     settings.font_scale = crate::ui::tokens::clamp_font_scale(settings.font_scale);
     settings.ui_font = crate::ui::fonts::normalize_ui_font_pref(settings.ui_font);
     if migrate_legacy_remote_passwords(&mut settings)
@@ -125,6 +122,28 @@ pub(crate) fn load() -> Settings {
         eprintln!("PikoViewer: failed to save migrated settings: {e}");
     }
     settings
+}
+
+fn load_from_path(path: &Path) -> Settings {
+    let Ok(text) = fs::read_to_string(path) else {
+        return Settings::default();
+    };
+    match serde_json::from_str(&text) {
+        Ok(settings) => settings,
+        Err(e) => {
+            let backup = path.with_extension("json.corrupt");
+            match fs::copy(path, &backup) {
+                Ok(_) => eprintln!(
+                    "PikoViewer: failed to parse settings.json ({e}); backed up to {} and using defaults",
+                    backup.display()
+                ),
+                Err(backup_err) => eprintln!(
+                    "PikoViewer: failed to parse settings.json ({e}); backup failed ({backup_err}); using defaults"
+                ),
+            }
+            Settings::default()
+        }
+    }
 }
 
 /// Move plaintext passwords from legacy `settings.json` files into the OS
@@ -362,6 +381,18 @@ mod tests {
         let parsed: Result<Settings, _> = serde_json::from_str("{ not json");
         assert!(parsed.is_err());
         assert_eq!(Settings::default().slide_interval_ms, 3000);
+    }
+
+    #[test]
+    fn corrupt_settings_file_is_backed_up_and_defaults_loaded() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        fs::write(&path, "{ not json").unwrap();
+
+        let loaded = load_from_path(&path);
+        assert_eq!(loaded.slide_interval_ms, 3000);
+        let backup = path.with_extension("json.corrupt");
+        assert_eq!(fs::read_to_string(&backup).unwrap(), "{ not json");
     }
 
     #[test]

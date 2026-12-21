@@ -164,14 +164,25 @@ impl SmbConnection {
 }
 
 fn smb_addr(host: &str) -> String {
-    if host
-        .rsplit_once(':')
-        .is_some_and(|(_, p)| p.parse::<u16>().is_ok())
-    {
-        host.to_string()
-    } else {
-        format!("{host}:445")
+    let host = host.trim();
+    if host.starts_with('[') {
+        if host.contains("]:") {
+            return host.to_string();
+        }
+        return format!("{host}:445");
     }
+    let colon_count = host.matches(':').count();
+    if colon_count == 1
+        && host
+            .rsplit_once(':')
+            .is_some_and(|(h, p)| !h.is_empty() && p.parse::<u16>().is_ok())
+    {
+        return host.to_string();
+    }
+    if colon_count > 1 {
+        return format!("[{host}]:445");
+    }
+    format!("{host}:445")
 }
 
 #[derive(Clone, Debug)]
@@ -767,6 +778,15 @@ mod tests {
             path_components(&file),
             vec![normal, PathBuf::from("smb://nas/photos/2024"), file]
         );
+    }
+
+    #[test]
+    fn smb_addr_formats_ipv4_and_ipv6_hosts() {
+        assert_eq!(smb_addr("nas"), "nas:445");
+        assert_eq!(smb_addr("nas:1445"), "nas:1445");
+        assert_eq!(smb_addr("::1"), "[::1]:445");
+        assert_eq!(smb_addr("[::1]"), "[::1]:445");
+        assert_eq!(smb_addr("[::1]:1445"), "[::1]:1445");
     }
 
     #[test]

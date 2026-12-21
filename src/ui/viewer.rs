@@ -220,6 +220,7 @@ impl ImageBrowser {
                         v.playing = false;
                         v.pos_ms = 0.0;
                     }
+                    self.video_open_pending = None;
                     ctx.request_repaint();
                 }
                 VideoEvent::Frame { seq, img, pos_ms } => {

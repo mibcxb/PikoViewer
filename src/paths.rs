@@ -113,10 +113,16 @@ pub(crate) fn fs_path_components(p: &Path) -> Vec<PathBuf> {
     let mut parts: Vec<PathBuf> = Vec::new();
     #[cfg(windows)]
     let base: Option<PathBuf> = {
-        let s = p.to_string_lossy().to_string();
-        s.split(':')
-            .next()
-            .map(|d| PathBuf::from(format!("{}:\\", d)))
+        use std::path::Component;
+        match p.components().next() {
+            Some(Component::Prefix(prefix)) => {
+                let mut root = PathBuf::from(prefix.as_os_str());
+                root.push(std::path::MAIN_SEPARATOR_STR);
+                Some(root)
+            }
+            Some(Component::RootDir) => Some(PathBuf::from(std::path::MAIN_SEPARATOR_STR)),
+            _ => None,
+        }
     };
     #[cfg(not(windows))]
     let base: Option<PathBuf> = Some(PathBuf::from("/"));
@@ -482,6 +488,18 @@ mod tests {
                 PathBuf::from(r"C:\"),
                 PathBuf::from(r"C:\pics"),
                 PathBuf::from(r"C:\pics\sub"),
+            ]
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn fs_path_components_handles_unc_path() {
+        assert_eq!(
+            fs_path_components(Path::new(r"\\server\share\dir")),
+            vec![
+                PathBuf::from(r"\\server\share\"),
+                PathBuf::from(r"\\server\share\dir"),
             ]
         );
     }
