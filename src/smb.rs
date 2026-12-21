@@ -747,10 +747,16 @@ pub(crate) fn materialize(path: &Path) -> Option<PathBuf> {
         return Some(target);
     }
     let data = read_file(path)?;
-    let tmp = dir.join(format!("{}.tmp", hash));
+    let tmp = crate::paths::unique_temp_file(&dir, &hash);
     std::fs::write(&tmp, data.as_slice()).ok()?;
     if std::fs::rename(&tmp, &target).is_err() {
         let _ = std::fs::remove_file(&tmp);
+        if std::fs::metadata(&target)
+            .ok()
+            .is_some_and(|m| m.len() == meta.len)
+        {
+            return Some(target);
+        }
         return None;
     }
     Some(target)

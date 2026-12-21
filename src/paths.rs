@@ -7,6 +7,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
 
 use crate::remote;
@@ -263,6 +264,18 @@ pub(crate) fn normalize_path(p: &Path) -> PathBuf {
 /// avoids NUL bytes in SQLite text).
 pub(crate) fn key_text(p: &Path) -> String {
     p.to_string_lossy().replace('\0', "!")
+}
+
+/// Unique temporary file path inside `dir`, safe across concurrent threads and
+/// separate PikoViewer processes sharing the same cache directory.
+pub(crate) fn unique_temp_file(dir: &Path, hash: &str) -> PathBuf {
+    static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+    dir.join(format!(
+        "{}.{}.{}.tmp",
+        hash,
+        std::process::id(),
+        TEMP_SEQ.fetch_add(1, Ordering::Relaxed)
+    ))
 }
 
 /// Windows long-path safe path for real filesystem I/O. Paths longer than the

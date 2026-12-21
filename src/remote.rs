@@ -9,7 +9,6 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 use std::time::SystemTime;
 
@@ -425,15 +424,6 @@ pub(crate) fn classify_dir_entries(
     (files, dirs, hidden_unsupported)
 }
 
-fn unique_temp_path(dir: &Path, hash: &str) -> PathBuf {
-    static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
-    dir.join(format!(
-        "{}.{}.tmp",
-        hash,
-        TEMP_SEQ.fetch_add(1, Ordering::Relaxed)
-    ))
-}
-
 /// Shared on-disk cache used by network protocols that need a local path for
 /// ffmpeg/audio playback.
 pub(crate) fn materialize_cached(
@@ -451,7 +441,7 @@ pub(crate) fn materialize_cached(
         &mut hasher,
         format!(
             "{}:{}:{}",
-            path.to_string_lossy().to_lowercase(),
+            path.to_string_lossy(),
             meta.len,
             meta.modified
                 .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
@@ -468,7 +458,7 @@ pub(crate) fn materialize_cached(
         return Some(target);
     }
     let data = loader()?;
-    let tmp = unique_temp_path(&dir, &hash);
+    let tmp = crate::paths::unique_temp_file(&dir, &hash);
     std::fs::write(&tmp, data.as_slice()).ok()?;
     if std::fs::rename(&tmp, &target).is_err() {
         let _ = std::fs::remove_file(&tmp);
@@ -592,7 +582,7 @@ impl RemoteCaches {
 }
 
 pub(crate) fn key_of(path: &Path) -> String {
-    path.to_string_lossy().to_lowercase()
+    path.to_string_lossy().to_string()
 }
 
 /// Global protocol-independent runtime for lazy managers (currently unused by
@@ -694,9 +684,29 @@ mod tests {
 
     #[test]
     fn materialize_temp_paths_are_unique() {
-        let a = unique_temp_path(Path::new("cache"), "hash");
-        let b = unique_temp_path(Path::new("cache"), "hash");
+        let a = crate::paths::unique_temp_file(Path::new("cache"), "hash");
+        let b = crate::paths::unique_temp_file(Path::new("cache"), "hash");
         assert_ne!(a, b);
+    }
+
+    #[test]
+    fn remote_cache_keys_preserve_case() {
+        let upper = Path::new("webdav://nas/dav/A.jpg");
+        let lower = Path::new("webdav://nas/dav/a.jpg");
+        assert_ne!(key_of(upper), key_of(lower));
+
+        let caches = RemoteCaches::new();
+        let meta = meta(false, 4);
+        caches.store_bytes(upper, &meta, Arc::new(b"UP!!".to_vec()));
+        caches.store_bytes(lower, &meta, Arc::new(b"low!".to_vec()));
+        assert_eq!(
+            caches.cached_bytes(upper, &meta).unwrap().as_slice(),
+            b"UP!!"
+        );
+        assert_eq!(
+            caches.cached_bytes(lower, &meta).unwrap().as_slice(),
+            b"low!"
+        );
     }
 
     #[test]
