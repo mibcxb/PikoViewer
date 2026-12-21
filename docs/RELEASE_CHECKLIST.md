@@ -20,7 +20,7 @@ python scripts\smoke_screenshots.py --exe target\release\PikoViewer.exe
 
 - [x] fmt 通过
 - [x] clippy 通过（警告即错误）
-- [x] 测试通过：Windows `143 passed`；macOS/Linux 预期 `139 passed`（4 个 Windows 专属路径/UNC 测试不在 Unix 运行）
+- [x] 测试通过：Windows `144 passed`；macOS/Linux 预期 `140 passed`（4 个 Windows 专属路径/UNC 测试不在 Unix 运行）
 - [x] release 构建成功
 - [x] GUI 冒烟六场景通过（browse / single / tar_archive / narrow_archive / empty_folder / settings_smb）
 
@@ -97,7 +97,7 @@ powershell -ExecutionPolicy Bypass -File scripts\deploy-download.ps1 -DryRun `
 |---|---|
 | 日期 | 2026-12-21 |
 | 本地 fmt/clippy | 通过（`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`） |
-| 本地测试 | Windows `143 passed`（`cargo test`；后续修复后 release 构建/GUI 冒烟需在发布前重跑） |
+| 本地测试 | Windows `144 passed`（`cargo test`；后续修复后 release 构建/GUI 冒烟需在发布前重跑） |
 | release 构建 | 通过（`cargo build --release`，约 5m36s） |
 | Windows GUI 冒烟 | 6/6 通过（1280×820 或 900×650，PNG 校验正常） |
 | WebDAV mock | 通过（`webdav_client_roundtrip_against_mock_server`） |
