@@ -97,9 +97,9 @@ powershell -ExecutionPolicy Bypass -File scripts\deploy-download.ps1 -DryRun `
 |---|---|
 | 日期 | 2026-12-21 |
 | 本地 fmt/clippy | 通过（`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`） |
-| 本地测试 | Windows `144 passed`（`cargo test`；后续修复后 release 构建/GUI 冒烟需在发布前重跑） |
-| release 构建 | 通过（`cargo build --release`，约 5m36s） |
-| Windows GUI 冒烟 | 6/6 通过（1280×820 或 900×650，PNG 校验正常） |
+| 本地测试 | Windows `144 passed`（`cargo test`，含修复后回归） |
+| release 构建 | 通过（修复后重新执行 `cargo build --release`，约 6m03s） |
+| Windows GUI 冒烟 | 修复后重跑 6/6 通过（1280×820 或 900×650，PNG 校验正常） |
 | WebDAV mock | 通过（`webdav_client_roundtrip_against_mock_server`） |
 | SFTP mock + known_hosts | 通过（Paramiko mock：首次学习、二次匹配、换密钥拒绝且 known_hosts 行数不变） |
 | 真实 SMB/WebDAV/SFTP 服务 | 未完成真实服务验收（当前环境无真实 NAS/服务器端点） |
