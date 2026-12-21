@@ -28,7 +28,7 @@ pub(crate) fn thumb_px_for_scale(scale: f32) -> u32 {
         448
     }
 }
-pub(crate) const MAX_PIXELS: u64 = 300_000_000;
+pub(crate) const MAX_PIXELS: u64 = 100_000_000;
 const MAX_TEXTURE_EDGE: u32 = 6144;
 const PREVIEW_MAX_PX: u32 = 900;
 const MAX_DECODE_ALLOC_BYTES: u64 = 1024 * 1024 * 1024;
@@ -189,6 +189,22 @@ pub(crate) fn render_svg(bytes: &[u8]) -> Option<DynamicImage> {
     Some(DynamicImage::ImageRgba8(img))
 }
 
+pub(crate) fn load_bytes_image_limited(bytes: &[u8]) -> Option<DynamicImage> {
+    let mut cur = Cursor::new(bytes);
+    let orientation = exif_orientation(&mut cur);
+    let img = decode_bytes_limited(bytes)?;
+    let img = apply_orientation(img, orientation);
+    dimensions_allowed(img.width(), img.height()).then_some(img)
+}
+
+pub(crate) fn load_local_image_limited(path: &Path) -> Option<DynamicImage> {
+    let mut reader = BufReader::new(File::open(io_path(path)).ok()?);
+    let orientation = exif_orientation(&mut reader);
+    let img = decode_file_limited(path)?;
+    let img = apply_orientation(img, orientation);
+    dimensions_allowed(img.width(), img.height()).then_some(img)
+}
+
 pub(crate) fn load_image_from_path(path: &Path, archive: &ArchiveService) -> Option<DynamicImage> {
     let ext = path
         .extension()
@@ -207,29 +223,15 @@ pub(crate) fn load_image_from_path(path: &Path, archive: &ArchiveService) -> Opt
         let bytes = std::fs::read(io_path(path)).ok()?;
         return render_svg(&bytes);
     }
-    let (img, orientation) = if is_archive_entry(path) {
+    if is_archive_entry(path) {
         let bytes = archive.read_entry_bytes_of_path(path)?;
-        let mut cur = Cursor::new(bytes.as_slice());
-        let orientation = exif_orientation(&mut cur);
-        let img = decode_bytes_limited(&bytes)?;
-        (img, orientation)
+        load_bytes_image_limited(&bytes)
     } else if remote::is_remote_path(path) {
         let bytes = file_bytes(path)?;
-        let mut cur = Cursor::new(bytes.as_slice());
-        let orientation = exif_orientation(&mut cur);
-        let img = decode_bytes_limited(bytes.as_slice())?;
-        (img, orientation)
+        load_bytes_image_limited(bytes.as_slice())
     } else {
-        let mut reader = BufReader::new(File::open(io_path(path)).ok()?);
-        let orientation = exif_orientation(&mut reader);
-        let img = decode_file_limited(path)?;
-        (img, orientation)
-    };
-    let img = apply_orientation(img, orientation);
-    if !dimensions_allowed(img.width(), img.height()) {
-        return None;
+        load_local_image_limited(path)
     }
-    Some(img)
 }
 
 fn tiff_u16(b: &[u8], le: bool) -> u16 {
@@ -524,9 +526,10 @@ mod tests {
     #[test]
     fn dimensions_limit_rejects_oversized_images() {
         assert!(dimensions_allowed(1, 1));
-        assert!(dimensions_allowed(20_000, 15_000));
+        assert!(dimensions_allowed(10_000, 10_000));
         assert!(!dimensions_allowed(0, 100));
-        assert!(!dimensions_allowed(30_000, 10_001));
+        assert!(!dimensions_allowed(10_001, 10_000));
+        assert!(!dimensions_allowed(20_000, 15_000));
         assert!(!dimensions_allowed(u32::MAX, u32::MAX));
     }
 
@@ -574,6 +577,20 @@ mod tests {
         let rgba = img.to_rgba8();
         assert_eq!(rgba.get_pixel(1, 1).0, [255, 0, 0, 255]);
         assert!(render_svg(b"not svg").is_none());
+    }
+
+    #[test]
+    fn limited_loaders_decode_local_and_bytes_images() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("clip.png");
+        let img = image::RgbImage::from_pixel(3, 2, image::Rgb([255, 0, 0]));
+        img.save(&path).unwrap();
+        let local = load_local_image_limited(&path).unwrap();
+        assert_eq!((local.width(), local.height()), (3, 2));
+        let bytes = fs::read(&path).unwrap();
+        let from_bytes = load_bytes_image_limited(&bytes).unwrap();
+        assert_eq!((from_bytes.width(), from_bytes.height()), (3, 2));
+        assert!(load_bytes_image_limited(b"not an image").is_none());
     }
 
     #[test]

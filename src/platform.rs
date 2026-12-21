@@ -157,15 +157,15 @@ pub(crate) fn copy_text(text: &str) -> Result<(), String> {
 }
 
 pub(crate) fn copy_image(path: &Path) -> Result<(), String> {
-    let img = image::open(io_path(path))
-        .map_err(|e| e.to_string())?
+    let img = crate::decode::load_local_image_limited(path)
+        .ok_or_else(|| crate::i18n::t("无法解码该文件").to_string())?
         .to_rgba8();
     copy_rgba(img)
 }
 
 pub(crate) fn copy_image_bytes(bytes: &[u8]) -> Result<(), String> {
-    let img = image::load_from_memory(bytes)
-        .map_err(|e| e.to_string())?
+    let img = crate::decode::load_bytes_image_limited(bytes)
+        .ok_or_else(|| crate::i18n::t("无法解码该文件").to_string())?
         .to_rgba8();
     copy_rgba(img)
 }
@@ -209,7 +209,9 @@ pub(crate) fn rename_file(path: &Path, new_name: &str) -> Result<PathBuf, String
     if target == path {
         return Ok(target);
     }
-    if target.exists() {
+    if target.exists()
+        && crate::paths::normalize_path(&target) != crate::paths::normalize_path(path)
+    {
         return Err(crate::i18n::t("目标文件已存在"));
     }
     std::fs::rename(io_path(path), io_path(&target)).map_err(|e| e.to_string())?;
@@ -306,5 +308,15 @@ mod tests {
         assert!(pictures_dir().is_absolute());
         assert!(desktop_dir().is_absolute());
         assert!(downloads_dir().is_absolute());
+    }
+
+    #[test]
+    fn rename_allows_case_only_rename() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.jpg");
+        std::fs::write(&path, b"x").unwrap();
+        let renamed = rename_file(&path, "PHOTO.JPG").unwrap();
+        assert!(renamed.exists());
+        assert_eq!(renamed.parent(), Some(dir.path()));
     }
 }
