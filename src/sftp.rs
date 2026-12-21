@@ -233,18 +233,66 @@ pub(crate) fn is_sftp_path(p: &Path) -> bool {
     p.to_string_lossy().starts_with(PREFIX)
 }
 
-struct ClientHandler;
+#[derive(Debug, PartialEq, Eq)]
+enum HostKeyStatus {
+    Matched,
+    Learned,
+}
+
+fn default_known_hosts_path() -> PathBuf {
+    crate::fs_scan::home_dir().join(".ssh").join("known_hosts")
+}
+
+fn verify_host_key(
+    host: &str,
+    port: u16,
+    key: &russh::keys::PublicKey,
+    known_hosts_path: &Path,
+) -> Result<HostKeyStatus, String> {
+    let existing = russh::keys::known_hosts::known_host_keys_path(host, port, known_hosts_path)
+        .map_err(|e| crate::i18n::tf("无法校验 SFTP 主机密钥：{}", &[&e.to_string()]))?;
+    if existing.is_empty() {
+        russh::keys::known_hosts::learn_known_hosts_path(host, port, key, known_hosts_path)
+            .map_err(|e| crate::i18n::tf("无法写入 ~/.ssh/known_hosts：{}", &[&e.to_string()]))?;
+        return Ok(HostKeyStatus::Learned);
+    }
+    match russh::keys::known_hosts::check_known_hosts_path(host, port, key, known_hosts_path) {
+        Ok(true) => Ok(HostKeyStatus::Matched),
+        Ok(false) | Err(russh::keys::Error::KeyChanged { .. }) => Err(crate::i18n::t(
+            "SFTP 主机密钥与 ~/.ssh/known_hosts 中记录不一致，已拒绝连接（可能是服务器密钥变更或中间人攻击）",
+        )
+        .to_string()),
+        Err(e) => Err(crate::i18n::tf(
+            "无法校验 SFTP 主机密钥：{}",
+            &[&e.to_string()],
+        )),
+    }
+}
+
+struct ClientHandler {
+    host: String,
+    port: u16,
+    known_hosts_path: PathBuf,
+    error: Arc<StdMutex<Option<String>>>,
+}
 
 impl russh::client::Handler for ClientHandler {
     type Error = russh::Error;
 
     async fn check_server_key(
         &mut self,
-        _server_public_key: &russh::keys::PublicKeyOrCertificate,
+        server_public_key: &russh::keys::PublicKeyOrCertificate,
     ) -> Result<bool, Self::Error> {
-        // Local NAS/self-hosted usage: accept the host key on first connect.
-        // (A known_hosts/TOFU prompt can be layered on later.)
-        Ok(true)
+        let key = server_public_key.public_key();
+        match verify_host_key(&self.host, self.port, &key, &self.known_hosts_path) {
+            Ok(_) => Ok(true),
+            Err(message) => {
+                if let Ok(mut slot) = self.error.lock() {
+                    *slot = Some(message);
+                }
+                Ok(false)
+            }
+        }
     }
 }
 
@@ -404,19 +452,34 @@ pub(crate) fn connect(conn: &SftpConnection) -> Result<(), String> {
         return Ok(());
     }
     let password = c.effective_password()?;
+    let handler_errors = Arc::new(StdMutex::new(None::<String>));
+    let handler = ClientHandler {
+        host: c.host.clone(),
+        port: c.port,
+        known_hosts_path: default_known_hosts_path(),
+        error: Arc::clone(&handler_errors),
+    };
     let session = remote_runtime().block_on(async {
         let config = SshConfig {
             inactivity_timeout: Some(Duration::from_secs(60)),
             keepalive_interval: Some(Duration::from_secs(20)),
             ..Default::default()
         };
-        let mut handle = tokio::time::timeout(
+        let connect_result = tokio::time::timeout(
             Duration::from_secs(10),
-            russh::client::connect(Arc::new(config), (c.host.as_str(), c.port), ClientHandler),
+            russh::client::connect(Arc::new(config), (c.host.as_str(), c.port), handler),
         )
         .await
-        .map_err(|_| crate::i18n::t("连接超时，请检查主机地址和网络").to_string())?
-        .map_err(friendly_error)?;
+        .map_err(|_| crate::i18n::t("连接超时，请检查主机地址和网络").to_string())?;
+        let mut handle = match connect_result {
+            Ok(handle) => handle,
+            Err(e) => {
+                if let Some(message) = handler_errors.lock().ok().and_then(|slot| slot.clone()) {
+                    return Err(message);
+                }
+                return Err(friendly_error(e));
+            }
+        };
         authenticate(&mut handle, &c, &password).await?;
         let sftp = open_sftp(&handle, c.path.as_str()).await?;
         Ok::<_, String>(Session {
@@ -805,5 +868,123 @@ mod tests {
             crumb_label(Path::new("sftp://alice@nas.local:2222")),
             "sftp://alice@nas.local:2222/"
         );
+    }
+
+    const TEST_ED25519_A: &str =
+        "AAAAC3NzaC1lZDI1NTE5AAAAIJdD7y3aLq454yWBdwLWbieU1ebz9/cu7/QEXn9OIeZJ";
+    const TEST_ED25519_B: &str =
+        "AAAAC3NzaC1lZDI1NTE5AAAAIA6rWI3G2sz07DnfFlrouTcysQlj2P+jpNSOEWD9OJ3X";
+    const TEST_ECDSA_P256: &str = "AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBMxBTpMIGvo7CnordO7wP0QQRqpBwUjOLl4eMhfucfE1sjTYyK5wmTl1UqoSDS1PtRVTBdl+0+9pquFb46U7fwg=";
+
+    fn test_key(b64: &str) -> russh::keys::PublicKey {
+        russh::keys::parse_public_key_base64(b64).unwrap()
+    }
+
+    #[test]
+    fn sftp_host_key_first_use_learns_then_matches() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("known_hosts");
+        let key = test_key(TEST_ED25519_A);
+
+        assert_eq!(
+            verify_host_key("nas.local", 2222, &key, &path).unwrap(),
+            HostKeyStatus::Learned
+        );
+        let contents = std::fs::read_to_string(&path).unwrap();
+        assert!(contents.contains("[nas.local]:2222 "));
+        assert_eq!(
+            verify_host_key("nas.local", 2222, &key, &path).unwrap(),
+            HostKeyStatus::Matched
+        );
+        let contents = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(contents.lines().filter(|l| !l.is_empty()).count(), 1);
+    }
+
+    #[test]
+    fn sftp_host_key_rejects_changed_key_without_rewriting() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("known_hosts");
+        let original = format!("[nas.local]:2222 ssh-ed25519 {TEST_ED25519_A}\n");
+        std::fs::write(&path, &original).unwrap();
+
+        let err = verify_host_key("nas.local", 2222, &test_key(TEST_ED25519_B), &path).unwrap_err();
+        assert!(err.contains("known_hosts"));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+    }
+
+    #[test]
+    fn sftp_host_key_rejects_different_algorithm_when_host_recorded() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("known_hosts");
+        let original = format!("[nas.local]:2222 ssh-ed25519 {TEST_ED25519_A}\n");
+        std::fs::write(&path, &original).unwrap();
+
+        let err =
+            verify_host_key("nas.local", 2222, &test_key(TEST_ECDSA_P256), &path).unwrap_err();
+        assert!(err.contains("known_hosts"));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+    }
+
+    #[test]
+    fn sftp_host_key_learn_failure_is_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let not_a_dir = dir.path().join("not-a-dir");
+        std::fs::write(&not_a_dir, b"x").unwrap();
+        let path = not_a_dir.join("known_hosts");
+
+        let result = verify_host_key("nas.local", 2222, &test_key(TEST_ED25519_A), &path);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn sftp_host_key_malformed_known_hosts_is_not_learned() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("known_hosts");
+        let original = "[nas.local]:2222 ssh-ed25519 not-base64\n";
+        std::fs::write(&path, original).unwrap();
+
+        let result = verify_host_key("nas.local", 2222, &test_key(TEST_ED25519_A), &path);
+        assert!(result.is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+    }
+
+    #[test]
+    fn sftp_client_handler_records_host_key_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("known_hosts");
+        std::fs::write(
+            &path,
+            format!("[nas.local]:2222 ssh-ed25519 {TEST_ED25519_A}\n"),
+        )
+        .unwrap();
+
+        let errors = Arc::new(StdMutex::new(None::<String>));
+        let mut handler = ClientHandler {
+            host: "nas.local".into(),
+            port: 2222,
+            known_hosts_path: path.clone(),
+            error: Arc::clone(&errors),
+        };
+
+        let ok = remote_runtime().block_on(async {
+            use russh::client::Handler as _;
+            handler
+                .check_server_key(&test_key(TEST_ED25519_A).into())
+                .await
+                .unwrap()
+        });
+        assert!(ok);
+        assert!(errors.lock().unwrap().is_none());
+
+        let ok = remote_runtime().block_on(async {
+            use russh::client::Handler as _;
+            handler
+                .check_server_key(&test_key(TEST_ED25519_B).into())
+                .await
+                .unwrap()
+        });
+        assert!(!ok);
+        let message = errors.lock().unwrap().clone().unwrap();
+        assert!(message.contains("known_hosts"));
     }
 }

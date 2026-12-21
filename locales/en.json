@@ -301,5 +301,8 @@
     "远程路径协议不受支持": "Unsupported remote path protocol",
     "远程目录，例如 /home/user/Pictures（留空为 /）": "Remote directory, e.g. /home/user/Pictures (empty = /)",
     "服务器地址下的子目录，留空为地址根": "Subdirectory under the server URL; empty uses the URL root",
-    "无法保存 WebDAV 端口": "Cannot save WebDAV port"
+    "无法保存 WebDAV 端口": "Cannot save WebDAV port",
+    "无法校验 SFTP 主机密钥：{}": "Failed to verify SFTP host key: {}",
+    "无法写入 ~/.ssh/known_hosts：{}": "Failed to write ~/.ssh/known_hosts: {}",
+    "SFTP 主机密钥与 ~/.ssh/known_hosts 中记录不一致，已拒绝连接（可能是服务器密钥变更或中间人攻击）": "The SFTP host key does not match ~/.ssh/known_hosts; connection refused (the server key may have changed or this may be a man-in-the-middle attack)"
 }
