@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 use std::thread;
 use std::time::Duration;
 
-use crossbeam_channel::{Receiver as XReceiver, Sender as XSender, unbounded};
+use crossbeam_channel::{Receiver as XReceiver, Sender as XSender, bounded};
 use egui::{ColorImage, TextureHandle};
 
 use crate::media::audio::AudioEngine;
@@ -194,6 +194,20 @@ fn probe_video(path: &Path) -> Option<(u32, u32, f64, f64)> {
     parse_probe_json(&String::from_utf8_lossy(&out.stdout))
 }
 
+/// Maximum queued chunks between the FFmpeg reader thread and the video worker.
+/// Bounded channels provide backpressure so a paused or slow consumer cannot
+/// buffer an entire decoded video in memory.
+const FRAME_CHANNEL_CHUNKS: usize = 8;
+
+fn pull_frame_chunks(rx: &XReceiver<Vec<u8>>, bytes: &mut Vec<u8>, frame_len: usize) {
+    while bytes.len() < frame_len {
+        match rx.try_recv() {
+            Ok(chunk) => bytes.extend_from_slice(&chunk),
+            Err(_) => break,
+        }
+    }
+}
+
 fn spawn_ffmpeg(path: &Path, seek_sec: f64, w: u32, h: u32) -> Option<(Child, XReceiver<Vec<u8>>)> {
     let mut cmd = Command::new(ffmpeg_exe());
     cmd.args(["-loglevel", "error", "-y"]);
@@ -216,7 +230,7 @@ fn spawn_ffmpeg(path: &Path, seek_sec: f64, w: u32, h: u32) -> Option<(Child, XR
         .stderr(Stdio::null());
     let mut child = cmd.spawn().ok()?;
     let mut stdout = child.stdout.take()?;
-    let (tx, rx) = unbounded();
+    let (tx, rx) = bounded(FRAME_CHANNEL_CHUNKS);
     thread::Builder::new()
         .name("video-reader".into())
         .spawn(move || {
@@ -493,12 +507,10 @@ pub(crate) fn video_worker(cmd_rx: XReceiver<VideoCmd>, ev_tx: XSender<VideoEven
         }
 
         if playing {
-            if let Some(rx) = &frames_rx {
-                while let Ok(chunk) = rx.try_recv() {
-                    bytes.extend_from_slice(&chunk);
-                }
-            }
             let frame_len = (w * h * 4) as usize;
+            if let Some(rx) = &frames_rx {
+                pull_frame_chunks(rx, &mut bytes, frame_len);
+            }
             if bytes.len() >= frame_len {
                 let target_ms = frame_idx as f64 * 1000.0 / fps;
                 let wall_now_ms = play_anchor_pos_ms + play_anchor.elapsed().as_secs_f64() * 1000.0;
@@ -539,13 +551,25 @@ pub(crate) fn video_worker(cmd_rx: XReceiver<VideoCmd>, ev_tx: XSender<VideoEven
 
 #[cfg(test)]
 mod tests {
-    use super::{format_ts, parse_probe_json};
+    use super::{format_ts, parse_probe_json, pull_frame_chunks};
 
     #[test]
     fn format_ts_pads_minutes_and_shows_hours() {
         assert_eq!(format_ts(0.0), "00:00");
         assert_eq!(format_ts(65_000.0), "01:05");
         assert_eq!(format_ts(3_665_000.0), "1:01:05");
+    }
+
+    #[test]
+    fn frame_buffer_stops_after_one_frame() {
+        let (tx, rx) = crossbeam_channel::unbounded();
+        for _ in 0..10 {
+            tx.send(vec![1u8; 64]).unwrap();
+        }
+        let mut bytes = Vec::new();
+        pull_frame_chunks(&rx, &mut bytes, 128);
+        assert_eq!(bytes.len(), 128);
+        assert!(rx.try_recv().is_ok(), "extra chunks must stay queued");
     }
 
     #[test]
