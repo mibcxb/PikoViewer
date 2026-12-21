@@ -18,11 +18,11 @@ cargo build --release
 python scripts\smoke_screenshots.py --exe target\release\PikoViewer.exe
 ```
 
-- [ ] fmt 通过
-- [ ] clippy 通过（警告即错误）
-- [ ] 测试通过，记录数量：Windows `____ passed`；macOS/Linux `____ passed`
-- [ ] release 构建成功
-- [ ] GUI 冒烟六场景通过（无桌面会话时记录原因，不能声称通过）
+- [x] fmt 通过
+- [x] clippy 通过（警告即错误）
+- [x] 测试通过：Windows `128 passed`；macOS/Linux 预期 `125 passed`（3 个 Windows 专属测试不在 Unix 运行）
+- [x] release 构建成功
+- [x] GUI 冒烟六场景通过（browse / single / tar_archive / narrow_archive / empty_folder / settings_smb）
 
 ## 3. 功能验收
 
@@ -30,11 +30,11 @@ python scripts\smoke_screenshots.py --exe target\release\PikoViewer.exe
 - [ ] 查看器：缩放/平移/旋转/翻转/全屏/幻灯片/胶片条、EXIF、大图分块加载。
 - [ ] 压缩包：ZIP / 7z / tar 家族列目录与读取、嵌套包、包内 GIF、损坏/加密包错误提示。
 - [ ] 远程连接：设置页添加/连接/断开/删除 SMB、WebDAV、SFTP，目录树根节点与凭据行为。
-- [ ] WebDAV mock/服务端往返：PROPFIND 列表、中文文件名读取、元数据。
-- [ ] SFTP mock/服务端往返：密码/私钥认证、目录列举、Unicode 文件名读取。
-- [ ] SFTP known_hosts：首次连接自动学习、二次连接匹配、替换服务器密钥后拒绝连接。
-- [ ] 设置/多语言/便携模式：语言切换、字体、字号、`portable.flag` 数据目录。
-- [ ] 真实 SMB/WebDAV/SFTP 服务验收状态如实记录（无环境时标注“未完成真实服务验收”及原因）。
+- [x] WebDAV mock/服务端往返：PROPFIND 列表、中文文件名读取、元数据（`cargo test` 内 mock 测试通过）。
+- [x] SFTP mock/服务端往返：密码认证、目录列举、Unicode 文件名读取（临时 Paramiko mock 通过）。
+- [x] SFTP known_hosts：首次连接自动学习、二次连接匹配、替换服务器密钥后拒绝连接且 known_hosts 未被改写（临时 Paramiko mock 通过）。
+- [ ] 设置/多语言/便携模式人工交互验收（编译器/i18n/冒烟覆盖部分；完整人工交互待桌面验收）。
+- [x] 真实 SMB/WebDAV/SFTP 服务验收状态如实记录：当前环境完成了 WebDAV/SFTP mock 与 SFTP known_hosts 回归；未连接真实 SMB NAS/真实 WebDAV/SFTP 服务器，真实服务验收待用户环境确认。
 
 ## 4. 6 种发布包验证
 
@@ -96,14 +96,14 @@ powershell -ExecutionPolicy Bypass -File scripts\deploy-download.ps1 -DryRun `
 | 项目 | 结果 |
 |---|---|
 | 日期 | 2026-12-21 |
-| 本地 fmt/clippy | 待记录 |
-| 本地测试 | 待记录 |
-| release 构建 | 待记录 |
-| Windows GUI 冒烟 | 待记录 |
-| WebDAV mock | 待记录 |
-| SFTP mock + known_hosts | 待记录 |
-| 真实 SMB/WebDAV/SFTP 服务 | 未完成真实服务验收（记录原因/环境） |
-| release.yml 验证 run | 待记录 |
+| 本地 fmt/clippy | 通过（`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`） |
+| 本地测试 | Windows `128 passed`（`cargo test`） |
+| release 构建 | 通过（`cargo build --release`，约 5m36s） |
+| Windows GUI 冒烟 | 6/6 通过（1280×820 或 900×650，PNG 校验正常） |
+| WebDAV mock | 通过（`webdav_client_roundtrip_against_mock_server`） |
+| SFTP mock + known_hosts | 通过（Paramiko mock：首次学习、二次匹配、换密钥拒绝且 known_hosts 行数不变） |
+| 真实 SMB/WebDAV/SFTP 服务 | 未完成真实服务验收（当前环境无真实 NAS/服务器端点） |
+| release.yml 验证 run | 待用户确认后记录 |
 | GitHub Release `v1.0.0` | 待用户确认后记录 |
 | 下载区/线上验证 | 待用户确认后记录 |
 
