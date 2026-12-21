@@ -16,10 +16,11 @@
 
 ### 安全与稳定性
 
-- SFTP 使用当前用户 `~/.ssh/known_hosts` 校验服务器主机密钥：首次连接按 TOFU 自动记录，已有记录不匹配（包括算法不同）时拒绝连接，known_hosts 读写失败时 fail closed。
-- 远程连接密码继续仅存储在系统凭据库（Windows Credential Manager / macOS Keychain / Linux Secret Service），`settings.json` 不保存明文密码。
-- WebDAV 支持 HTTP/HTTPS、Basic 认证与显式自签名证书放行；SMB/SFTP 采用纯 Rust 客户端。
-- 单元测试覆盖虚拟路径、归档、缩略图缓存、配置持久化、WebDAV mock 往返与 SFTP known_hosts 行为。
+- SFTP 使用当前用户 `~/.ssh/known_hosts` 校验服务器主机密钥：首次连接按 TOFU 自动记录，已有记录不匹配（包括算法不同）或格式无法校验时拒绝连接，known_hosts 读写失败时 fail closed；支持通配主机模式。
+- 远程连接密码继续仅存储在系统凭据库（Windows Credential Manager / macOS Keychain / Linux Secret Service），`settings.json` 不保存明文密码；损坏的 `settings.json` 会备份为 `.json.corrupt` 后回退默认值。
+- WebDAV 支持 HTTP/HTTPS、Basic 认证与显式自签名证书放行；SMB/SFTP 采用纯 Rust 客户端；远程文件与 PROPFIND 响应均施加读取上限。
+- 视频播放帧缓冲有界，暂停/慢消费者不会持续累积内存；单张图片像素上限收紧至 100MP，嵌套压缩包读取按 128MB 上限提前截断。
+- 单元测试覆盖虚拟路径（含 Windows UNC）、归档、缩略图缓存、配置持久化、WebDAV mock 往返与 SFTP known_hosts 行为。
 
 ### 已知限制
 

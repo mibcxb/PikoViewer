@@ -16,7 +16,7 @@ PikoViewer（微图）是一个基于 **Rust + egui/eframe** 开发的极简跨�
 ### 1.1 当前工程状态（M0–M4 + P0/P1 + 1.0，2026-12-21）
 
 - 模块：`paths` / `model` / `fs_scan` / `archive` / `decode` / `thumbnail` / `media` / `tile` / `remote` / `smb` / `webdav` / `sftp` / `secrets` / `ui` / `config` / `platform` / `i18n`；UI 按 `ui/viewer.rs`、`ui/browse.rs`、`ui/tree.rs`、`ui/settings.rs` 拆分，`main.rs` 负责生命周期与 worker 调度。
-- 测试：Windows 132 / macOS/Linux 129 个单元测试覆盖虚拟路径（含 `!/` 名称与嵌套归档）、远程路径与连接配置/密码序列化、SFTP known_hosts/TOFU 与 WebDAV mock 往返、嵌套 zip、压缩包内 GIF、ZIP 文件名编码（UTF-8/GBK/CP437）、tar / tar.gz / tar.bz2 / tar.xz 读取与嵌套归档、归档读写大小上限、缩略图 DPI 分档与 SQLite 淘汰、隐藏文件与排序、面包屑（含窄窗口省略策略）、EXIF/SVG/TIFF 元数据、tile 几何、ffprobe JSON、PCM 解码、设置往返与原子保存（含远程连接与语言字段）、语言包解析/回退/加载及字面量 key 同步检查、系统语言解析与便携数据目录。
+- 测试：Windows 143 / macOS/Linux 139 个单元测试覆盖虚拟路径（含 `!/` 名称与嵌套归档）、远程路径与连接配置/密码序列化、SFTP known_hosts/TOFU 与 WebDAV mock 往返、嵌套 zip、压缩包内 GIF、ZIP 文件名编码（UTF-8/GBK/CP437）、tar / tar.gz / tar.bz2 / tar.xz 读取与嵌套归档、归档读写大小上限、缩略图 DPI 分档与 SQLite 淘汰、隐藏文件与排序、面包屑（含窄窗口省略策略）、EXIF/SVG/TIFF 元数据、tile 几何、ffprobe JSON、PCM 解码、设置往返与原子保存（含远程连接与语言字段）、语言包解析/回退/加载及字面量 key 同步检查、系统语言解析与便携数据目录。
 - 后台：异步目录扫描（有界线程池）、多 worker ArchiveService（各自句柄缓存，读取有大小上限）、4 缩略图 worker + 预览 worker + 视频/音频 worker + 大图 tile worker、远程连接/元数据后台线程；worker panic 仍返回失败结果，缩略图/预览有负缓存。
 - 查看器：EXIF 方向、光标锚点缩放、拖拽平移、双击 Fit/1:1、旋转/翻转（含 GIF/视频画布与分块大图）、全屏、深色画布、顶部固定胶片条、底部固定工具栏、幻灯片、信息/EXIF 面板；大图按需分块加载。
 - 界面与多语言：内置简体中文 / English，启动跟随系统语言，设置页可即时切换；支持 `<数据目录>/lang/*.json` 自定义语言包（schema 与 winapp-updater 一致，缺失条目回退 base/en/中文源串）；便携模式（可执行文件旁放置 `portable.flag`）将配置/缓存/语言包保存到 `data/` 下，无需安装。

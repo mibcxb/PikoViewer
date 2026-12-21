@@ -124,7 +124,7 @@ cargo build --release
   ```
 - 可选 FFmpeg：`brew install ffmpeg`；或放入 `PATH` / 设置 `FFMPEG_DIR`。
 - 中文字体：应用内嵌 Sarasa Gothic SC 子集，系统自带 PingFang / Hiragino 作为后备；设置页可切换系统默认或 `<data dir>/fonts/` 下的自定义 `.ttf/.otf` 字体。
-- 实测环境：macOS 27.2.1 arm64、Xcode 自带 Apple clang 21、Rust stable 1.100.1；`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`（当时 85 passed；1.0.0 当前 Windows 132 / Unix 129）、`cargo build --release` 及 `scripts/smoke_screenshots.py` 四个 GUI 冒烟场景（2444×1316）全部通过。
+- 实测环境：macOS 27.2.1 arm64、Xcode 自带 Apple clang 21、Rust stable 1.100.1；`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`（当时 85 passed；1.0.0 当前 Windows 143 / Unix 139）、`cargo build --release` 及 `scripts/smoke_screenshots.py` 四个 GUI 冒烟场景（2444×1316）全部通过。
 - Intel 实测环境：macOS 26.7.3 x86_64（Intel Core i7-1068NG7）、Rust stable 1.100.1；`cargo build --release`、大图概览尺寸与胶片栏滚轮回归测试、以及 3648×5472 JPG 查看器冒烟均通过。Apple Silicon 与 Intel 均已实机验证。
 
 ### 3.4 Linux（Ubuntu 24.04 x86_64 已实机验证，2026-12-17）
@@ -174,7 +174,7 @@ DISPLAY=:99 LIBGL_ALWAYS_SOFTWARE=1 \
 kill "$XVFB_PID"
 ```
 
-实测环境：Ubuntu 24.04.3 LTS x86_64、Rust stable 1.100.1；`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`（当时 85 passed；1.0.0 当前 Windows 132 / Unix 129）、`cargo build --release`（约 26MB）全部通过；无头 Xvfb + `LIBGL_ALWAYS_SOFTWARE=1` 下四个 GUI 冒烟场景（1280×820）通过。
+实测环境：Ubuntu 24.04.3 LTS x86_64、Rust stable 1.100.1；`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`（当时 85 passed；1.0.0 当前 Windows 143 / Unix 139）、`cargo build --release`（约 26MB）全部通过；无头 Xvfb + `LIBGL_ALWAYS_SOFTWARE=1` 下四个 GUI 冒烟场景（1280×820）通过。
 
 #### Fedora
 
@@ -228,7 +228,7 @@ python3 scripts/smoke_screenshots.py --exe target/release/PikoViewer
 # python scripts\smoke_screenshots.py --exe target\release\PikoViewer.exe
 ```
 
-- 测试数量随平台条件编译略有差异：Windows 为 **132 passed**，macOS / Linux 为 **129 passed**（3 个 Windows 专属路径/长路径测试不在 Unix 上运行）。
+- 测试数量随平台条件编译略有差异：Windows 为 **143 passed**，macOS / Linux 为 **139 passed**（4 个 Windows 专属路径/UNC 测试不在 Unix 上运行）。
 - 当前 CI（`.github/workflows/ci.yml`）在 Windows / macOS / Ubuntu 上执行 fmt、clippy、test、release build；Linux job 额外生成 LLVM `lcov.info` 覆盖率报告并上传 artifact。发布工作流已手动触发验证，5 个构建 job 与 release 汇总 job 全部成功。
 - `scripts/generate_third_party_notices.py` 可在依赖变化后重新生成三方声明；`scripts/smoke_screenshots.py` 可生成临时图片和 `.tar.gz` 归档并校验四张 PNG 截图。
 - 各平台真实桌面环境下的剪贴板、壁纸、输入法、系统凭据库弹窗以及真实 SMB/WebDAV/SFTP 连接仍需在对应环境手动验证；CI 不覆盖这些 GUI/网络交互。
