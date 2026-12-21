@@ -249,24 +249,92 @@ fn verify_host_key(
     key: &russh::keys::PublicKey,
     known_hosts_path: &Path,
 ) -> Result<HostKeyStatus, String> {
-    let existing = russh::keys::known_hosts::known_host_keys_path(host, port, known_hosts_path)
-        .map_err(|e| crate::i18n::tf("无法校验 SFTP 主机密钥：{}", &[&e.to_string()]))?;
-    if existing.is_empty() {
-        russh::keys::known_hosts::learn_known_hosts_path(host, port, key, known_hosts_path)
-            .map_err(|e| crate::i18n::tf("无法写入 ~/.ssh/known_hosts：{}", &[&e.to_string()]))?;
-        return Ok(HostKeyStatus::Learned);
+    let verify_error = |e: &dyn std::fmt::Display| {
+        crate::i18n::tf("无法校验 SFTP 主机密钥：{}", &[&e.to_string()])
+    };
+    let target = if port == 22 {
+        host.to_string()
+    } else {
+        format!("[{host}]:{port}")
+    };
+    let contents = match std::fs::read_to_string(known_hosts_path) {
+        Ok(text) => Some(text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(verify_error(&e)),
+    };
+    let mut recorded = false;
+    let mut matched = false;
+    let mut has_hashed = false;
+    if let Some(text) = &contents {
+        for (index, raw_line) in text.lines().enumerate() {
+            let line = raw_line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let mut tokens = line.split_whitespace();
+            let mut host_field = tokens.next().unwrap_or("");
+            if host_field.starts_with('@') {
+                host_field = tokens.next().unwrap_or("");
+            }
+            let key_type = tokens.next();
+            let key_b64 = tokens.next();
+            let mut literal_match = false;
+            let mut hashed = false;
+            for pattern in host_field.split(',').filter(|p| !p.is_empty()) {
+                if pattern.starts_with("|1|") {
+                    hashed = true;
+                } else if pattern.eq_ignore_ascii_case(&target) {
+                    literal_match = true;
+                }
+            }
+            has_hashed |= hashed;
+            if key_b64.is_none() {
+                if literal_match || hashed || host_field.contains(['*', '?']) {
+                    return Err(verify_error(&format!(
+                        "known_hosts line {} is malformed",
+                        index + 1
+                    )));
+                }
+                continue;
+            }
+            if !literal_match {
+                continue;
+            }
+            let key_text = format!("{} {}", key_type.unwrap_or(""), key_b64.unwrap());
+            match russh::keys::PublicKey::from_openssh(&key_text) {
+                Ok(parsed) => {
+                    recorded = true;
+                    if &parsed == key {
+                        matched = true;
+                    }
+                }
+                Err(e) => return Err(verify_error(&e)),
+            }
+        }
+        if has_hashed {
+            let hashed_keys =
+                russh::keys::known_hosts::known_host_keys_path(host, port, known_hosts_path)
+                    .map_err(|e| verify_error(&e))?;
+            for (_, recorded_key) in hashed_keys {
+                recorded = true;
+                if &recorded_key == key {
+                    matched = true;
+                }
+            }
+        }
     }
-    match russh::keys::known_hosts::check_known_hosts_path(host, port, key, known_hosts_path) {
-        Ok(true) => Ok(HostKeyStatus::Matched),
-        Ok(false) | Err(russh::keys::Error::KeyChanged { .. }) => Err(crate::i18n::t(
+    if matched {
+        return Ok(HostKeyStatus::Matched);
+    }
+    if recorded {
+        return Err(crate::i18n::t(
             "SFTP 主机密钥与 ~/.ssh/known_hosts 中记录不一致，已拒绝连接（可能是服务器密钥变更或中间人攻击）",
         )
-        .to_string()),
-        Err(e) => Err(crate::i18n::tf(
-            "无法校验 SFTP 主机密钥：{}",
-            &[&e.to_string()],
-        )),
+        .to_string());
     }
+    russh::keys::known_hosts::learn_known_hosts_path(host, port, key, known_hosts_path)
+        .map_err(|e| crate::i18n::tf("无法写入 ~/.ssh/known_hosts：{}", &[&e.to_string()]))?;
+    Ok(HostKeyStatus::Learned)
 }
 
 struct ClientHandler {
@@ -376,6 +444,14 @@ fn friendly_error(e: impl std::fmt::Display) -> String {
     }
 }
 
+fn connect_error<E: std::fmt::Display>(e: E, handler_errors: &StdMutex<Option<String>>) -> String {
+    if let Some(message) = handler_errors.lock().ok().and_then(|slot| slot.clone()) {
+        message
+    } else {
+        friendly_error(e)
+    }
+}
+
 async fn authenticate(
     handle: &mut russh::client::Handle<ClientHandler>,
     conn: &SftpConnection,
@@ -473,12 +549,7 @@ pub(crate) fn connect(conn: &SftpConnection) -> Result<(), String> {
         .map_err(|_| crate::i18n::t("连接超时，请检查主机地址和网络").to_string())?;
         let mut handle = match connect_result {
             Ok(handle) => handle,
-            Err(e) => {
-                if let Some(message) = handler_errors.lock().ok().and_then(|slot| slot.clone()) {
-                    return Err(message);
-                }
-                return Err(friendly_error(e));
-            }
+            Err(e) => return Err(connect_error(e, &handler_errors)),
         };
         authenticate(&mut handle, &c, &password).await?;
         let sftp = open_sftp(&handle, c.path.as_str()).await?;
@@ -932,20 +1003,70 @@ mod tests {
         std::fs::write(&not_a_dir, b"x").unwrap();
         let path = not_a_dir.join("known_hosts");
 
-        let result = verify_host_key("nas.local", 2222, &test_key(TEST_ED25519_A), &path);
-        assert!(result.is_err());
+        let err = verify_host_key("nas.local", 2222, &test_key(TEST_ED25519_A), &path).unwrap_err();
+        assert!(err.contains("known_hosts"));
     }
 
     #[test]
     fn sftp_host_key_malformed_known_hosts_is_not_learned() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("known_hosts");
-        let original = "[nas.local]:2222 ssh-ed25519 not-base64\n";
-        std::fs::write(&path, original).unwrap();
+        for original in [
+            "[nas.local]:2222 ssh-ed25519 not-base64\n",
+            "[nas.local]:2222 ssh-ed25519\n",
+            "[nas.local]:2222\n",
+            "[nas.local]:2222\tssh-ed25519\n",
+        ] {
+            let path = dir.path().join("known_hosts");
+            std::fs::write(&path, original).unwrap();
 
-        let result = verify_host_key("nas.local", 2222, &test_key(TEST_ED25519_A), &path);
-        assert!(result.is_err());
+            let result = verify_host_key("nas.local", 2222, &test_key(TEST_ED25519_A), &path);
+            let err = result.unwrap_err();
+            assert!(err.contains("SFTP 主机密钥"), "unexpected error: {err}");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+        }
+    }
+
+    #[test]
+    fn sftp_host_key_tab_separated_record_is_matched() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("known_hosts");
+        let original = format!("[nas.local]:2222\tssh-ed25519\t{TEST_ED25519_A}\n");
+        std::fs::write(&path, &original).unwrap();
+
+        assert_eq!(
+            verify_host_key("nas.local", 2222, &test_key(TEST_ED25519_A), &path).unwrap(),
+            HostKeyStatus::Matched
+        );
+        assert!(verify_host_key("nas.local", 2222, &test_key(TEST_ED25519_B), &path).is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+    }
+
+    #[test]
+    fn sftp_host_key_unreadable_file_is_reported_without_learning() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("known_hosts");
+        std::fs::create_dir(&path).unwrap();
+
+        let err = verify_host_key("nas.local", 2222, &test_key(TEST_ED25519_A), &path).unwrap_err();
+        assert!(
+            err.contains("无法校验 SFTP 主机密钥"),
+            "unexpected error: {err}"
+        );
+        assert!(path.is_dir());
+    }
+
+    #[test]
+    fn sftp_connect_error_prefers_handler_message() {
+        let slot = StdMutex::new(Some("host key changed".to_string()));
+        assert_eq!(
+            connect_error("generic russh error", &slot),
+            "host key changed"
+        );
+        let empty = StdMutex::new(None);
+        assert_eq!(
+            connect_error("connection refused", &empty),
+            friendly_error("connection refused")
+        );
     }
 
     #[test]
@@ -980,6 +1101,32 @@ mod tests {
             use russh::client::Handler as _;
             handler
                 .check_server_key(&test_key(TEST_ED25519_B).into())
+                .await
+                .unwrap()
+        });
+        assert!(!ok);
+        let message = errors.lock().unwrap().clone().unwrap();
+        assert!(message.contains("known_hosts"));
+    }
+
+    #[test]
+    fn sftp_client_handler_rejects_unwritable_known_hosts() {
+        let dir = tempfile::tempdir().unwrap();
+        let not_a_dir = dir.path().join("not-a-dir");
+        std::fs::write(&not_a_dir, b"x").unwrap();
+        let path = not_a_dir.join("known_hosts");
+        let errors = Arc::new(StdMutex::new(None::<String>));
+        let mut handler = ClientHandler {
+            host: "nas.local".into(),
+            port: 2222,
+            known_hosts_path: path,
+            error: Arc::clone(&errors),
+        };
+
+        let ok = remote_runtime().block_on(async {
+            use russh::client::Handler as _;
+            handler
+                .check_server_key(&test_key(TEST_ED25519_A).into())
                 .await
                 .unwrap()
         });
