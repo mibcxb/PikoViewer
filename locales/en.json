@@ -304,5 +304,6 @@
     "无法保存 WebDAV 端口": "Cannot save WebDAV port",
     "无法校验 SFTP 主机密钥：{}": "Failed to verify SFTP host key: {}",
     "无法写入 ~/.ssh/known_hosts：{}": "Failed to write ~/.ssh/known_hosts: {}",
-    "SFTP 主机密钥与 ~/.ssh/known_hosts 中记录不一致，已拒绝连接（可能是服务器密钥变更或中间人攻击）": "The SFTP host key does not match ~/.ssh/known_hosts; connection refused (the server key may have changed or this may be a man-in-the-middle attack)"
+    "SFTP 主机密钥与 ~/.ssh/known_hosts 中记录不一致，已拒绝连接（可能是服务器密钥变更或中间人攻击）": "The SFTP host key does not match ~/.ssh/known_hosts; connection refused (the server key may have changed or this may be a man-in-the-middle attack)",
+    "WebDAV 响应过大或读取失败": "WebDAV response is too large or could not be read"
 }

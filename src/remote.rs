@@ -9,6 +9,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 use std::time::SystemTime;
 
@@ -424,6 +425,15 @@ pub(crate) fn classify_dir_entries(
     (files, dirs, hidden_unsupported)
 }
 
+fn unique_temp_path(dir: &Path, hash: &str) -> PathBuf {
+    static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+    dir.join(format!(
+        "{}.{}.tmp",
+        hash,
+        TEMP_SEQ.fetch_add(1, Ordering::Relaxed)
+    ))
+}
+
 /// Shared on-disk cache used by network protocols that need a local path for
 /// ffmpeg/audio playback.
 pub(crate) fn materialize_cached(
@@ -458,10 +468,16 @@ pub(crate) fn materialize_cached(
         return Some(target);
     }
     let data = loader()?;
-    let tmp = dir.join(format!("{}.tmp", hash));
+    let tmp = unique_temp_path(&dir, &hash);
     std::fs::write(&tmp, data.as_slice()).ok()?;
     if std::fs::rename(&tmp, &target).is_err() {
         let _ = std::fs::remove_file(&tmp);
+        if std::fs::metadata(&target)
+            .ok()
+            .is_some_and(|m| m.len() == meta.len)
+        {
+            return Some(target);
+        }
         return None;
     }
     Some(target)
@@ -674,6 +690,13 @@ mod tests {
             classify_dir_entries(vec![(child("note.txt"), meta(false, 30))], &caches, true);
         assert_eq!(files.len(), 1);
         assert_eq!(hidden, 0);
+    }
+
+    #[test]
+    fn materialize_temp_paths_are_unique() {
+        let a = unique_temp_path(Path::new("cache"), "hash");
+        let b = unique_temp_path(Path::new("cache"), "hash");
+        assert_ne!(a, b);
     }
 
     #[test]

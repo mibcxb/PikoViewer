@@ -6,6 +6,7 @@
 //! `webdavs://nas.local:5006/dav/photos/2024/a.jpg`.
 
 use std::collections::{HashMap, HashSet};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 use std::time::{Duration, SystemTime};
@@ -25,6 +26,7 @@ use crate::remote::{
 pub(crate) const PREFIX_HTTP: &str = "webdav://";
 pub(crate) const PREFIX_HTTPS: &str = "webdavs://";
 const SECRET_SERVICE: &str = "PikoViewer.WebDAV";
+const MAX_PROPFIND_BODY_BYTES: u64 = 16 * 1024 * 1024;
 const PROPFIND_BODY: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 <d:propfind xmlns:d="DAV:">
   <d:prop>
@@ -487,7 +489,9 @@ fn propfind(
     if !resp.status().is_success() {
         return Err(friendly_status(status));
     }
-    let body = resp.text().map_err(friendly_error)?;
+    let bytes = read_capped_body(resp, MAX_PROPFIND_BODY_BYTES)
+        .ok_or_else(|| crate::i18n::t("WebDAV 响应过大或读取失败").to_string())?;
+    let body = String::from_utf8_lossy(&bytes);
     let entries = parse_propfind(&body)?;
     Ok((url, entries))
 }
@@ -706,6 +710,15 @@ pub(crate) fn list_dir(
     ))
 }
 
+fn read_capped_body<R: Read>(reader: R, max: u64) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    reader
+        .take(max.saturating_add(1))
+        .read_to_end(&mut out)
+        .ok()?;
+    (out.len() as u64 <= max).then_some(out)
+}
+
 pub(crate) fn read_file(path: &Path) -> Option<Arc<Vec<u8>>> {
     let meta = metadata(path)?;
     if meta.is_dir || meta.len > MAX_REMOTE_READ_BYTES {
@@ -719,7 +732,13 @@ pub(crate) fn read_file(path: &Path) -> Option<Arc<Vec<u8>>> {
         if !resp.status().is_success() {
             return None;
         }
-        Some(Arc::new(resp.bytes().ok()?.to_vec()))
+        if resp
+            .content_length()
+            .is_some_and(|n| n > MAX_REMOTE_READ_BYTES)
+        {
+            return None;
+        }
+        read_capped_body(resp, MAX_REMOTE_READ_BYTES).map(Arc::new)
     })
 }
 
@@ -1015,6 +1034,14 @@ mod tests {
         assert!(!is_connected_path(&conn));
         stop.store(true, Ordering::Relaxed);
         server.join().unwrap();
+    }
+
+    #[test]
+    fn caps_webdav_response_body_reads() {
+        let mut over = std::io::Cursor::new(vec![7u8; 11]);
+        assert!(read_capped_body(&mut over, 10).is_none());
+        let mut exact = std::io::Cursor::new(vec![7u8; 10]);
+        assert_eq!(read_capped_body(&mut exact, 10).unwrap().len(), 10);
     }
 
     #[test]

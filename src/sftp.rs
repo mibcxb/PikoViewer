@@ -10,6 +10,7 @@ use russh::client::Config as SshConfig;
 use russh::keys::PrivateKeyWithHashAlg;
 use russh_sftp::client::SftpSession;
 use serde::{Deserialize, Serialize};
+use tokio::io::AsyncReadExt;
 use tokio::sync::Mutex as AsyncMutex;
 
 use crate::remote::{
@@ -243,6 +244,55 @@ fn default_known_hosts_path() -> PathBuf {
     crate::fs_scan::home_dir().join(".ssh").join("known_hosts")
 }
 
+fn wildcard_match(pattern: &str, text: &str) -> bool {
+    let p: Vec<char> = pattern.to_lowercase().chars().collect();
+    let t: Vec<char> = text.to_lowercase().chars().collect();
+    let (mut pi, mut ti, mut star, mut star_ti) = (0usize, 0usize, None, 0usize);
+    while ti < t.len() {
+        if pi < p.len() && (p[pi] == '?' || p[pi] == t[ti]) {
+            pi += 1;
+            ti += 1;
+        } else if pi < p.len() && p[pi] == '*' {
+            star = Some(pi);
+            star_ti = ti;
+            pi += 1;
+        } else if let Some(s) = star {
+            pi = s + 1;
+            star_ti += 1;
+            ti = star_ti;
+        } else {
+            return false;
+        }
+    }
+    while pi < p.len() && p[pi] == '*' {
+        pi += 1;
+    }
+    pi == p.len()
+}
+
+fn host_field_matches(host_field: &str, target: &str) -> bool {
+    let mut matched = false;
+    for pattern in host_field.split(',').filter(|p| !p.is_empty()) {
+        if let Some(negated) = pattern.strip_prefix('!') {
+            if wildcard_match(negated, target) {
+                return false;
+            }
+        } else if wildcard_match(pattern, target) {
+            matched = true;
+        }
+    }
+    matched
+}
+
+fn host_pattern_may_match(pattern: &str, target: &str) -> bool {
+    pattern.split(',').filter(|p| !p.is_empty()).any(|p| {
+        p.starts_with("|1|")
+            || p.strip_prefix('!')
+                .map(|negated| wildcard_match(negated, target))
+                .unwrap_or_else(|| wildcard_match(p, target))
+    })
+}
+
 fn verify_host_key(
     host: &str,
     port: u16,
@@ -278,18 +328,19 @@ fn verify_host_key(
             }
             let key_type = tokens.next();
             let key_b64 = tokens.next();
-            let mut literal_match = false;
-            let mut hashed = false;
-            for pattern in host_field.split(',').filter(|p| !p.is_empty()) {
-                if pattern.starts_with("|1|") {
-                    hashed = true;
-                } else if pattern.eq_ignore_ascii_case(&target) {
-                    literal_match = true;
-                }
-            }
+            let hashed = host_field
+                .split(',')
+                .any(|pattern| pattern.starts_with("|1|"));
             has_hashed |= hashed;
+            if hashed && raw_line.contains('\t') {
+                return Err(verify_error(&format!(
+                    "known_hosts line {} uses unsupported tab-separated hashed entry",
+                    index + 1
+                )));
+            }
+            let literal_match = host_field_matches(host_field, &target);
             if key_b64.is_none() {
-                if literal_match || hashed || host_field.contains(['*', '?']) {
+                if literal_match || hashed || host_pattern_may_match(host_field, &target) {
                     return Err(verify_error(&format!(
                         "known_hosts line {} is malformed",
                         index + 1
@@ -794,6 +845,16 @@ pub(crate) fn join(parent: &Path, name: &str) -> PathBuf {
     }
 }
 
+async fn read_limited(sftp: &SftpSession, remote: &str, max: u64) -> Option<Vec<u8>> {
+    let file = sftp.open(remote).await.ok()?;
+    let mut out = Vec::new();
+    file.take(max.saturating_add(1))
+        .read_to_end(&mut out)
+        .await
+        .ok()?;
+    (out.len() as u64 <= max).then_some(out)
+}
+
 pub(crate) fn read_file(path: &Path) -> Option<Arc<Vec<u8>>> {
     let meta = metadata(path)?;
     if meta.is_dir || meta.len > MAX_REMOTE_READ_BYTES {
@@ -802,12 +863,10 @@ pub(crate) fn read_file(path: &Path) -> Option<Arc<Vec<u8>>> {
     manager().caches.cached_or_load_bytes(path, &meta, || {
         let (sp, session) = session_for_path(path)?;
         let remote = sp.path.clone();
-        let data = remote_runtime()
-            .block_on(async {
-                let guard = session.inner.lock().await;
-                guard.sftp.read(remote.as_str()).await
-            })
-            .ok()?;
+        let data = remote_runtime().block_on(async {
+            let guard = session.inner.lock().await;
+            read_limited(&guard.sftp, remote.as_str(), MAX_REMOTE_READ_BYTES).await
+        })?;
         Some(Arc::new(data))
     })
 }
@@ -1070,6 +1129,35 @@ mod tests {
             connect_error("connection refused", &empty),
             friendly_error("connection refused")
         );
+    }
+
+    #[test]
+    fn sftp_host_key_supports_wildcard_host_patterns() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("known_hosts");
+        let original = format!("*.example.com ssh-ed25519 {TEST_ED25519_A}\n");
+        std::fs::write(&path, &original).unwrap();
+
+        assert_eq!(
+            verify_host_key("nas.example.com", 22, &test_key(TEST_ED25519_A), &path).unwrap(),
+            HostKeyStatus::Matched
+        );
+        let err =
+            verify_host_key("nas.example.com", 22, &test_key(TEST_ED25519_B), &path).unwrap_err();
+        assert!(err.contains("known_hosts"));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+    }
+
+    #[test]
+    fn sftp_host_key_fails_closed_on_tab_separated_hashed_record() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("known_hosts");
+        let original = format!("|1|c2FsdA==|aGFzaA==\tssh-ed25519\t{TEST_ED25519_A}\n");
+        std::fs::write(&path, &original).unwrap();
+
+        let err = verify_host_key("nas.local", 22, &test_key(TEST_ED25519_A), &path).unwrap_err();
+        assert!(err.contains("SFTP 主机密钥"), "unexpected error: {err}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
     }
 
     #[test]
