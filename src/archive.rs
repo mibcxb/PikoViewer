@@ -314,25 +314,39 @@ impl Store {
     }
 
     fn read_entry_bytes(&mut self, archive: &Path, entry: &str) -> Option<Vec<u8>> {
+        self.read_entry_bytes_capped(archive, entry, MAX_ENTRY_BYTES)
+    }
+
+    fn read_entry_bytes_capped(
+        &mut self,
+        archive: &Path,
+        entry: &str,
+        max: u64,
+    ) -> Option<Vec<u8>> {
         if let Some((_outer, nested_archive)) = split_archive(archive) {
             let bytes = self.read_archive_bytes(archive)?;
             let format_path = Path::new(&nested_archive);
             return match arc_format(format_path)? {
-                ArcFormat::Zip => read_zip_entry_from_bytes(bytes, entry),
-                ArcFormat::SevenZ => read_7z_file(&bytes, entry),
+                ArcFormat::Zip => read_zip_entry_from_bytes(bytes, entry, max),
+                ArcFormat::SevenZ => read_7z_file(&bytes, entry, max),
                 format @ (ArcFormat::Tar
                 | ArcFormat::TarGz
                 | ArcFormat::TarBz2
-                | ArcFormat::TarXz) => read_tar_bytes(format, bytes, entry),
+                | ArcFormat::TarXz) => read_tar_bytes(format, bytes, entry, max),
             };
         }
         match arc_format(archive)? {
             ArcFormat::Zip => self
-                .with_zip(archive, |z| read_zip_entry(z, entry))
+                .with_zip(archive, |z| read_zip_entry(z, entry, max))
                 .flatten(),
-            ArcFormat::SevenZ => self.read_7z_entry_cached(archive, entry),
+            ArcFormat::SevenZ if max >= MAX_7Z_ENTRY_CACHE as u64 => {
+                self.read_7z_entry_cached(archive, entry)
+            }
+            ArcFormat::SevenZ => self
+                .with_7z(archive, |r| read_7z_entry(r, entry, max))
+                .flatten(),
             format @ (ArcFormat::Tar | ArcFormat::TarGz | ArcFormat::TarBz2 | ArcFormat::TarXz) => {
-                read_tar_file(format, archive, entry)
+                read_tar_file(format, archive, entry, max)
             }
         }
     }
@@ -355,7 +369,7 @@ impl Store {
                 if meta.len() > MAX_NESTED_BYTES {
                     return None;
                 }
-                let bytes = self.read_entry_bytes(&outer, &inner)?;
+                let bytes = self.read_entry_bytes_capped(&outer, &inner, MAX_NESTED_BYTES)?;
                 (bytes.len() as u64 <= MAX_NESTED_BYTES).then_some(bytes)
             }
         } else {
@@ -373,7 +387,7 @@ impl Store {
             return Some(c.data.clone());
         }
         let data = self
-            .with_7z(archive, |r| read_7z_entry(r, entry))
+            .with_7z(archive, |r| read_7z_entry(r, entry, MAX_ENTRY_BYTES))
             .flatten()?;
         if data.len() <= MAX_7Z_ENTRY_CACHE {
             self.last_7z = Some(Cached7zEntry {
@@ -543,7 +557,7 @@ fn collect_tar_entries<R: Read>(reader: R, prefix: &str) -> Option<ZipEntries> {
     ))
 }
 
-fn read_tar_entry_from_reader<R: Read>(reader: R, entry: &str) -> Option<Vec<u8>> {
+fn read_tar_entry_from_reader<R: Read>(reader: R, entry: &str, max: u64) -> Option<Vec<u8>> {
     let want = normalize_tar_name(entry.as_bytes())?;
     let mut archive = tar::Archive::new(reader);
     for entry in archive.entries().ok()? {
@@ -555,7 +569,7 @@ fn read_tar_entry_from_reader<R: Read>(reader: R, entry: &str) -> Option<Vec<u8>
             continue;
         };
         if name == want {
-            return read_capped(&mut entry, MAX_ENTRY_BYTES);
+            return read_capped(&mut entry, max);
         }
     }
     None
@@ -572,15 +586,15 @@ fn list_tar_bytes(format: ArcFormat, bytes: Vec<u8>, prefix: &str) -> Option<Zip
     collect_tar_entries(reader, prefix)
 }
 
-fn read_tar_file(format: ArcFormat, path: &Path, entry: &str) -> Option<Vec<u8>> {
+fn read_tar_file(format: ArcFormat, path: &Path, entry: &str, max: u64) -> Option<Vec<u8>> {
     let file = File::open(io_path(path)).ok()?;
     let reader = tar_reader_file(format, file)?;
-    read_tar_entry_from_reader(reader, entry)
+    read_tar_entry_from_reader(reader, entry, max)
 }
 
-fn read_tar_bytes(format: ArcFormat, bytes: Vec<u8>, entry: &str) -> Option<Vec<u8>> {
+fn read_tar_bytes(format: ArcFormat, bytes: Vec<u8>, entry: &str, max: u64) -> Option<Vec<u8>> {
     let reader = tar_reader_bytes(format, bytes)?;
-    read_tar_entry_from_reader(reader, entry)
+    read_tar_entry_from_reader(reader, entry, max)
 }
 
 fn has_cjk(s: &str) -> bool {
@@ -774,32 +788,36 @@ fn find_zip_index<R: Read + Seek>(z: &mut zip::ZipArchive<R>, entry: &str) -> Op
     None
 }
 
-fn read_zip_entry(z: &mut zip::ZipArchive<File>, entry: &str) -> Option<Vec<u8>> {
+fn read_zip_entry(z: &mut zip::ZipArchive<File>, entry: &str, max: u64) -> Option<Vec<u8>> {
     let idx = find_zip_index(z, entry)?;
     let mut f = z.by_index(idx).ok()?;
-    if f.size() > MAX_ENTRY_BYTES {
+    if f.size() > max {
         return None;
     }
-    read_capped(&mut f, MAX_ENTRY_BYTES)
+    read_capped(&mut f, max)
 }
 
-fn read_zip_entry_from_bytes(bytes: Vec<u8>, entry: &str) -> Option<Vec<u8>> {
+fn read_zip_entry_from_bytes(bytes: Vec<u8>, entry: &str, max: u64) -> Option<Vec<u8>> {
     let mut z = zip::ZipArchive::new(Cursor::new(bytes)).ok()?;
     let idx = find_zip_index(&mut z, entry)?;
     let mut f = z.by_index(idx).ok()?;
-    if f.size() > MAX_ENTRY_BYTES {
+    if f.size() > max {
         return None;
     }
-    read_capped(&mut f, MAX_ENTRY_BYTES)
+    read_capped(&mut f, max)
 }
 
-fn read_7z_entry(reader: &mut sevenz_rust::SevenZReader<File>, entry: &str) -> Option<Vec<u8>> {
+fn read_7z_entry(
+    reader: &mut sevenz_rust::SevenZReader<File>,
+    entry: &str,
+    max: u64,
+) -> Option<Vec<u8>> {
     let mut out: Option<Vec<u8>> = None;
     let mut rejected = false;
     reader
         .for_each_entries(|e, rd| {
             if e.name == entry && !e.is_directory {
-                match read_capped(rd, MAX_ENTRY_BYTES) {
+                match read_capped(rd, max) {
                     Some(v) => out = Some(v),
                     None => rejected = true,
                 }
@@ -812,7 +830,7 @@ fn read_7z_entry(reader: &mut sevenz_rust::SevenZReader<File>, entry: &str) -> O
     if rejected { None } else { out }
 }
 
-fn read_7z_file(bytes: &[u8], entry: &str) -> Option<Vec<u8>> {
+fn read_7z_file(bytes: &[u8], entry: &str, max: u64) -> Option<Vec<u8>> {
     use sevenz_rust::{Password, SevenZReader};
     let mut r =
         SevenZReader::new(Cursor::new(bytes), bytes.len() as u64, Password::empty()).ok()?;
@@ -820,7 +838,7 @@ fn read_7z_file(bytes: &[u8], entry: &str) -> Option<Vec<u8>> {
     let mut rejected = false;
     r.for_each_entries(|e, rd| {
         if e.name == entry && !e.is_directory {
-            match read_capped(rd, MAX_ENTRY_BYTES) {
+            match read_capped(rd, max) {
                 Some(v) => out = Some(v),
                 None => rejected = true,
             }
@@ -1231,6 +1249,30 @@ mod tests {
         assert!(read_file_capped(&path, 10).is_none());
         fs::write(&path, vec![1u8; 10]).unwrap();
         assert_eq!(read_file_capped(&path, 10).unwrap().len(), 10);
+    }
+
+    #[test]
+    fn archive_entry_read_respects_custom_limit() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("limit.zip");
+        {
+            let file = File::create(&path).unwrap();
+            let mut zw = zip::ZipWriter::new(file);
+            let opts = zip::write::SimpleFileOptions::default();
+            zw.start_file("a.bin", opts).unwrap();
+            zw.write_all(&[1u8; 11]).unwrap();
+            zw.finish().unwrap();
+        }
+        let mut store = Store::default();
+        assert!(store.read_entry_bytes_capped(&path, "a.bin", 10).is_none());
+        assert_eq!(
+            store
+                .read_entry_bytes_capped(&path, "a.bin", 11)
+                .unwrap()
+                .len(),
+            11
+        );
     }
 
     #[test]
