@@ -1,8 +1,8 @@
 # 微图 PikoViewer 软件规格说明书
 
-> 版本:0.9.0  
-> 文档状态:改版完成，待验收  
-> 最后更新:2026-12-16
+> 版本:1.0.0  
+> 文档状态:1.0.0 正式版  
+> 最后更新:2026-12-21
 
 ---
 
@@ -13,19 +13,19 @@ PikoViewer（微图）是一个基于 **Rust + egui/eframe** 开发的极简跨�
 - **技术栈**:Rust(edition 2024)、egui/eframe 0.38(glow 渲染)、image 0.25(图像编解码)、rusqlite(SQLite 缩略图缓存)、zip / sevenz-rust / tar / 纯 Rust flate2 / bzip2 / lzma-rust2(压缩包)、resvg(SVG/图标栅格化)、kamadak-exif(EXIF)、encoding_rs(旧式 ZIP 文件名)、cpal(音频输出)、smb2(纯 Rust SMB2/3 客户端)、tokio(SMB 运行时)、FFmpeg CLI(视频/音频解码)。
 - **跨平台**:Windows / macOS / Linux 均可编译运行;无 JVM 等运行时依赖,单可执行文件分发。
 
-### 1.1 当前工程状态（M0–M4 + P0/P1，2026-12-16）
+### 1.1 当前工程状态（M0–M4 + P0/P1 + 1.0，2026-12-21）
 
-- 模块：`paths` / `model` / `fs_scan` / `archive` / `decode` / `thumbnail` / `media` / `tile` / `smb` / `secrets` / `ui` / `config` / `platform` / `i18n`；UI 按 `ui/viewer.rs`、`ui/browse.rs`、`ui/tree.rs`、`ui/settings.rs` 拆分，`main.rs` 负责生命周期与 worker 调度。
-- 测试：90 个单元测试覆盖虚拟路径（含 `!/` 名称与嵌套归档）、SMB 虚拟路径与连接配置/密码序列化、嵌套 zip、压缩包内 GIF、ZIP 文件名编码（UTF-8/GBK/CP437）、tar / tar.gz / tar.bz2 / tar.xz 读取与嵌套归档、归档读写大小上限、缩略图 DPI 分档与 SQLite 淘汰、隐藏文件与排序、面包屑（含窄窗口省略策略）、EXIF/SVG/TIFF 元数据、tile 几何、ffprobe JSON、PCM 解码、设置往返与原子保存（含 SMB 连接与语言字段）、语言包解析/回退/加载及字面量 key 同步检查、系统语言解析与便携数据目录。
-- 后台：异步目录扫描（有界线程池）、多 worker ArchiveService（各自句柄缓存，读取有大小上限）、4 缩略图 worker + 预览 worker + 视频/音频 worker + 大图 tile worker、SMB 连接/元数据后台线程；worker panic 仍返回失败结果，缩略图/预览有负缓存。
+- 模块：`paths` / `model` / `fs_scan` / `archive` / `decode` / `thumbnail` / `media` / `tile` / `remote` / `smb` / `webdav` / `sftp` / `secrets` / `ui` / `config` / `platform` / `i18n`；UI 按 `ui/viewer.rs`、`ui/browse.rs`、`ui/tree.rs`、`ui/settings.rs` 拆分，`main.rs` 负责生命周期与 worker 调度。
+- 测试：Windows 128 / macOS/Linux 125 个单元测试覆盖虚拟路径（含 `!/` 名称与嵌套归档）、远程路径与连接配置/密码序列化、SFTP known_hosts/TOFU 与 WebDAV mock 往返、嵌套 zip、压缩包内 GIF、ZIP 文件名编码（UTF-8/GBK/CP437）、tar / tar.gz / tar.bz2 / tar.xz 读取与嵌套归档、归档读写大小上限、缩略图 DPI 分档与 SQLite 淘汰、隐藏文件与排序、面包屑（含窄窗口省略策略）、EXIF/SVG/TIFF 元数据、tile 几何、ffprobe JSON、PCM 解码、设置往返与原子保存（含远程连接与语言字段）、语言包解析/回退/加载及字面量 key 同步检查、系统语言解析与便携数据目录。
+- 后台：异步目录扫描（有界线程池）、多 worker ArchiveService（各自句柄缓存，读取有大小上限）、4 缩略图 worker + 预览 worker + 视频/音频 worker + 大图 tile worker、远程连接/元数据后台线程；worker panic 仍返回失败结果，缩略图/预览有负缓存。
 - 查看器：EXIF 方向、光标锚点缩放、拖拽平移、双击 Fit/1:1、旋转/翻转（含 GIF/视频画布与分块大图）、全屏、深色画布、顶部固定胶片条、底部固定工具栏、幻灯片、信息/EXIF 面板；大图按需分块加载。
 - 界面与多语言：内置简体中文 / English，启动跟随系统语言，设置页可即时切换；支持 `<数据目录>/lang/*.json` 自定义语言包（schema 与 winapp-updater 一致，缺失条目回退 base/en/中文源串）；便携模式（可执行文件旁放置 `portable.flag`）将配置/缓存/语言包保存到 `data/` 下，无需安装。
 - 浏览与文件操作：界面语言可切换、单行工具栏、浅色/深色/跟随系统主题、快速访问 + 异步目录树 + 树下 4:3 预览、去卡片化网格、多选、右键菜单、删除到回收站、重命名、异步复制图片/路径、定位、设为桌面背景尝试、拖入文件/文件夹、递归搜索防抖与取消、目录 mtime 监听、设置持久化（Windows `%APPDATA%/PikoViewer`、macOS `Application Support`、Linux XDG，便携模式为 exe 旁 `data/`，2 秒去抖保存）。
 - 视频/音频：FFmpeg 视频帧 + cpal PCM 音频输出、暂停/Seek/静音/音量、音频时钟驱动视频节奏；大图 tiling（概览 + 1024px 瓦片 LRU）。
-- 远程连接（`remote` 统一抽象 + `smb` / `webdav` / `sftp`）：设置页“网络连接（SMB / WebDAV / SFTP）”区域，协议选择后可添加多个路径（SMB：主机/共享/子目录；WebDAV：HTTP(S) URL/子目录/可选认证/自签名证书放行；SFTP：主机/端口/目录/用户名/密码或私钥文件），后台连接不阻塞 UI，已连接/已保存路径管理（连接、断开、删除；密码经 `secrets`/`keyring` 存入系统凭据库，settings.json 仅保存 `password_saved` 标记，旧明文密码启动时自动迁移，删除路径同步删除密码）；所有协议共用目录树、扫描、缩略图、预览、查看器、GIF/视频缓存与远程读取管线；远程暂不支持直接浏览压缩包、递归搜索与自动监听，远程视频先下载到缓存再播放；SFTP 当前尚未校验 known_hosts。除凭据）；每条路径作为独立目录树根节点与“此电脑”并列显示，未连接根节点点击触发自动连接并导航，目录懒加载；远程图片支持缩略图、预览、全图/分块查看、GIF、信息/EXIF、复制图片/路径；远程视频按需下载到缓存目录后播放；元数据与文件字节有内存缓存和并发下载去重。
+- 远程连接（`remote` 统一抽象 + `smb` / `webdav` / `sftp`）：设置页“网络连接（SMB / WebDAV / SFTP）”区域，协议选择后可添加多个路径（SMB：主机/共享/子目录；WebDAV：HTTP(S) URL/子目录/可选认证/自签名证书放行；SFTP：主机/端口/目录/用户名/密码或私钥文件），后台连接不阻塞 UI，已连接/已保存路径管理（连接、断开、删除；密码经 `secrets`/`keyring` 存入系统凭据库，settings.json 仅保存 `password_saved` 标记，旧明文密码启动时自动迁移，删除路径同步删除密码）；所有协议共用目录树、扫描、缩略图、预览、查看器、GIF/视频缓存与远程读取管线；远程暂不支持直接浏览压缩包、递归搜索与自动监听，远程视频先下载到缓存再播放；SFTP 使用 `~/.ssh/known_hosts` 校验主机密钥（首次连接按 TOFU 自动记录，已有记录不匹配时拒绝连接）。每条路径作为独立目录树根节点与“此电脑”并列显示，未连接根节点点击触发自动连接并导航，目录懒加载；远程图片支持缩略图、预览、全图/分块查看、GIF、信息/EXIF、复制图片/路径；远程视频按需下载到缓存目录后播放；元数据与文件字节有内存缓存和并发下载去重。
 - 格式：JPG/PNG/APNG(首帧)/GIF/BMP/WebP(含动图提示)/TIFF(多页提示)/ICO/SVG/zip/7z/tar/tar.gz/tar.bz2/tar.xz/嵌套压缩包/FFmpeg 视频；压缩包内 GIF 可播放，包内视频暂不支持。
-- 跨平台：代码与依赖（含纯 Rust smb2 与纯 Rust tar 家族解码）已按 Windows/macOS/Linux 整理；Windows、macOS（Apple Silicon）与 Ubuntu 24.04 x86_64 均已实机验证（fmt/clippy/测试/release 构建/截图冒烟；Linux 在 Xvfb + 软件 OpenGL 下完成），真实桌面剪贴板/壁纸/输入法与 SMB NAS 仍待手动验证（见 `docs/CROSS_PLATFORM.md`）。
-- 已知限制：Windows 长路径已统一清理；归档虚拟路径仍以 `PathBuf` 为载体，但内部使用 NUL 分隔符（展示为 `archive!/inner`），不会与真实文件名或包内条目中的 `!/` 混淆；压缩 tar 不支持随机访问，列目录/读取需从头流式扫描；SMB 暂不支持直接浏览远程压缩包，远程目录暂不支持递归搜索与 mtime 自动监听，远程视频需完整下载到缓存后播放；内置界面翻译仅简体中文/English，其他语言需自定义语言包，RTL 排版支持不完整；HEIC/AVIF/RAW、包内视频、音频不可用设备提示、T22 拖出/文件关联/安装包仍待做。
+- 跨平台：代码与依赖（含纯 Rust smb2 与纯 Rust tar 家族解码）已按 Windows/macOS/Linux 整理；Windows、macOS（Apple Silicon）与 Ubuntu 24.04 x86_64 均已实机验证（fmt/clippy/测试/release 构建/截图冒烟；Linux 在 Xvfb + 软件 OpenGL 下完成），真实桌面剪贴板/壁纸/输入法与真实远程服务仍待手动验证（见 `docs/CROSS_PLATFORM.md`）。
+- 已知限制：Windows 长路径已统一清理；归档虚拟路径仍以 `PathBuf` 为载体，但内部使用 NUL 分隔符（展示为 `archive!/inner`），不会与真实文件名或包内条目中的 `!/` 混淆；压缩 tar 不支持随机访问，列目录/读取需从头流式扫描；SMB/WebDAV/SFTP 暂不支持直接浏览远程压缩包，远程目录暂不支持递归搜索与 mtime 自动监听，远程视频需完整下载到缓存后播放；内置界面翻译仅简体中文/English，其他语言需自定义语言包，RTL 排版支持不完整；HEIC/AVIF/RAW、包内视频、音频不可用设备提示、T22 拖出/文件关联/安装包仍待做。
 
 ---
 
@@ -258,7 +258,7 @@ cargo run --release -- <目录>  # 发布运行指定目录
 2. 压缩包内不支持视频与加密包；压缩包内 GIF 已支持。
 3. 大压缩包(数 GB)列目录需读中央目录,内存占用较高；压缩 tar 不支持随机访问，需从头流式解压扫描。
 4. 目录树支持本地文件系统与已连接的 SMB 共享;压缩包内用网格中的目录项导航。
-5. SMB 已保存连接的密码存入系统凭据库（Windows 凭据管理器 / macOS 钥匙串 / Linux Secret Service）；Linux 无 Secret Service 时无法保存密码；远程压缩包、远程递归搜索/自动监听暂不支持，远程视频需下载到缓存目录后播放。
+5. 远程连接（SMB/WebDAV/SFTP）已保存连接的密码存入系统凭据库（Windows 凭据管理器 / macOS 钥匙串 / Linux Secret Service）；Linux 无 Secret Service 时无法保存密码；远程压缩包、远程递归搜索/自动监听暂不支持，远程视频需下载到缓存目录后播放。
 6. Windows 上需注意系统"应用控制策略"(Device Guard)可能拦截新编译的未签名可执行文件。
 
 ---
@@ -286,3 +286,4 @@ cargo run --release -- <目录>  # 发布运行指定目录
 | 0.2.0-dev | 2026-12-14 | M0 工程基线:模块拆分、单测、egui 0.29 → 0.38(glow)、resvg 图标、设计 token |
 | 0.3.0-dev | 2026-12-14 | M1–M4:异步扫描与归档服务、EXIF/大图保护、查看器交互与胶片条、文件操作、递归搜索、中文界面与布局重做 |
 | 0.9.0 | 2026-12-16 | 更名为微图 PikoViewer、SMB/Samba 多路径浏览与管理、独立设置页、多语言（zh-CN/en + 自定义语言包）、便携模式、新品牌 logo、中英文 README 与 Apache-2.0/三方许可合规 |
+| 1.0.0 | 2026-12-21 | 正式版：统一远程连接（SMB/WebDAV/SFTP）与 SFTP known_hosts/TOFU 校验、跨平台 6 包发布工作流、文档与质量门收口 |

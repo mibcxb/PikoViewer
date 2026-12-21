@@ -39,9 +39,11 @@ python scripts/smoke_screenshots.py --exe target/release/PikoViewer.exe
 - tar.gz 归档浏览截图；
 - 900×650 窄窗口归档浏览截图（响应式工具栏与面包屑）；
 - 空目录空状态截图；
-- 设置页 SMB 区域截图。
+- 设置页网络连接区域截图。
 
 每个场景断言进程退出成功、PNG 文件存在、PNG 签名合法、尺寸至少 640×480、文件大小非空。可通过 `--out-dir DIR` 保留截图。
+
+发布前检查清单见 [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md)。
 
 ## 依赖卫生
 

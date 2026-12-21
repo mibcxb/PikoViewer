@@ -31,7 +31,7 @@
 - **便携模式**：在可执行文件同目录放置 `portable.flag` 后，配置、缩略图/远程缓存与语言包统一保存到该目录下的 `data/`（缓存位于 `data/cache/`），不写注册表；三大平台行为一致。
 - **多语言**：内置简体中文与 English；自定义语言包放在 `<数据目录>/lang/*.json`（便携模式对应 `<exe>/data/lang/`）。egui 对 RTL 文本支持有限。
 - **SMB/Samba**：使用纯 Rust `smb2` + `tokio`，无系统 SMB 库/FFI 依赖，三平台一致；支持多条共享/子目录路径，每条作为目录树根节点；需要目标主机 TCP 445（或主机字段显式指定端口）可达。SMB 远程视频播放需系统 FFmpeg，并将视频下载到应用缓存目录（Windows `%LOCALAPPDATA%` 不在使用，统一为 `%APPDATA%\PikoViewer` 缓存；macOS `~/Library/Caches/PikoViewer`；Linux `$XDG_CACHE_HOME/PikoViewer`）。已保存 SMB 密码通过 `keyring` 存入系统凭据库（Windows Credential Manager / macOS Keychain / Linux Secret Service），`settings.json` 不保存明文密码；Linux 无 Secret Service 守护进程时保存密码会失败并给出提示。
-- **WebDAV / SFTP**：通过 `src/remote.rs` 统一接入目录树、扫描、缩略图、预览、查看器与视频缓存管线。WebDAV 使用 `reqwest`（rustls）与 `roxmltree` 解析 PROPFIND，支持 HTTP/HTTPS、Basic 认证、可选自签名证书放行；SFTP 使用纯 Rust `russh` + `russh-sftp`，支持密码或私钥文件。连接与密码存储与 SMB 共用设置页“网络连接”区域；SFTP 当前首次连接直接接受主机密钥，尚未校验 known_hosts。
+- **WebDAV / SFTP**：通过 `src/remote.rs` 统一接入目录树、扫描、缩略图、预览、查看器与视频缓存管线。WebDAV 使用 `reqwest`（rustls）与 `roxmltree` 解析 PROPFIND，支持 HTTP/HTTPS、Basic 认证、可选自签名证书放行；SFTP 使用纯 Rust `russh` + `russh-sftp`，支持密码或私钥文件。连接与密码存储与 SMB 共用设置页“网络连接”区域；SFTP 使用当前用户 `~/.ssh/known_hosts` 校验主机密钥：首次连接按 TOFU 自动记录，已有记录与服务器密钥不一致（包括算法不同）时拒绝连接，known_hosts 读写失败时同样 fail closed。
 
 ## 3. 各平台编译说明
 
@@ -228,7 +228,7 @@ python3 scripts/smoke_screenshots.py --exe target/release/PikoViewer
 # python scripts\smoke_screenshots.py --exe target\release\PikoViewer.exe
 ```
 
-- 测试数量随平台条件编译略有差异：Windows 为 **88 passed**，macOS / Linux 为 **85 passed**（3 个 Windows 专属路径/长路径测试不在 Unix 上运行）。
+- 测试数量随平台条件编译略有差异：Windows 为 **128 passed**，macOS / Linux 为 **125 passed**（3 个 Windows 专属路径/长路径测试不在 Unix 上运行）。
 - 当前 CI（`.github/workflows/ci.yml`）在 Windows / macOS / Ubuntu 上执行 fmt、clippy、test、release build；Linux job 额外生成 LLVM `lcov.info` 覆盖率报告并上传 artifact。发布工作流已手动触发验证，5 个构建 job 与 release 汇总 job 全部成功。
 - `scripts/generate_third_party_notices.py` 可在依赖变化后重新生成三方声明；`scripts/smoke_screenshots.py` 可生成临时图片和 `.tar.gz` 归档并校验四张 PNG 截图。
 - 各平台真实桌面环境下的剪贴板、壁纸、输入法、系统凭据库弹窗以及真实 SMB/WebDAV/SFTP 连接仍需在对应环境手动验证；CI 不覆盖这些 GUI/网络交互。
