@@ -45,6 +45,9 @@
 - External editors: add one or more "name + command + argument template" entries in Settings (placeholders `{path}`, `{name}`, `{dir}`; empty arguments pass the file path automatically); `E` in the viewer uses the first entry and the context menu can pick any configured editor for local files.
 - Image comparison: select 2–4 still images and press `P` or use the context/`…` menu for a 2-column grid of 900px previews with shared zoom/pan and failed-cell placeholders.
 - Magnifier and region zoom: hold the left mouse button when a still image fits the canvas for a ~2.5× source-pixel loupe; `Ctrl/Cmd+drag` zooms to the selected region.
+- Export and resize: use the viewer `Export` menu / `S` or the context menu `Save As…` / `Resize…` for JPEG (with quality) / PNG / BMP / TIFF, optional current rotation/flip, pixel-based aspect-preserving resize and resampling filters; exports keep pixels only (no metadata), never overwrite the source, and require a second confirmation to overwrite other targets.
+- Crop: enter crop mode from the viewer `X` shortcut or Export menu; free / 1:1 / 4:3 / 3:2 / 16:9 aspects, drag a region then `Crop and Save…` to open the export dialog; crop coordinates follow the current displayed orientation.
+- Contact sheet: use the context / `…` menu `Export Contact Sheet…` for one white-background JPEG/PNG sheet with configurable columns, thumbnail width, gap and optional filenames (bundled font).
 - Fixed top filmstrip and bottom toolbar, virtualized thumbnails, EXIF orientation handling, retry on decode failure.
 - Large images use overview texture + on-demand 1024px tiles with LRU caching.
 - Formats: JPG, PNG, APNG (first-frame hint), GIF, BMP, WebP (animated hint), TIFF (multi-page hint), ICO, SVG (resvg), plus FFmpeg video.
@@ -183,6 +186,8 @@ src/
   platform.rs    Trash, clipboard, wallpaper, default apps, external editors, virtual screen bounds
   file_ops.rs    Local new folder, paste planning and copy/move execution
   batch_rename.rs Batch rename template, validation and two-phase executor
+  export.rs      Export transforms/crop/resize/encode, safe writer and worker
+  contact_sheet.rs Contact sheet layout, font rendering and task execution
   fs_scan.rs     Async scanning, search, sorting
   media/         Media extension detection, GIF, FFmpeg video, cpal audio
   ui/            Fonts/theme/icons; viewer.rs, browse.rs, tree.rs, settings.rs
