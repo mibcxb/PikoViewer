@@ -273,7 +273,6 @@ pub(crate) fn default_export_destination(source: &Path, format: ExportFormat) ->
     parent.join(format!("{stem}_edited.{}", format.extension()))
 }
 
-#[allow(dead_code)]
 pub(crate) fn resolve_destination(
     base: &Path,
     input: &str,
@@ -397,7 +396,6 @@ pub(crate) fn execute_export(job: &ExportJob) -> Result<PathBuf, String> {
 
 pub(crate) enum ExportTask {
     Image(ExportJob),
-    #[allow(dead_code)]
     ContactSheet(crate::contact_sheet::ContactSheetJob),
 }
 

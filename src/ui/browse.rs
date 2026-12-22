@@ -292,6 +292,11 @@ impl ImageBrowser {
                     ui.close();
                     ctx.request_repaint();
                 }
+                if ui.button(crate::i18n::t("导出联系表…")).clicked() {
+                    let ctx = ui.ctx().clone();
+                    self.open_contact_sheet_dialog(&ctx);
+                    ui.close();
+                }
             }
             if crate::paths::is_local_file(f) && !self.settings.external_editors.is_empty() {
                 let editors = self.settings.external_editors.clone();
@@ -537,6 +542,7 @@ impl ImageBrowser {
     pub(crate) fn show_dialogs(&mut self, ctx: &egui::Context) {
         self.draw_batch_rename_dialog(ctx);
         self.draw_export_dialog(ctx);
+        self.draw_contact_sheet_dialog(ctx);
         if let Some((path, mut name)) = self.rename_target.clone() {
             let mut apply = false;
             let mut cancel = false;
@@ -1030,6 +1036,11 @@ impl ImageBrowser {
             if ui.button(crate::i18n::t("对比选中图片")).clicked() {
                 let ctx = ui.ctx().clone();
                 self.open_compare_from_selection(&ctx);
+                ui.close();
+            }
+            if ui.button(crate::i18n::t("导出联系表…")).clicked() {
+                let ctx = ui.ctx().clone();
+                self.open_contact_sheet_dialog(&ctx);
                 ui.close();
             }
         });

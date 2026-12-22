@@ -124,6 +124,7 @@ fn browser_shortcuts_blocked(
     about: bool,
     batch_rename: bool,
     export_dialog: bool,
+    contact_sheet: bool,
 ) -> bool {
     new_folder
         || pending_paste
@@ -133,6 +134,7 @@ fn browser_shortcuts_blocked(
         || about
         || batch_rename
         || export_dialog
+        || contact_sheet
 }
 
 struct Smoke {
@@ -201,6 +203,7 @@ struct ImageBrowser {
     compare_tx: XSender<ui::compare::CompareEvent>,
     compare_rx: XReceiver<ui::compare::CompareEvent>,
     export_dialog: Option<ui::export_dialog::ExportDialog>,
+    contact_sheet_dialog: Option<ui::contact_sheet::ContactSheetDialog>,
     export_running: bool,
     export_tx: XSender<export::ExportTask>,
     export_rx: XReceiver<export::ExportOutcome>,
@@ -412,6 +415,7 @@ impl ImageBrowser {
             compare_tx,
             compare_rx,
             export_dialog: None,
+            contact_sheet_dialog: None,
             export_running: false,
             export_tx: export_req_tx,
             export_rx: export_res_rx,
@@ -1150,7 +1154,8 @@ impl ImageBrowser {
                     }
                 }
                 (export::ExportKind::ContactSheet, Ok(())) => {
-                    self.toast = Some((crate::i18n::t("已导出"), Instant::now()));
+                    self.contact_sheet_dialog = None;
+                    self.toast = Some((crate::i18n::t("已导出联系表"), Instant::now()));
                     if out.dest.parent() == Some(self.current_dir.as_path()) {
                         self.refresh_dir();
                     }
@@ -1164,7 +1169,12 @@ impl ImageBrowser {
                     }
                 }
                 (export::ExportKind::ContactSheet, Err(e)) => {
-                    self.toast = Some((e, Instant::now()));
+                    if let Some(dialog) = self.contact_sheet_dialog.as_mut() {
+                        dialog.error = Some(e);
+                        dialog.confirm_overwrite = false;
+                    } else {
+                        self.toast = Some((e, Instant::now()));
+                    }
                 }
             }
             ctx.request_repaint();
@@ -1758,6 +1768,7 @@ impl ImageBrowser {
             self.show_about,
             self.batch_rename.is_some(),
             self.export_dialog.is_some(),
+            self.contact_sheet_dialog.is_some(),
         ) {
             return;
         }
@@ -2436,31 +2447,34 @@ mod tests {
     #[test]
     fn browser_shortcuts_blocked_while_dialogs_open() {
         assert!(browser_shortcuts_blocked(
-            true, false, false, false, false, false, false, false
+            true, false, false, false, false, false, false, false, false
         ));
         assert!(browser_shortcuts_blocked(
-            false, true, false, false, false, false, false, false
+            false, true, false, false, false, false, false, false, false
         ));
         assert!(browser_shortcuts_blocked(
-            false, false, true, false, false, false, false, false
+            false, false, true, false, false, false, false, false, false
         ));
         assert!(browser_shortcuts_blocked(
-            false, false, false, true, false, false, false, false
+            false, false, false, true, false, false, false, false, false
         ));
         assert!(browser_shortcuts_blocked(
-            false, false, false, false, true, false, false, false
+            false, false, false, false, true, false, false, false, false
         ));
         assert!(browser_shortcuts_blocked(
-            false, false, false, false, false, true, false, false
+            false, false, false, false, false, true, false, false, false
         ));
         assert!(browser_shortcuts_blocked(
-            false, false, false, false, false, false, true, false
+            false, false, false, false, false, false, true, false, false
         ));
         assert!(browser_shortcuts_blocked(
-            false, false, false, false, false, false, false, true
+            false, false, false, false, false, false, false, true, false
+        ));
+        assert!(browser_shortcuts_blocked(
+            false, false, false, false, false, false, false, false, true
         ));
         assert!(!browser_shortcuts_blocked(
-            false, false, false, false, false, false, false, false
+            false, false, false, false, false, false, false, false, false
         ));
     }
 }

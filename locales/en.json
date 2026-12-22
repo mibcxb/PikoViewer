@@ -442,5 +442,13 @@
     "联系表尺寸过大，请减少列数或缩略图宽度": "Contact sheet is too large; reduce columns or thumbnail width",
     "无法加载图片：{}": "Unable to load image: {}",
     "输出文件名不能与源图片相同": "Output file name must differ from all source images",
-    "没有可导出的图片": "No exportable images"
+    "没有可导出的图片": "No exportable images",
+    "导出联系表": "Export Contact Sheet",
+    "导出联系表…": "Export Contact Sheet…",
+    "将使用 {} 张图片": "Using {} image(s)",
+    "列数": "Columns",
+    "缩略图宽度": "Thumbnail width",
+    "间距": "Gap",
+    "显示文件名": "Show file names",
+    "已导出联系表": "Contact sheet exported"
 }

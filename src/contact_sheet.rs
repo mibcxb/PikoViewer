@@ -23,7 +23,6 @@ pub(crate) struct ContactSheetSpec {
     pub(crate) quality: u8,
 }
 
-#[allow(dead_code)]
 pub(crate) fn contact_sheet_spec_default() -> ContactSheetSpec {
     ContactSheetSpec {
         columns: 4,
@@ -111,7 +110,6 @@ pub(crate) fn fit_thumbnail(w: u32, h: u32, cell_w: u32, cell_h: u32) -> (u32, u
     )
 }
 
-#[allow(dead_code)]
 pub(crate) fn select_contact_sheet_base(
     current_dir: &Path,
     sources: &[PathBuf],
@@ -127,7 +125,6 @@ pub(crate) fn select_contact_sheet_base(
     Err(crate::i18n::t("仅支持本地文件夹"))
 }
 
-#[allow(dead_code)]
 pub(crate) fn contact_sheet_sources(
     files: &[PathBuf],
     selected: &HashSet<PathBuf>,
