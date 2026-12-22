@@ -461,5 +461,11 @@
     "无": "None",
     "裁剪区域：{} × {} px（{}, {}）": "Crop area: {} × {} px ({}, {})",
     "无法创建临时文件": "Unable to create temporary file",
-    "将调整为 {} × {}": "Will resize to {} × {}"
+    "将调整为 {} × {}": "Will resize to {} × {}",
+    "联系表列数必须在 1 到 10 之间": "Contact sheet columns must be between 1 and 10",
+    "缩略图宽度必须在 80 到 640 之间": "Thumbnail width must be between 80 and 640",
+    "联系表间距必须在 0 到 64 之间": "Contact sheet gap must be between 0 and 64",
+    "联系表仅支持 JPEG 或 PNG": "Contact sheet supports JPEG or PNG only",
+    "无法加载标题字体": "Unable to load caption font",
+    "基础目录：{}": "Base folder: {}"
 }

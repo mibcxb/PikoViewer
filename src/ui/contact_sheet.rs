@@ -167,6 +167,20 @@ impl ImageBrowser {
                         "将使用 {} 张图片",
                         &[&d.paths.len().to_string()],
                     ));
+                    ui.label(crate::i18n::tf(
+                        "基础目录：{}",
+                        &[&display_path(&d.base_dir)],
+                    ));
+                    egui::ScrollArea::vertical()
+                        .id_salt("contact_sheet_order")
+                        .max_height(120.0)
+                        .show(ui, |ui| {
+                            for (index, path) in d.paths.iter().enumerate() {
+                                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                                ui.label(format!("{}. {}", index + 1, name))
+                                    .on_hover_text(display_path(path));
+                            }
+                        });
                     ui.horizontal(|ui| {
                         ui.label(crate::i18n::t("列数"));
                         changed |= ui
@@ -214,7 +228,10 @@ impl ImageBrowser {
                     d.error = None;
                     d.confirm_overwrite = false;
                 }
-                if let Some(err) = &d.error {
+                let validation = d.build_job();
+                if let Err(err) = &validation {
+                    ui.label(RichText::new(err).color(pal().danger));
+                } else if let Some(err) = &d.error {
                     ui.label(RichText::new(err).color(pal().danger));
                 }
                 if running {
@@ -229,7 +246,10 @@ impl ImageBrowser {
                     } else {
                         crate::i18n::t("保存")
                     };
-                    if ui.add_enabled(!running, egui::Button::new(label)).clicked() {
+                    if ui
+                        .add_enabled(!running && validation.is_ok(), egui::Button::new(label))
+                        .clicked()
+                    {
                         match d.build_job() {
                             Err(e) => {
                                 d.error = Some(e);

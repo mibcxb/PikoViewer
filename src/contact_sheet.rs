@@ -60,21 +60,21 @@ pub(crate) fn contact_sheet_layout(
         return Err(crate::i18n::t("没有可导出的图片"));
     }
     if !(1..=10).contains(&spec.columns) {
-        return Err(crate::i18n::t("联系表尺寸过大，请减少列数或缩略图宽度"));
+        return Err(crate::i18n::t("联系表列数必须在 1 到 10 之间"));
     }
     if !(80..=640).contains(&spec.cell_width) {
-        return Err(crate::i18n::t("联系表尺寸过大，请减少列数或缩略图宽度"));
+        return Err(crate::i18n::t("缩略图宽度必须在 80 到 640 之间"));
     }
     if spec.gap > 64 {
-        return Err(crate::i18n::t("联系表尺寸过大，请减少列数或缩略图宽度"));
+        return Err(crate::i18n::t("联系表间距必须在 0 到 64 之间"));
     }
     if !matches!(spec.format, ExportFormat::Jpeg | ExportFormat::Png) {
-        return Err(crate::i18n::t("联系表尺寸过大，请减少列数或缩略图宽度"));
+        return Err(crate::i18n::t("联系表仅支持 JPEG 或 PNG"));
     }
     let cols = spec.columns;
     let rows = ((count as u64).div_ceil(cols as u64)) as u32;
     let cell_w = spec.cell_width;
-    let cell_h = ((cell_w as u64 * 2) / 3).max(1) as u32;
+    let cell_h = ((cell_w as u64 * 2 + 1) / 3).max(1) as u32;
     let caption_h = if spec.show_names { CAPTION_HEIGHT } else { 0 };
     let gap = spec.gap as u64;
     let width = 2 * gap + cols as u64 * cell_w as u64 + (cols as u64 - 1) * gap;
@@ -146,6 +146,17 @@ pub(crate) fn contact_sheet_sources(
 
 fn caption_font() -> Option<FontRef<'static>> {
     FontRef::try_from_slice(crate::ui::fonts::BUNDLED_UI_FONT).ok()
+}
+
+fn require_caption_font<'a>(
+    show_names: bool,
+    font: Option<FontRef<'a>>,
+) -> Result<Option<FontRef<'a>>, String> {
+    if show_names && font.is_none() {
+        Err(crate::i18n::t("无法加载标题字体"))
+    } else {
+        Ok(font)
+    }
 }
 
 fn text_width(font: &FontRef<'_>, text: &str, px: f32) -> f32 {
@@ -229,11 +240,14 @@ pub(crate) fn compose_contact_sheet(
 ) -> Result<RgbaImage, String> {
     let layout = contact_sheet_layout(paths.len(), spec)?;
     let mut canvas = RgbaImage::from_pixel(layout.width, layout.height, Rgba([255, 255, 255, 255]));
-    let font = if spec.show_names {
-        caption_font()
-    } else {
-        None
-    };
+    let font = require_caption_font(
+        spec.show_names,
+        if spec.show_names {
+            caption_font()
+        } else {
+            None
+        },
+    )?;
     let gap = spec.gap;
     for (index, path) in paths.iter().enumerate() {
         let img = crate::decode::load_local_image_limited(path)
@@ -292,7 +306,7 @@ fn path_key(path: &Path) -> String {
 
 pub(crate) fn execute_contact_sheet(job: &ContactSheetJob) -> Result<PathBuf, String> {
     if !matches!(job.spec.format, ExportFormat::Jpeg | ExportFormat::Png) {
-        return Err(crate::i18n::t("联系表尺寸过大，请减少列数或缩略图宽度"));
+        return Err(crate::i18n::t("联系表仅支持 JPEG 或 PNG"));
     }
     let dest_key = path_key(&job.dest);
     if job.paths.iter().any(|p| path_key(p) == dest_key) {
@@ -347,6 +361,153 @@ mod tests {
             ..spec
         };
         assert!(contact_sheet_layout(1000, &huge).is_err());
+    }
+
+    #[test]
+    fn contact_sheet_cell_height_rounds_to_nearest() {
+        let base = ContactSheetSpec {
+            columns: 4,
+            cell_width: 240,
+            gap: 16,
+            show_names: true,
+            format: ExportFormat::Jpeg,
+            quality: 90,
+        };
+        for (width, expected) in [(80, 53), (100, 67), (240, 160), (640, 427)] {
+            let spec = ContactSheetSpec {
+                cell_width: width,
+                ..base.clone()
+            };
+            assert_eq!(
+                contact_sheet_layout(1, &spec).unwrap().cell_h,
+                expected,
+                "width {width}"
+            );
+        }
+    }
+
+    #[test]
+    fn contact_sheet_validation_reports_specific_errors() {
+        let base = ContactSheetSpec {
+            columns: 4,
+            cell_width: 240,
+            gap: 16,
+            show_names: true,
+            format: ExportFormat::Jpeg,
+            quality: 90,
+        };
+        let col = ContactSheetSpec {
+            columns: 0,
+            ..base.clone()
+        };
+        assert!(contact_sheet_layout(1, &col).unwrap_err().contains("列数"));
+        let width = ContactSheetSpec {
+            cell_width: 79,
+            ..base.clone()
+        };
+        assert!(
+            contact_sheet_layout(1, &width)
+                .unwrap_err()
+                .contains("缩略图宽度")
+        );
+        let gap = ContactSheetSpec {
+            gap: 65,
+            ..base.clone()
+        };
+        assert!(contact_sheet_layout(1, &gap).unwrap_err().contains("间距"));
+        let format = ContactSheetSpec {
+            format: ExportFormat::Bmp,
+            ..base
+        };
+        assert!(
+            contact_sheet_layout(1, &format)
+                .unwrap_err()
+                .contains("JPEG")
+        );
+    }
+
+    #[test]
+    fn caption_font_required_only_when_names_requested() {
+        assert!(require_caption_font(true, None).is_err());
+        assert!(require_caption_font(false, None).unwrap().is_none());
+    }
+
+    #[test]
+    fn fit_caption_truncates_to_width() {
+        let font = caption_font().unwrap();
+        let text = "a_very_long_contact_sheet_file_name_that_must_be_truncated.png";
+        let out = fit_caption(&font, text, 80.0, 12.0);
+        assert_ne!(out, text);
+        assert!(out.ends_with('…'));
+        assert!(text_width(&font, &out, 12.0) <= 80.5);
+    }
+
+    #[test]
+    fn execute_contact_sheet_writes_source_untouched() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a.png");
+        let b = dir.path().join("b.png");
+        let img = image::RgbaImage::from_pixel(20, 10, image::Rgba([255, 0, 0, 255]));
+        image::DynamicImage::ImageRgba8(img.clone())
+            .save(&a)
+            .unwrap();
+        image::DynamicImage::ImageRgba8(img).save(&b).unwrap();
+        let a_bytes = std::fs::read(&a).unwrap();
+        let spec = ContactSheetSpec {
+            columns: 2,
+            cell_width: 80,
+            gap: 8,
+            show_names: false,
+            format: ExportFormat::Png,
+            quality: 90,
+        };
+        let dest = dir.path().join("sheet.png");
+        let job = ContactSheetJob {
+            paths: vec![a.clone(), b.clone()],
+            dest: dest.clone(),
+            spec: spec.clone(),
+        };
+        assert_eq!(execute_contact_sheet(&job).unwrap(), dest);
+        assert!(dest.exists());
+        assert_eq!(std::fs::read(&a).unwrap(), a_bytes);
+        let layout = contact_sheet_layout(2, &spec).unwrap();
+        let decoded = image::open(&dest).unwrap();
+        assert_eq!(decoded.width(), layout.width);
+        assert_eq!(decoded.height(), layout.height);
+
+        let conflict = ContactSheetJob {
+            dest: a.clone(),
+            ..job
+        };
+        assert!(execute_contact_sheet(&conflict).is_err());
+        assert_eq!(std::fs::read(&a).unwrap(), a_bytes);
+    }
+
+    #[test]
+    fn contact_sheet_worker_runs_task() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("a.png");
+        let img = image::RgbaImage::from_pixel(20, 10, image::Rgba([255, 0, 0, 255]));
+        image::DynamicImage::ImageRgba8(img).save(&src).unwrap();
+        let dest = dir.path().join("sheet.jpg");
+        let job = ContactSheetJob {
+            paths: vec![src],
+            dest: dest.clone(),
+            spec: contact_sheet_spec_default(),
+        };
+        let ctx = eframe::egui::Context::default();
+        let (req_tx, req_rx) = crossbeam_channel::unbounded();
+        let (res_tx, res_rx) = crossbeam_channel::unbounded();
+        crate::export::spawn_export_worker(req_rx, res_tx, ctx);
+        req_tx
+            .send(crate::export::ExportTask::ContactSheet(job))
+            .unwrap();
+        let out = res_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        assert!(out.result.is_ok(), "worker error: {:?}", out.result);
+        assert_eq!(out.dest, dest);
+        assert!(dest.exists());
     }
 
     #[test]
