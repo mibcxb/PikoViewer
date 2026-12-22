@@ -34,6 +34,7 @@
 - Grid size presets (S / M / L), multi-select (`Ctrl`/`Shift`/`Ctrl+A`), context menu, drag-and-drop, hidden/unsupported file counter with one-click reveal.
 - Favorites: star/unstar the current local folder from the toolbar `…` menu; the sidebar Favorites group navigates on click and supports right-click removal.
 - Local file management: New Folder (`Ctrl+Shift+N` or `…` menu); in-app copy/cut/paste (`Ctrl+C/X/V`, local files/folders only, paste into the current folder with Skip conflicts / Overwrite / Cancel on name clashes).
+- Batch rename: open from the context menu / `…` menu or press `F2` with multiple selected local files; template placeholders `{name}`, `{n}`, `{n:N}` keep the original extension, with live preview, cross-platform invalid/reserved-name validation, two-phase swap/cycle handling and rollback.
 - Light / dark / system theme; bundled Sarasa Gothic SC subset (OFL 1.1) for crisp CJK text and adjustable UI text size (85%–150%, default 110%); configuration and SQLite thumbnail cache follow platform conventions.
 
 ### Viewer
@@ -42,6 +43,8 @@
 - Info panel includes an RGB / luma histogram for static images; fullscreen can show a file info overlay (on by default, hidden while the info panel is open); slideshow supports random order and a fade-in transition.
 - Configurable wheel behavior: zoom (default) or turn pages (`Ctrl+wheel` still zooms); shortcuts include `Home/End`, `PgUp/PgDn`, `Alt+←/→` sibling folders, `A` actual pixels, `B` fit to window, `L` rotate counterclockwise, and `E` open with external editor.
 - External editors: add one or more "name + command + argument template" entries in Settings (placeholders `{path}`, `{name}`, `{dir}`; empty arguments pass the file path automatically); `E` in the viewer uses the first entry and the context menu can pick any configured editor for local files.
+- Image comparison: select 2–4 still images and press `P` or use the context/`…` menu for a 2-column grid of 900px previews with shared zoom/pan and failed-cell placeholders.
+- Magnifier and region zoom: hold the left mouse button when a still image fits the canvas for a ~2.5× source-pixel loupe; `Ctrl/Cmd+drag` zooms to the selected region.
 - Fixed top filmstrip and bottom toolbar, virtualized thumbnails, EXIF orientation handling, retry on decode failure.
 - Large images use overview texture + on-demand 1024px tiles with LRU caching.
 - Formats: JPG, PNG, APNG (first-frame hint), GIF, BMP, WebP (animated hint), TIFF (multi-page hint), ICO, SVG (resvg), plus FFmpeg video.
@@ -179,6 +182,7 @@ src/
   i18n.rs        Runtime localization, system locale detection, custom language packs
   platform.rs    Trash, clipboard, wallpaper, default apps, external editors, virtual screen bounds
   file_ops.rs    Local new folder, paste planning and copy/move execution
+  batch_rename.rs Batch rename template, validation and two-phase executor
   fs_scan.rs     Async scanning, search, sorting
   media/         Media extension detection, GIF, FFmpeg video, cpal audio
   ui/            Fonts/theme/icons; viewer.rs, browse.rs, tree.rs, settings.rs
