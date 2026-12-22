@@ -32,11 +32,16 @@
 - Local drive tree + quick access (Pictures / Desktop / Downloads / Home), lazy-loaded async directory tree, folder preview panel.
 - Async scanning, natural / descending / type / size / time sorting with folders first, debounced and cancellable recursive search.
 - Grid size presets (S / M / L), multi-select (`Ctrl`/`Shift`/`Ctrl+A`), context menu, drag-and-drop, hidden/unsupported file counter with one-click reveal.
+- Favorites: star/unstar the current local folder from the toolbar `…` menu; the sidebar Favorites group navigates on click and supports right-click removal.
+- Local file management: New Folder (`Ctrl+Shift+N` or `…` menu); in-app copy/cut/paste (`Ctrl+C/X/V`, local files/folders only, paste into the current folder with Skip conflicts / Overwrite / Cancel on name clashes).
 - Light / dark / system theme; bundled Sarasa Gothic SC subset (OFL 1.1) for crisp CJK text and adjustable UI text size (85%–150%, default 110%); configuration and SQLite thumbnail cache follow platform conventions.
 
 ### Viewer
 
-- Deep dark canvas with pointer-anchored zoom, drag panning, double-click Fit / 1:1, rotate (R), flip (H/V), fullscreen (F/F11), slideshow (Space) and info/EXIF overlay (I).
+- Deep dark canvas with pointer-anchored zoom, drag panning, double-click Fit / 1:1, rotate (R / L), flip (H/V), fullscreen (F/F11), slideshow (Space) and info/EXIF overlay (I).
+- Info panel includes an RGB / luma histogram for static images; fullscreen can show a file info overlay (on by default, hidden while the info panel is open); slideshow supports random order and a fade-in transition.
+- Configurable wheel behavior: zoom (default) or turn pages (`Ctrl+wheel` still zooms); shortcuts include `Home/End`, `PgUp/PgDn`, `Alt+←/→` sibling folders, `A` actual pixels, `B` fit to window, `L` rotate counterclockwise, and `E` open with external editor.
+- External editors: add one or more "name + command + argument template" entries in Settings (placeholders `{path}`, `{name}`, `{dir}`; empty arguments pass the file path automatically); `E` in the viewer uses the first entry and the context menu can pick any configured editor for local files.
 - Fixed top filmstrip and bottom toolbar, virtualized thumbnails, EXIF orientation handling, retry on decode failure.
 - Large images use overview texture + on-demand 1024px tiles with LRU caching.
 - Formats: JPG, PNG, APNG (first-frame hint), GIF, BMP, WebP (animated hint), TIFF (multi-page hint), ICO, SVG (resvg), plus FFmpeg video.
@@ -77,7 +82,7 @@ Missing entries fall back to `base` (default `en`), then to the Chinese source s
 
 ### Settings & Persistence
 
-- Dedicated settings page (not a modal): interface language, UI font (built-in Sarasa subset / system default / custom `.ttf` or `.otf` files from the data folder `fonts/`, applied immediately), UI text size (85%–150%, default 110%, applied immediately), theme, grid size, preview panel, unsupported files, default sort, recursive search, restore last folder, delete confirmation, filmstrip visibility, slideshow interval, video volume/mute, remote connections, cache clearing, config/cache path display, run mode (standard / portable) and language/font folder access.
+- Dedicated settings page (not a modal): interface language, UI font (built-in Sarasa subset / system default / custom `.ttf` or `.otf` files from the data folder `fonts/`, applied immediately), UI text size (85%–150%, default 110%, applied immediately), theme, grid size, preview panel, unsupported files, default sort, recursive search, restore last folder, delete confirmation, filmstrip visibility, fullscreen info overlay, wheel behavior, slideshow interval and random order, video volume/mute, external editors, remote connections, cache clearing, config/cache path display, run mode (standard / portable) and language/font folder access.
 - Custom fonts are read from `<config data dir>/fonts/` (standard mode: `%APPDATA%\PikoViewer\fonts\` on Windows etc.; portable mode: `<exe dir>/data/fonts/`). Missing or damaged custom fonts keep the saved selection, fall back to the built-in subset, and show a warning in Settings; missing glyphs fall back through built-in subset → system CJK fonts.
 - Settings are debounced-saved within 2 seconds of changes and on exit; window size/position are restored and clamped to the virtual desktop where supported.
 - Data directories: Windows `%APPDATA%\PikoViewer`; macOS `~/Library/Application Support/PikoViewer` and `~/Library/Caches/PikoViewer`; Linux `$XDG_CONFIG_HOME/PikoViewer` (default `~/.config`) and `$XDG_CACHE_HOME/PikoViewer` (default `~/.cache`). First launch migrates data from the old `rImageViewer` folder when present. In portable mode these are replaced by `<exe dir>/data` and `<exe dir>/data/cache`.
@@ -172,7 +177,8 @@ src/
   tile.rs        Large-image tile service (overview + 1024px LRU tiles)
   config.rs      Settings persistence (window, theme, video, remote saved paths, locale)
   i18n.rs        Runtime localization, system locale detection, custom language packs
-  platform.rs    Trash, clipboard, wallpaper, default apps, virtual screen bounds
+  platform.rs    Trash, clipboard, wallpaper, default apps, external editors, virtual screen bounds
+  file_ops.rs    Local new folder, paste planning and copy/move execution
   fs_scan.rs     Async scanning, search, sorting
   media/         Media extension detection, GIF, FFmpeg video, cpal audio
   ui/            Fonts/theme/icons; viewer.rs, browse.rs, tree.rs, settings.rs
@@ -190,6 +196,7 @@ scripts/         notice/font tools and download deployment script
 - Compressed tar archives (`.tar.gz`, `.tar.bz2`, `.tar.xz`) have no random access: listing or reading an entry scans from the beginning of the stream.
 - 7z solid blocks cache only the most recently decoded entry; other entries re-decode from the block start.
 - HEIC / AVIF / RAW are not supported yet.
+- Favorites, New Folder, in-app copy/cut/paste, external editors and sibling-folder jumps are local-only; the in-app file clipboard lives only for the current session and does not write to the OS file clipboard; the histogram is shown for static images only (large images use the overview approximation).
 - Remote archives/recursive search/auto-watching are not implemented for SMB/WebDAV/SFTP; remote video requires downloading to cache first. SFTP host keys use the current user's `~/.ssh/known_hosts` with TOFU on first connect; mismatched keys are rejected. On Linux without a Secret Service daemon (e.g. minimal window managers), saving remote passwords is unavailable.
 - Built-in UI translations cover Simplified Chinese and English; other languages require custom language packs, and right-to-left text is not fully supported. macOS arm64 and Linux x86_64 have been smoke-tested on real hardware (Linux headless via Xvfb); real desktop clipboard/wallpaper/IME and real remote-server behavior still need manual verification on each OS.
 - Windows may show SmartScreen warnings for newly built unsigned executables.
