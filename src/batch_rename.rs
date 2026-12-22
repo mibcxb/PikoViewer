@@ -482,6 +482,33 @@ mod tests {
         fs::remove_file(&d).unwrap();
         assert!(execute_batch_rename(&plan).is_err());
         assert!(c.exists());
+        assert_eq!(fs::read(&c).unwrap(), b"c");
+        let leftovers: Vec<String> = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+            .filter(|n| n.contains(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "leftover temp files: {leftovers:?}");
+    }
+
+    #[test]
+    fn plan_batch_rename_supports_cross_directory_and_checks_step() {
+        let dir = tempfile::tempdir().unwrap();
+        let sub = dir.path().join("sub");
+        fs::create_dir(&sub).unwrap();
+        let a = dir.path().join("a.txt");
+        let b = sub.join("b.txt");
+        fs::write(&a, b"a").unwrap();
+        fs::write(&b, b"b").unwrap();
+        let plan = plan_batch_rename(&[a.clone(), b.clone()], "{name}_{n}", 1, 1).unwrap();
+        assert_eq!(
+            plan.operations,
+            vec![
+                (a.clone(), dir.path().join("a_1.txt")),
+                (b, sub.join("b_2.txt"))
+            ]
+        );
+        assert!(plan_batch_rename(&[a], "{name}", 0, 0).is_err());
     }
 
     #[test]

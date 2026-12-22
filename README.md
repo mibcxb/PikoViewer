@@ -47,9 +47,9 @@
 - Magnifier and region zoom: hold the left mouse button when a still image fits the canvas for a ~2.5× source-pixel loupe; `Ctrl/Cmd+drag` zooms to the selected region.
 - Export and resize: use the viewer `Export` menu / `S` or the context menu `Save As…` / `Resize…` for JPEG (with quality) / PNG / BMP / TIFF, optional current rotation/flip, pixel-based aspect-preserving resize and resampling filters; exports keep pixels only (no metadata), never overwrite the source, and require a second confirmation to overwrite other targets.
 - Crop: enter crop mode from the viewer `X` shortcut or Export menu; free / 1:1 / 4:3 / 3:2 / 16:9 aspects, drag a region then `Crop and Save…` to open the export dialog; crop coordinates follow the current displayed orientation.
-- Contact sheet: use the context / `…` menu `Export Contact Sheet…` for one white-background JPEG/PNG sheet with configurable columns, thumbnail width, gap and optional filenames (bundled font).
+- Contact sheet: use the context / `…` menu `Export Contact Sheet…` for one white-background JPEG/PNG sheet with configurable columns, thumbnail width, gap and optional filenames (bundled font; rare glyphs missing from the subset may be skipped).
 - Fixed top filmstrip and bottom toolbar, virtualized thumbnails, EXIF orientation handling, retry on decode failure.
-- Large images use overview texture + on-demand 1024px tiles with LRU caching.
+- Large images use overview texture + on-demand 1024px tiles with LRU caching; the magnifier and region zoom sample the overview texture, so detail is limited to overview resolution.
 - Formats: JPG, PNG, APNG (first-frame hint), GIF, BMP, WebP (animated hint), TIFF (multi-page hint), ICO, SVG (resvg), plus FFmpeg video.
 - GIF animation plays on the same canvas with zoom/pan/rotate/flip.
 - Video: FFmpeg video frames + cpal PCM audio output, play/pause, seek, mute and volume (persisted); audio playback clock drives frame pacing and falls back to wall clock when unavailable.
