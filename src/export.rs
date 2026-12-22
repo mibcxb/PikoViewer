@@ -344,7 +344,7 @@ fn remove_existing(path: &Path) -> Result<(), String> {
     fs::remove_file(io_path(path)).map_err(|e| e.to_string())
 }
 
-pub(crate) fn write_export_file(dest: &Path, bytes: &[u8]) -> Result<(), String> {
+pub(crate) fn write_export_file(dest: &Path, bytes: &[u8]) -> Result<Option<String>, String> {
     let parent = dest
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -390,22 +390,22 @@ pub(crate) fn write_export_file(dest: &Path, bytes: &[u8]) -> Result<(), String>
             });
         }
         if let Err(e) = remove_existing(&backup) {
-            return Err(crate::i18n::tf(
+            return Ok(Some(crate::i18n::tf(
                 "导出已写入，但清理备份失败：{}",
                 &[&format!("{}: {}", display_path(&backup), e)],
-            ));
+            )));
         }
-        Ok(())
+        Ok(None)
     } else {
         if let Err(e) = fs::rename(io_path(&tmp), io_path(dest)) {
             let _ = fs::remove_file(io_path(&tmp));
             return Err(crate::i18n::tf("导出写入失败：{}", &[&e.to_string()]));
         }
-        Ok(())
+        Ok(None)
     }
 }
 
-pub(crate) fn execute_export(job: &ExportJob) -> Result<PathBuf, String> {
+pub(crate) fn execute_export(job: &ExportJob) -> Result<Option<String>, String> {
     if !is_exportable_source(&job.source) {
         return Err(crate::i18n::t("仅支持本地静态图片"));
     }
@@ -416,8 +416,7 @@ pub(crate) fn execute_export(job: &ExportJob) -> Result<PathBuf, String> {
         .ok_or_else(|| crate::i18n::t("无法加载图片"))?;
     let processed = process_image(img, &job.spec)?;
     let bytes = encode_image(&processed, job.spec.format, job.spec.quality)?;
-    write_export_file(&job.dest, &bytes)?;
-    Ok(job.dest.clone())
+    write_export_file(&job.dest, &bytes)
 }
 
 pub(crate) enum ExportTask {
@@ -436,20 +435,33 @@ pub(crate) struct ExportOutcome {
     pub(crate) dest: PathBuf,
     pub(crate) kind: ExportKind,
     pub(crate) result: Result<(), String>,
+    pub(crate) warning: Option<String>,
 }
 
 pub(crate) fn run_export_job_guarded<F>(dest: PathBuf, kind: ExportKind, job: F) -> ExportOutcome
 where
-    F: FnOnce() -> Result<(), String>,
+    F: FnOnce() -> Result<Option<String>, String>,
 {
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(job)) {
-        Ok(result) => ExportOutcome { dest, kind, result },
+        Ok(Ok(warning)) => ExportOutcome {
+            dest,
+            kind,
+            result: Ok(()),
+            warning,
+        },
+        Ok(Err(e)) => ExportOutcome {
+            dest,
+            kind,
+            result: Err(e),
+            warning: None,
+        },
         Err(payload) => {
             let message = crate::panic_message(payload.as_ref());
             ExportOutcome {
                 dest,
                 kind,
                 result: Err(crate::i18n::tf("导出任务异常：{}", &[&message])),
+                warning: None,
             }
         }
     }
@@ -467,14 +479,12 @@ pub(crate) fn spawn_export_worker(
                 let outcome = match task {
                     ExportTask::Image(job) => {
                         let dest = job.dest.clone();
-                        run_export_job_guarded(dest, ExportKind::Image, || {
-                            execute_export(&job).map(|_| ())
-                        })
+                        run_export_job_guarded(dest, ExportKind::Image, || execute_export(&job))
                     }
                     ExportTask::ContactSheet(job) => {
                         let dest = job.dest.clone();
                         run_export_job_guarded(dest, ExportKind::ContactSheet, || {
-                            crate::contact_sheet::execute_contact_sheet(&job).map(|_| ())
+                            crate::contact_sheet::execute_contact_sheet(&job)
                         })
                     }
                 };
@@ -747,7 +757,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let dest = dir.path().join("out.bin");
         fs::write(&dest, b"old").unwrap();
-        write_export_file(&dest, b"new").unwrap();
+        assert!(write_export_file(&dest, b"new").unwrap().is_none());
         assert_eq!(fs::read(&dest).unwrap(), b"new");
         let names: Vec<String> = fs::read_dir(dir.path())
             .unwrap()
@@ -806,6 +816,15 @@ mod tests {
         assert!(out.result.is_err());
         assert_eq!(out.dest, PathBuf::from("x.png"));
         assert_eq!(out.kind, ExportKind::Image);
+    }
+
+    #[test]
+    fn export_worker_guard_propagates_warning_as_success() {
+        let out = run_export_job_guarded(PathBuf::from("x.png"), ExportKind::Image, || {
+            Ok(Some("cleanup warning".to_string()))
+        });
+        assert!(out.result.is_ok());
+        assert_eq!(out.warning.as_deref(), Some("cleanup warning"));
     }
 
     #[test]

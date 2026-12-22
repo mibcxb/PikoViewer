@@ -296,7 +296,7 @@ pub(crate) fn compose_contact_sheet(
     Ok(canvas)
 }
 
-pub(crate) fn execute_contact_sheet(job: &ContactSheetJob) -> Result<PathBuf, String> {
+pub(crate) fn execute_contact_sheet(job: &ContactSheetJob) -> Result<Option<String>, String> {
     if !matches!(job.spec.format, ExportFormat::Jpeg | ExportFormat::Png) {
         return Err(crate::i18n::t("联系表仅支持 JPEG 或 PNG"));
     }
@@ -310,8 +310,7 @@ pub(crate) fn execute_contact_sheet(job: &ContactSheetJob) -> Result<PathBuf, St
         job.spec.format,
         job.spec.quality,
     )?;
-    export::write_export_file(&job.dest, &bytes)?;
-    Ok(job.dest.clone())
+    export::write_export_file(&job.dest, &bytes)
 }
 
 #[cfg(test)]
@@ -459,7 +458,7 @@ mod tests {
             dest: dest.clone(),
             spec: spec.clone(),
         };
-        assert_eq!(execute_contact_sheet(&job).unwrap(), dest);
+        assert!(execute_contact_sheet(&job).unwrap().is_none());
         assert!(dest.exists());
         assert_eq!(std::fs::read(&a).unwrap(), a_bytes);
         let layout = contact_sheet_layout(2, &spec).unwrap();

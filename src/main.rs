@@ -1157,18 +1157,26 @@ impl ImageBrowser {
     fn poll_export_results(&mut self, ctx: &egui::Context) {
         while let Ok(out) = self.export_rx.try_recv() {
             self.export_running = false;
-            match (out.kind, out.result) {
+            let export::ExportOutcome {
+                dest,
+                kind,
+                result,
+                warning,
+            } = out;
+            match (kind, result) {
                 (export::ExportKind::Image, Ok(())) => {
                     self.export_dialog = None;
-                    self.toast = Some((crate::i18n::t("已导出"), Instant::now()));
-                    if export_parent_matches(&out.dest, &self.current_dir) {
+                    let msg = warning.unwrap_or_else(|| crate::i18n::t("已导出"));
+                    self.toast = Some((msg, Instant::now()));
+                    if export_parent_matches(&dest, &self.current_dir) {
                         self.refresh_dir();
                     }
                 }
                 (export::ExportKind::ContactSheet, Ok(())) => {
                     self.contact_sheet_dialog = None;
-                    self.toast = Some((crate::i18n::t("已导出联系表"), Instant::now()));
-                    if export_parent_matches(&out.dest, &self.current_dir) {
+                    let msg = warning.unwrap_or_else(|| crate::i18n::t("已导出联系表"));
+                    self.toast = Some((msg, Instant::now()));
+                    if export_parent_matches(&dest, &self.current_dir) {
                         self.refresh_dir();
                     }
                 }
