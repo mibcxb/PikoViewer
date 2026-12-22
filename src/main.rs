@@ -46,6 +46,8 @@ use fs_scan::{
 
 mod platform;
 
+mod file_ops;
+
 mod remote;
 mod sftp;
 mod smb;
@@ -156,6 +158,13 @@ struct ImageBrowser {
     meta_cache: Option<(PathBuf, (u64, u64), FileMetaInfo)>,
     copy_tx: XSender<Result<(), String>>,
     copy_rx: XReceiver<Result<(), String>>,
+    file_clipboard: Option<file_ops::FileClipboard>,
+    new_folder_name: Option<String>,
+    new_folder_error: Option<String>,
+    pending_paste: Option<file_ops::PastePlan>,
+    file_op_running: bool,
+    file_op_tx: XSender<file_ops::FileOpDone>,
+    file_op_rx: XReceiver<file_ops::FileOpDone>,
     gif: Option<GifAnim>,
     gif_path: Option<PathBuf>,
     gif_pending: HashMap<PathBuf, u64>,
@@ -273,6 +282,7 @@ impl ImageBrowser {
 
         let (tree_tx, tree_rx) = unbounded();
         let (copy_tx, copy_rx) = unbounded();
+        let (file_op_tx, file_op_rx) = unbounded();
         let (remote_connect_tx, remote_connect_rx) = unbounded();
         let (remote_meta_tx, remote_meta_rx) = unbounded();
 
@@ -344,6 +354,13 @@ impl ImageBrowser {
             meta_cache: None,
             copy_tx,
             copy_rx,
+            file_clipboard: None,
+            new_folder_name: None,
+            new_folder_error: None,
+            pending_paste: None,
+            file_op_running: false,
+            file_op_tx,
+            file_op_rx,
             gif: None,
             gif_path: None,
             gif_pending: HashMap::new(),
@@ -884,6 +901,7 @@ impl ImageBrowser {
         self.poll_remote_meta(ctx);
         self.poll_remote_connect(ctx);
         self.poll_copy_results(ctx);
+        self.poll_file_ops_results(ctx);
         self.poll_tree_results(ctx);
         self.poll_search_results(ctx);
         self.poll_scan_results(ctx);
@@ -1017,6 +1035,45 @@ impl ImageBrowser {
                 Ok(()) => (crate::i18n::t("已复制图片"), Instant::now()),
                 Err(e) => (crate::i18n::tf("复制失败: {}", &[&e]), Instant::now()),
             });
+            ctx.request_repaint();
+        }
+    }
+
+    fn poll_file_ops_results(&mut self, ctx: &egui::Context) {
+        while let Ok(done) = self.file_op_rx.try_recv() {
+            self.file_op_running = false;
+            if done.cut {
+                self.file_clipboard = None;
+            }
+            let out = &done.outcome;
+            let msg = if !out.errors.is_empty() {
+                crate::i18n::tf(
+                    "文件操作部分失败（失败 {} 项）：{}",
+                    &[&out.errors.len().to_string(), &out.errors[0]],
+                )
+            } else if out.skipped > 0 {
+                crate::i18n::tf(
+                    "文件操作完成：复制 {} 项，移动 {} 项，跳过 {} 项",
+                    &[
+                        &out.copied.to_string(),
+                        &out.moved.to_string(),
+                        &out.skipped.to_string(),
+                    ],
+                )
+            } else if out.copied > 0 {
+                crate::i18n::tf("已复制 {} 项", &[&out.copied.to_string()])
+            } else if out.moved > 0 {
+                crate::i18n::tf("已移动 {} 项", &[&out.moved.to_string()])
+            } else {
+                crate::i18n::tf(
+                    "文件操作完成：复制 {} 项，移动 {} 项，跳过 {} 项",
+                    &["0", "0", "0"],
+                )
+            };
+            self.toast = Some((msg, Instant::now()));
+            if self.current_dir == done.dest {
+                self.refresh_dir();
+            }
             ctx.request_repaint();
         }
     }
@@ -1572,7 +1629,27 @@ impl ImageBrowser {
         }
         let mods = ctx.input(|i| i.modifiers);
         let pressed = |k: Key| ctx.input(|i| i.key_pressed(k));
-        if pressed(Key::A) && (mods.ctrl || mods.command) {
+        let ctrl = mods.ctrl || mods.command;
+        if ctrl && mods.shift && pressed(Key::N) {
+            if crate::paths::is_local_dir(&self.current_dir) {
+                self.new_folder_name = Some(String::new());
+                self.new_folder_error = None;
+            } else {
+                self.toast = Some((crate::i18n::t("仅支持本地文件夹"), Instant::now()));
+            }
+        }
+        if ctrl && pressed(Key::C) {
+            let paths = self.selected_paths();
+            self.set_file_clipboard(paths, false);
+        }
+        if ctrl && pressed(Key::X) {
+            let paths = self.selected_paths();
+            self.set_file_clipboard(paths, true);
+        }
+        if ctrl && pressed(Key::V) {
+            self.start_paste(ctx);
+        }
+        if pressed(Key::A) && ctrl {
             self.selection_multi = self.filtered_files().into_iter().collect();
             if let Some(first) = self.filtered_files().first() {
                 self.selected = Some(first.clone());

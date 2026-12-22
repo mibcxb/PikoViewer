@@ -238,6 +238,34 @@ impl ImageBrowser {
                 platform::reveal_in_explorer(f);
                 ui.close();
             }
+            if ui.button(crate::i18n::t("复制文件")).clicked() {
+                let paths = if self.selection_multi.contains(f) {
+                    self.selected_paths()
+                } else {
+                    vec![f.to_path_buf()]
+                };
+                self.set_file_clipboard(paths, false);
+                ui.close();
+            }
+            if ui.button(crate::i18n::t("剪切文件")).clicked() {
+                let paths = if self.selection_multi.contains(f) {
+                    self.selected_paths()
+                } else {
+                    vec![f.to_path_buf()]
+                };
+                self.set_file_clipboard(paths, true);
+                ui.close();
+            }
+            if self.file_clipboard.is_some()
+                && crate::paths::is_local_dir(&self.current_dir)
+                && !self.file_op_running
+            {
+                let ctx = ui.ctx().clone();
+                if ui.button(crate::i18n::t("粘贴")).clicked() {
+                    self.start_paste(&ctx);
+                    ui.close();
+                }
+            }
             if crate::paths::is_local_file(f) && !self.settings.external_editors.is_empty() {
                 let editors = self.settings.external_editors.clone();
                 let mut chosen: Option<usize> = None;
@@ -308,6 +336,69 @@ impl ImageBrowser {
             self.select_only(f);
             self.show_info = true;
             ui.close();
+        }
+    }
+
+    pub(crate) fn set_file_clipboard(&mut self, paths: Vec<PathBuf>, cut: bool) {
+        let paths = crate::file_ops::filter_local_paths(&paths);
+        if paths.is_empty() {
+            self.toast = Some((crate::i18n::t("仅支持本地文件"), Instant::now()));
+            return;
+        }
+        let n = paths.len();
+        self.file_clipboard = Some(crate::file_ops::FileClipboard { paths, cut });
+        let msg = if cut {
+            crate::i18n::tf("已剪切 {} 项，导航到目标文件夹后粘贴", &[&n.to_string()])
+        } else {
+            crate::i18n::tf("已复制 {} 项，导航到目标文件夹后粘贴", &[&n.to_string()])
+        };
+        self.toast = Some((msg, Instant::now()));
+    }
+
+    pub(crate) fn start_paste(&mut self, ctx: &egui::Context) {
+        if self.file_op_running {
+            self.toast = Some((crate::i18n::t("正在执行文件操作，请稍候"), Instant::now()));
+            return;
+        }
+        if !crate::paths::is_local_dir(&self.current_dir) {
+            self.toast = Some((crate::i18n::t("仅支持本地文件夹"), Instant::now()));
+            return;
+        }
+        let Some(clip) = self.file_clipboard.clone() else {
+            return;
+        };
+        let plan = crate::file_ops::plan_paste(&clip.paths, &self.current_dir, clip.cut);
+        if !plan.conflicts.is_empty() {
+            self.pending_paste = Some(plan);
+        } else {
+            self.spawn_paste(plan, crate::file_ops::PasteConflictPolicy::Skip, ctx);
+        }
+    }
+
+    pub(crate) fn spawn_paste(
+        &mut self,
+        plan: crate::file_ops::PastePlan,
+        policy: crate::file_ops::PasteConflictPolicy,
+        ctx: &egui::Context,
+    ) {
+        let tx = self.file_op_tx.clone();
+        let ctx = ctx.clone();
+        let dest = plan.dest.clone();
+        let cut = plan.cut;
+        self.file_op_running = true;
+        let spawned = std::thread::Builder::new()
+            .name("file-op".into())
+            .spawn(move || {
+                let outcome = crate::file_ops::execute_paste(&plan, policy);
+                let _ = tx.send(crate::file_ops::FileOpDone { dest, cut, outcome });
+                ctx.request_repaint();
+            });
+        if let Err(e) = spawned {
+            self.file_op_running = false;
+            self.toast = Some((
+                crate::i18n::tf("文件操作失败：{}", &[&e.to_string()]),
+                Instant::now(),
+            ));
         }
     }
 
@@ -472,6 +563,97 @@ impl ImageBrowser {
                 self.confirm_delete = None;
             } else if cancel {
                 self.confirm_delete = None;
+            }
+        }
+        if let Some(mut name) = self.new_folder_name.clone() {
+            let mut submit = false;
+            let mut cancel = false;
+            let error = self.new_folder_error.clone();
+            egui::Window::new(crate::i18n::t("新建文件夹"))
+                .collapsible(false)
+                .resizable(false)
+                .anchor(Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+                .show(ctx, |ui| {
+                    let resp = ui.add(
+                        egui::TextEdit::singleline(&mut name)
+                            .hint_text(crate::i18n::t("文件夹名称"))
+                            .desired_width(260.0),
+                    );
+                    if resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                        submit = true;
+                    }
+                    if ui.input(|i| i.key_pressed(Key::Escape)) {
+                        cancel = true;
+                    }
+                    if let Some(err) = &error {
+                        ui.label(egui::RichText::new(err).color(crate::ui::tokens::pal().danger));
+                    }
+                    ui.horizontal(|ui| {
+                        if ui.button(crate::i18n::t("创建")).clicked() {
+                            submit = true;
+                        }
+                        if ui.button(crate::i18n::t("取消")).clicked() {
+                            cancel = true;
+                        }
+                    });
+                });
+            if submit {
+                match crate::file_ops::create_folder(&self.current_dir, &name) {
+                    Ok(_) => {
+                        self.new_folder_name = None;
+                        self.new_folder_error = None;
+                        self.refresh_dir();
+                        self.toast = Some((crate::i18n::t("已新建文件夹"), Instant::now()));
+                    }
+                    Err(e) => {
+                        self.new_folder_error = Some(e);
+                        self.new_folder_name = Some(name);
+                    }
+                }
+            } else if cancel {
+                self.new_folder_name = None;
+                self.new_folder_error = None;
+            } else {
+                self.new_folder_name = Some(name);
+            }
+        }
+        if let Some(plan) = self.pending_paste.clone() {
+            let conflict_count = plan.conflicts.len();
+            let mut action: Option<u8> = None;
+            egui::Window::new(crate::i18n::t("粘贴确认"))
+                .collapsible(false)
+                .resizable(false)
+                .anchor(Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+                .show(ctx, |ui| {
+                    ui.label(crate::i18n::tf(
+                        "{} 个同名项目已存在",
+                        &[&conflict_count.to_string()],
+                    ));
+                    ui.horizontal(|ui| {
+                        if ui.button(crate::i18n::t("跳过冲突")).clicked() {
+                            action = Some(1);
+                        }
+                        if ui.button(crate::i18n::t("覆盖")).clicked() {
+                            action = Some(2);
+                        }
+                        if ui.button(crate::i18n::t("取消")).clicked() {
+                            action = Some(3);
+                        }
+                    });
+                });
+            match action {
+                Some(1) => {
+                    self.pending_paste = None;
+                    self.spawn_paste(plan, crate::file_ops::PasteConflictPolicy::Skip, ctx);
+                }
+                Some(2) => {
+                    self.pending_paste = None;
+                    self.spawn_paste(plan, crate::file_ops::PasteConflictPolicy::Overwrite, ctx);
+                }
+                Some(3) => {
+                    self.pending_paste = None;
+                }
+                _ => {}
             }
         }
         if self.show_help && ctx.input(|i| i.key_pressed(Key::Escape)) {
@@ -771,6 +953,24 @@ impl ImageBrowser {
                     },
                     Instant::now(),
                 ));
+                ui.close();
+            }
+            ui.separator();
+            if ui
+                .add_enabled(is_local, egui::Button::new(crate::i18n::t("新建文件夹…")))
+                .clicked()
+            {
+                self.new_folder_name = Some(String::new());
+                self.new_folder_error = None;
+                ui.close();
+            }
+            let can_paste = is_local && self.file_clipboard.is_some() && !self.file_op_running;
+            if ui
+                .add_enabled(can_paste, egui::Button::new(crate::i18n::t("粘贴")))
+                .clicked()
+            {
+                let ctx = ui.ctx().clone();
+                self.start_paste(&ctx);
                 ui.close();
             }
         });
