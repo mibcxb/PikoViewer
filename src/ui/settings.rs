@@ -640,6 +640,18 @@ impl ImageBrowser {
                 }
                 ui.end_row();
 
+                label(ui, crate::i18n::t("全屏信息叠加"));
+                if ui
+                    .checkbox(
+                        &mut self.settings.fullscreen_info_overlay,
+                        crate::i18n::t("全屏时显示文件信息叠加"),
+                    )
+                    .changed()
+                {
+                    self.settings_dirty = true;
+                }
+                ui.end_row();
+
                 label(ui, crate::i18n::t("滚轮行为"));
                 ui.vertical(|ui| {
                     ui.horizontal(|ui| {

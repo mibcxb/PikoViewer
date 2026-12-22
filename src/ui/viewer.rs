@@ -122,6 +122,34 @@ fn histogram_widget(ui: &mut egui::Ui, hist: &Histogram) {
     );
 }
 
+fn fullscreen_caption_lines(
+    path: &Path,
+    index: usize,
+    total: usize,
+    meta: &crate::model::FileMetaInfo,
+) -> Vec<String> {
+    let name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| crate::paths::display_path(path));
+    let mut summary = vec![format!("{} / {}", index + 1, total)];
+    if let Some((w, h)) = meta.dims {
+        summary.push(format!("{} × {} px", w, h));
+    }
+    if let Some(size) = meta.size {
+        summary.push(format!("{:.1} KB", size as f64 / 1024.0));
+    }
+    let mut lines = vec![name, summary.join("  ·  ")];
+    if let Some(exif) = &meta.exif
+        && !exif.trim().is_empty()
+    {
+        lines.push(exif.clone());
+    }
+    lines
+}
+
 fn apply_dark_visuals(ui: &mut egui::Ui) {
     let v = ui.visuals_mut();
     *v = egui::Visuals::dark();
@@ -1192,8 +1220,13 @@ impl ImageBrowser {
 
     pub(crate) fn single_view(&mut self, ui: &mut egui::Ui, path: &Path) {
         let ctx = ui.ctx().clone();
+        let show_caption =
+            self.fullscreen && self.settings.fullscreen_info_overlay && !self.show_info;
         if is_video_ext(path) {
             self.play_video(ui, path);
+            if show_caption {
+                self.viewer_fullscreen_caption(&ctx, path);
+            }
             if self.show_info {
                 self.viewer_info(&ctx, path);
             }
@@ -1201,6 +1234,9 @@ impl ImageBrowser {
         }
         if is_gif(path) {
             self.play_gif(ui, path);
+            if show_caption {
+                self.viewer_fullscreen_caption(&ctx, path);
+            }
             if self.show_info {
                 self.viewer_info(&ctx, path);
             }
@@ -1214,9 +1250,61 @@ impl ImageBrowser {
         painter.rect_filled(avail, 0.0, dark::CANVAS);
         self.handle_single_view_pointer(&ctx, &resp, avail);
         self.draw_single_view(ui, &ctx, &painter, avail, path);
+        if show_caption {
+            self.viewer_fullscreen_caption(&ctx, path);
+        }
         if self.show_info {
             self.viewer_info(&ctx, path);
         }
+    }
+
+    pub(crate) fn viewer_fullscreen_caption(&mut self, ctx: &egui::Context, path: &Path) {
+        let meta = self.file_meta(path, ctx);
+        let (idx, total) = self.viewer_index(path);
+        let lines = fullscreen_caption_lines(path, idx, total, &meta);
+        let max_w = (ctx.content_rect().width() - 40.0).clamp(200.0, 460.0);
+        let fname = crate::elide_text(&lines[0], max_w - 20.0, crate::ui::tokens::font_px(13.0));
+        let panel = dark::PANEL;
+        egui::Area::new(egui::Id::unique("viewer_fullscreen_caption"))
+            .anchor(Align2::LEFT_BOTTOM, egui::vec2(20.0, -66.0))
+            .order(egui::Order::Foreground)
+            .interactable(false)
+            .show(ctx, |ui| {
+                egui::Frame::default()
+                    .fill(Color32::from_rgba_unmultiplied(
+                        panel.r(),
+                        panel.g(),
+                        panel.b(),
+                        215,
+                    ))
+                    .stroke(egui::Stroke::new(1.0, dark::BORDER))
+                    .corner_radius(8)
+                    .inner_margin(egui::Margin::symmetric(10, 6))
+                    .show(ui, |ui| {
+                        ui.set_max_width(max_w);
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        ui.label(
+                            egui::RichText::new(fname)
+                                .color(dark::TEXT)
+                                .strong()
+                                .size(crate::ui::tokens::font_px(13.0)),
+                        );
+                        if let Some(summary) = lines.get(1) {
+                            ui.label(
+                                egui::RichText::new(summary)
+                                    .color(dark::TEXT_2)
+                                    .size(crate::ui::tokens::font_px(12.0)),
+                            );
+                        }
+                        if let Some(exif) = lines.get(2) {
+                            ui.label(
+                                egui::RichText::new(exif)
+                                    .color(dark::TEXT_2)
+                                    .size(crate::ui::tokens::font_px(11.0)),
+                            );
+                        }
+                    });
+            });
     }
 
     fn ensure_full_requested(&mut self, ui: &mut egui::Ui, path: &Path) {
@@ -1715,6 +1803,28 @@ mod tests {
         assert_eq!(wheel_navigate_steps(50.0), (1, 0.0));
         assert_eq!(wheel_navigate_steps(120.0), (2, 20.0));
         assert_eq!(wheel_navigate_steps(-60.0), (-1, -10.0));
+    }
+
+    #[test]
+    fn fullscreen_caption_lines_include_available_metadata() {
+        let meta = crate::model::FileMetaInfo {
+            dims: Some((1920, 1080)),
+            size: Some(2048),
+            exif: Some("Canon EOS\n拍摄时间: 2026:01:02 03:04:05".into()),
+            ..Default::default()
+        };
+        let lines = fullscreen_caption_lines(Path::new("/tmp/a/photo.jpg"), 0, 3, &meta);
+        assert_eq!(lines[0], "photo.jpg");
+        assert!(lines[1].contains("1 / 3"));
+        assert!(lines[1].contains("1920 × 1080 px"));
+        assert!(lines[1].contains("2.0 KB"));
+        assert_eq!(lines[2], "Canon EOS\n拍摄时间: 2026:01:02 03:04:05");
+    }
+
+    #[test]
+    fn fullscreen_caption_lines_omit_missing_metadata() {
+        let lines = fullscreen_caption_lines(Path::new("photo.png"), 0, 1, &Default::default());
+        assert_eq!(lines, vec!["photo.png".to_string(), "1 / 1".to_string()]);
     }
 
     #[test]
