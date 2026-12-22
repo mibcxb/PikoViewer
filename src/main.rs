@@ -1341,28 +1341,46 @@ impl ImageBrowser {
             .filter(|p| !self.view_dirs.contains(*p) && is_media_ext(p))
             .cloned()
             .collect();
+        let static_media: Vec<PathBuf> = media
+            .iter()
+            .filter(|p| !crate::media::is_gif(p) && !crate::media::is_video_ext(p))
+            .cloned()
+            .collect();
+        let exportable_media: Vec<PathBuf> = media
+            .iter()
+            .filter(|p| crate::export::is_exportable_source(p))
+            .cloned()
+            .collect();
         match action {
             SmokeAction::None => true,
             SmokeAction::BatchRename => {
                 let chosen: Vec<PathBuf> = media.into_iter().take(2).collect();
-                if chosen.is_empty() {
-                    return true;
-                }
+                assert!(
+                    !chosen.is_empty(),
+                    "smoke batch rename requires at least one local media file"
+                );
                 self.selection_multi = chosen.iter().cloned().collect();
                 self.selected = chosen.first().cloned();
                 self.open_batch_rename_dialog(ctx);
+                assert!(
+                    self.batch_rename.is_some(),
+                    "batch rename dialog did not open"
+                );
                 true
             }
             SmokeAction::Compare => {
-                let paths: Vec<PathBuf> = media.into_iter().take(2).collect();
-                if paths.len() >= 2 {
-                    self.open_compare(paths, ctx);
-                }
+                let paths: Vec<PathBuf> = static_media.into_iter().take(2).collect();
+                assert!(
+                    paths.len() >= 2,
+                    "smoke compare requires at least two static image files"
+                );
+                self.open_compare(paths, ctx);
+                assert!(self.compare.is_some(), "compare mode did not open");
                 true
             }
             SmokeAction::Crop => {
-                let Some(first) = media.into_iter().next() else {
-                    return true;
+                let Some(first) = exportable_media.into_iter().next() else {
+                    panic!("smoke crop requires an exportable local image");
                 };
                 if self.view_image.as_ref() != Some(&first) {
                     self.open_viewer(first);
@@ -1370,29 +1388,36 @@ impl ImageBrowser {
                 }
                 if self.full.as_ref().is_some_and(|d| d.path == first) {
                     self.enter_crop_mode(ctx);
+                    assert!(self.crop_mode.is_some(), "crop mode did not open");
                     return true;
                 }
                 false
             }
             SmokeAction::ExportDialog => {
-                let Some(first) = media.into_iter().next() else {
-                    return true;
+                let Some(first) = exportable_media.into_iter().next() else {
+                    panic!("smoke export requires an exportable local image");
                 };
                 self.open_export_dialog_for(
                     first.clone(),
                     ui::export_dialog::ExportDialogMode::SaveAs,
                     crate::decode::oriented_dimensions(&first),
                 );
+                assert!(self.export_dialog.is_some(), "export dialog did not open");
                 true
             }
             SmokeAction::ContactSheet => {
-                let chosen: Vec<PathBuf> = media.into_iter().take(2).collect();
-                if chosen.is_empty() {
-                    return true;
-                }
+                let chosen: Vec<PathBuf> = exportable_media.into_iter().take(2).collect();
+                assert!(
+                    !chosen.is_empty(),
+                    "smoke contact sheet requires an exportable local image"
+                );
                 self.selection_multi = chosen.iter().cloned().collect();
                 self.selected = chosen.first().cloned();
                 self.open_contact_sheet_dialog(ctx);
+                assert!(
+                    self.contact_sheet_dialog.is_some(),
+                    "contact sheet dialog did not open"
+                );
                 true
             }
         }

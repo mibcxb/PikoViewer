@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::paths::{
-    display_path, io_path, is_local_file, normalize_path, normalized_key, reserve_temp_file,
+    display_path, io_path, is_local_file, lexical_key, normalize_path, reserve_temp_file,
 };
 
 #[derive(Clone, Debug, Default)]
@@ -157,8 +157,8 @@ pub(crate) fn plan_batch_rename(
             return Err(crate::i18n::t("文件名无效"));
         };
         let parent_norm = normalize_path(parent);
-        let source_key = normalized_key(&parent_norm.join(file_name));
-        let target_key = normalized_key(&parent_norm.join(&new_name));
+        let source_key = lexical_key(&parent_norm.join(file_name));
+        let target_key = lexical_key(&parent_norm.join(&new_name));
         let changed = new_name != file_name;
         if !changed {
             unchanged += 1;
@@ -468,6 +468,26 @@ mod tests {
             .filter(|n| n.contains(".tmp"))
             .collect();
         assert!(leftovers.is_empty(), "leftover temp files: {leftovers:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn plan_batch_rename_rejects_existing_symlink_target() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("a.txt");
+        let target = dir.path().join("a_1.txt");
+        fs::write(&source, b"source").unwrap();
+        symlink(&source, &target).unwrap();
+        let err = plan_batch_rename(std::slice::from_ref(&source), "{name}_{n}", 1, 1).unwrap_err();
+        assert!(err.contains("a_1.txt"), "unexpected error: {err}");
+        assert_eq!(fs::read(&source).unwrap(), b"source");
+        assert!(
+            fs::symlink_metadata(&target)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
     }
 
     #[test]

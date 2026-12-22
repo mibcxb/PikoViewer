@@ -163,7 +163,7 @@ PikoViewer.exe --smoke-screenshot out-settings-smb.png --smoke-settings-smb "D:/
 PikoViewer.exe --smoke-screenshot out-about.png --smoke-about "D:/Pictures"
 ```
 
-Additional flags: `--smoke-scale <f32>` (e.g. `1.5` for DPI simulation), `--smoke-width <px>` / `--smoke-height <px>` (responsive window-size checks), `--smoke-help`, `--smoke-select-first`, `--smoke-flip-v`, `--debug`.
+Additional flags: `--smoke-scale <f32>` (e.g. `1.5` for DPI simulation), `--smoke-width <px>` / `--smoke-height <px>` (responsive window-size checks), `--smoke-help`, `--smoke-select-first`, `--smoke-flip-v`, `--smoke-batch-rename`, `--smoke-compare`, `--smoke-crop`, `--smoke-export`, `--smoke-contact-sheet`, `--debug`.
 
 ## Project Structure
 

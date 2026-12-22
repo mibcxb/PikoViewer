@@ -266,7 +266,9 @@ fn lexical_clean(path: &Path) -> PathBuf {
         match comp {
             Component::CurDir => {}
             Component::ParentDir => {
-                if !out.pop() {
+                if matches!(out.components().next_back(), Some(Component::Normal(_))) {
+                    out.pop();
+                } else {
                     out.push(comp.as_os_str());
                 }
             }
@@ -276,13 +278,18 @@ fn lexical_clean(path: &Path) -> PathBuf {
     out
 }
 
-/// Normalized path key for equality checks across equivalent local spellings.
-pub(crate) fn normalized_key(path: &Path) -> String {
-    let norm = lexical_clean(&normalize_path(path));
+/// Lexical path key (no filesystem resolution) for candidate conflict checks.
+pub(crate) fn lexical_key(path: &Path) -> String {
+    let norm = lexical_clean(path);
     let s = norm.to_string_lossy().replace('\\', "/");
     #[cfg(any(windows, target_os = "macos"))]
     let s = s.to_lowercase();
     s.trim_end_matches('/').to_string()
+}
+
+/// Normalized path key for equality checks across equivalent local spellings.
+pub(crate) fn normalized_key(path: &Path) -> String {
+    lexical_key(&normalize_path(path))
 }
 
 /// Text form for cache keys / texture ids: internal archive separators become
@@ -483,6 +490,15 @@ mod tests {
         let direct = dir.path().join("missing.png");
         let dotted = sub.join("..").join("missing.png");
         assert_eq!(normalized_key(&direct), normalized_key(&dotted));
+    }
+
+    #[test]
+    fn normalized_key_preserves_leading_parent_segments() {
+        let leading = PathBuf::from("..").join("..").join("a");
+        assert_ne!(normalized_key(&leading), normalized_key(Path::new("a")));
+        let trailing = PathBuf::from("a").join("..").join("..").join("b");
+        let parent = PathBuf::from("..").join("b");
+        assert_eq!(normalized_key(&trailing), normalized_key(&parent));
     }
 
     #[test]

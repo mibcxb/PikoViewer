@@ -163,7 +163,7 @@ PikoViewer.exe --smoke-screenshot out-settings-smb.png --smoke-settings-smb "D:/
 PikoViewer.exe --smoke-screenshot out-about.png --smoke-about "D:/Pictures"
 ```
 
-其他参数：`--smoke-scale <f32>`（如 `1.5` 模拟 DPI）、`--smoke-width <px>` / `--smoke-height <px>`（响应式窗口尺寸检查）、`--smoke-help`、`--smoke-select-first`、`--smoke-flip-v`、`--debug`。
+其他参数：`--smoke-scale <f32>`（如 `1.5` 模拟 DPI）、`--smoke-width <px>` / `--smoke-height <px>`（响应式窗口尺寸检查）、`--smoke-help`、`--smoke-select-first`、`--smoke-flip-v`、`--smoke-batch-rename`、`--smoke-compare`、`--smoke-crop`、`--smoke-export`、`--smoke-contact-sheet`、`--debug`。
 
 ## 目录结构
 
