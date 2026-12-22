@@ -34,7 +34,13 @@ pub(crate) struct CompareEvent {
 pub(crate) fn compare_candidates(files: &[PathBuf], selected: &HashSet<PathBuf>) -> Vec<PathBuf> {
     files
         .iter()
-        .filter(|p| selected.contains(*p) && is_media_ext(p) && !is_video_ext(p) && !is_gif(p))
+        .filter(|p| {
+            selected.contains(*p)
+                && is_media_ext(p)
+                && !is_video_ext(p)
+                && !is_gif(p)
+                && !crate::paths::is_local_dir(p)
+        })
         .cloned()
         .collect()
 }
@@ -83,6 +89,59 @@ pub(crate) fn compare_event_matches_request(current_request: u64, event_request:
     current_request == event_request
 }
 
+pub(crate) fn compare_event_applicable(
+    current_request: u64,
+    event_request: u64,
+    index: usize,
+    count: usize,
+) -> bool {
+    compare_event_matches_request(current_request, event_request) && index < count
+}
+
+pub(crate) fn compare_pan_limit(cells: &[Rect], sizes: &[Option<Vec2>], zoom: f32) -> Vec2 {
+    let mut limit = Vec2::new(f32::INFINITY, f32::INFINITY);
+    let mut loaded = 0usize;
+    for (cell, size) in cells.iter().zip(sizes.iter()) {
+        let Some(ts) = size.filter(|ts| ts.x > 0.0 && ts.y > 0.0) else {
+            continue;
+        };
+        let inner = cell.shrink(6.0);
+        let fit = (inner.width() / ts.x).min(inner.height() / ts.y).max(0.001);
+        let rendered = ts * fit * zoom;
+        let max_x = ((rendered.x - inner.width()) / 2.0).max(0.0);
+        let max_y = ((rendered.y - inner.height()) / 2.0).max(0.0);
+        limit.x = limit.x.min(max_x);
+        limit.y = limit.y.min(max_y);
+        loaded += 1;
+    }
+    if loaded == 0 {
+        Vec2::ZERO
+    } else {
+        Vec2::new(limit.x.max(0.0), limit.y.max(0.0))
+    }
+}
+
+pub(crate) fn compare_clamp_pan(pan: Vec2, limit: Vec2) -> Vec2 {
+    Vec2::new(
+        pan.x.clamp(-limit.x.max(0.0), limit.x.max(0.0)),
+        pan.y.clamp(-limit.y.max(0.0), limit.y.max(0.0)),
+    )
+}
+
+pub(crate) fn compare_toolbar_two_rows(available_width: f32) -> bool {
+    available_width < 520.0
+}
+
+fn decode_compare_item_guarded<F>(load: F) -> Result<egui::ColorImage, String>
+where
+    F: FnOnce() -> Option<egui::ColorImage>,
+{
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(load)) {
+        Ok(Some(image)) => Ok(image),
+        _ => Err(crate::i18n::t("无法加载")),
+    }
+}
+
 fn dark_button(ui: &mut egui::Ui, text: impl Into<String>, tip: impl Into<String>) -> bool {
     ui.add(
         egui::Button::new(
@@ -96,6 +155,37 @@ fn dark_button(ui: &mut egui::Ui, text: impl Into<String>, tip: impl Into<String
     )
     .on_hover_text(tip.into())
     .clicked()
+}
+
+fn compare_nav_row(ui: &mut egui::Ui, count: usize, close: &mut bool) {
+    if dark_button(ui, crate::i18n::t("返回"), crate::i18n::t("返回图库 (Esc)")) {
+        *close = true;
+    }
+    ui.separator();
+    ui.label(
+        egui::RichText::new(crate::i18n::tf("对比（{} 张）", &[&count.to_string()]))
+            .color(dark::TEXT)
+            .strong(),
+    );
+}
+
+fn compare_zoom_row(ui: &mut egui::Ui, zoom: &mut f32, reset: &mut bool) {
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        if dark_button(ui, crate::i18n::t("适应"), crate::i18n::t("适应窗口 (0)")) {
+            *reset = true;
+        }
+        if dark_button(ui, "+", crate::i18n::t("放大 (+)")) {
+            *zoom = (*zoom * 1.25).clamp(0.05, 64.0);
+        }
+        ui.label(
+            egui::RichText::new(format!("{:.0}%", *zoom * 100.0))
+                .color(dark::TEXT)
+                .size(crate::ui::tokens::font_px(12.0)),
+        );
+        if dark_button(ui, "−", crate::i18n::t("缩小 (-)")) {
+            *zoom = (*zoom / 1.25).clamp(0.05, 64.0);
+        }
+    });
 }
 
 impl ImageBrowser {
@@ -151,10 +241,12 @@ impl ImageBrowser {
             let Some(state) = self.compare.as_mut() else {
                 continue;
             };
-            if !compare_event_matches_request(state.request_id, ev.request_id) {
-                continue;
-            }
-            if ev.index >= state.textures.len() {
+            if !compare_event_applicable(
+                state.request_id,
+                ev.request_id,
+                ev.index,
+                state.textures.len(),
+            ) {
                 continue;
             }
             state.pending = state.pending.saturating_sub(1);
@@ -216,38 +308,15 @@ impl ImageBrowser {
                     .inner_margin(egui::Margin::symmetric(12, 8)),
             )
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    if dark_button(ui, crate::i18n::t("返回"), crate::i18n::t("返回图库 (Esc)"))
-                    {
-                        close = true;
-                    }
-                    ui.separator();
-                    ui.label(
-                        egui::RichText::new(crate::i18n::tf(
-                            "对比（{} 张）",
-                            &[&count.to_string()],
-                        ))
-                        .color(dark::TEXT)
-                        .strong(),
-                    );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if dark_button(ui, crate::i18n::t("适应"), crate::i18n::t("适应窗口 (0)"))
-                        {
-                            reset = true;
-                        }
-                        if dark_button(ui, "+", crate::i18n::t("放大 (+)")) {
-                            zoom = (zoom * 1.25).clamp(0.05, 64.0);
-                        }
-                        ui.label(
-                            egui::RichText::new(format!("{:.0}%", zoom * 100.0))
-                                .color(dark::TEXT)
-                                .size(crate::ui::tokens::font_px(12.0)),
-                        );
-                        if dark_button(ui, "−", crate::i18n::t("缩小 (-)")) {
-                            zoom = (zoom / 1.25).clamp(0.05, 64.0);
-                        }
+                if compare_toolbar_two_rows(ui.available_width()) {
+                    ui.horizontal(|ui| compare_nav_row(ui, count, &mut close));
+                    ui.horizontal(|ui| compare_zoom_row(ui, &mut zoom, &mut reset));
+                } else {
+                    ui.horizontal(|ui| {
+                        compare_nav_row(ui, count, &mut close);
+                        compare_zoom_row(ui, &mut zoom, &mut reset);
                     });
-                });
+                }
             });
         if close {
             self.close_compare();
@@ -272,6 +341,10 @@ impl ImageBrowser {
             let Some(state) = self.compare.as_mut() else {
                 return;
             };
+            let Some((cols, rows)) = compare_grid_layout(state.paths.len()) else {
+                return;
+            };
+            let cells = compare_cell_rects(avail, cols, rows, 8.0, state.paths.len());
             if resp.hovered() {
                 let scroll = ctx.input_mut(|i| {
                     let d = i.smooth_scroll_delta.y;
@@ -289,10 +362,13 @@ impl ImageBrowser {
             if resp.dragged() {
                 state.pan += resp.drag_delta();
             }
-            let Some((cols, rows)) = compare_grid_layout(state.paths.len()) else {
-                return;
-            };
-            let cells = compare_cell_rects(avail, cols, rows, 8.0, state.paths.len());
+            let sizes: Vec<Option<Vec2>> = state
+                .textures
+                .iter()
+                .map(|tex| tex.as_ref().map(|t| t.resolution_vec2()))
+                .collect();
+            let limit = compare_pan_limit(&cells, &sizes, state.zoom);
+            state.pan = compare_clamp_pan(state.pan, limit);
             let painter = ui.painter_at(avail);
             for (i, cell) in cells.iter().enumerate() {
                 painter.rect_filled(*cell, 8.0, dark::PANEL);
@@ -381,8 +457,7 @@ fn load_compare_entries(
     ctx: egui::Context,
 ) {
     for (index, path) in paths.iter().enumerate() {
-        let image =
-            decode::decode_preview(path, &archive).ok_or_else(|| crate::i18n::t("无法加载"));
+        let image = decode_compare_item_guarded(|| decode::decode_preview(path, &archive));
         let _ = tx.send(CompareEvent {
             request_id,
             index,
@@ -442,8 +517,60 @@ mod tests {
     fn compare_events_require_matching_request_and_zoom_clamps() {
         assert!(compare_event_matches_request(4, 4));
         assert!(!compare_event_matches_request(4, 3));
+        assert!(compare_event_applicable(4, 4, 0, 2));
+        assert!(!compare_event_applicable(4, 3, 0, 2));
+        assert!(!compare_event_applicable(4, 4, 2, 2));
         assert!(compare_zoom_after_wheel(1.0, 0.0) == 1.0);
+        let up = compare_zoom_after_wheel(1.0, 100.0);
+        let down = compare_zoom_after_wheel(1.0, -100.0);
+        assert!((up - (100.0f32 * 0.0025).exp()).abs() < 0.001);
+        assert!((down - (-100.0f32 * 0.0025).exp()).abs() < 0.001);
+        assert!(up > 1.0 && down < 1.0);
         assert!(compare_zoom_after_wheel(1.0, 1000.0) <= 64.0);
         assert!(compare_zoom_after_wheel(1.0, -1000.0) >= 0.05);
+    }
+
+    #[test]
+    fn compare_pan_is_clamped_to_tightest_cell() {
+        let area = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(106.0, 106.0));
+        let cells = compare_cell_rects(area, 1, 1, 0.0, 1);
+        let size = Some(egui::vec2(100.0, 100.0));
+        assert_eq!(compare_pan_limit(&cells, &[size], 1.0), egui::Vec2::ZERO);
+        let limit = compare_pan_limit(&cells, &[size], 2.0);
+        assert!((limit.x - 47.0).abs() < 0.01 && (limit.y - 47.0).abs() < 0.01);
+        assert_eq!(
+            compare_clamp_pan(egui::vec2(200.0, -200.0), limit),
+            egui::vec2(47.0, -47.0)
+        );
+        assert_eq!(
+            compare_clamp_pan(egui::vec2(200.0, -200.0), egui::Vec2::ZERO),
+            egui::Vec2::ZERO
+        );
+    }
+
+    #[test]
+    fn compare_item_guard_converts_panic_and_none_to_failure() {
+        let img = egui::ColorImage::new([1, 1], vec![egui::Color32::RED]);
+        assert!(decode_compare_item_guarded(|| Some(img)).is_ok());
+        assert!(decode_compare_item_guarded(|| None).is_err());
+        assert!(decode_compare_item_guarded(|| panic!("boom")).is_err());
+    }
+
+    #[test]
+    fn compare_candidates_exclude_local_directories_named_like_images() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("folder.jpg");
+        std::fs::create_dir(&folder).unwrap();
+        let image = dir.path().join("a.jpg");
+        std::fs::write(&image, b"x").unwrap();
+        let files = vec![folder.clone(), image.clone()];
+        let selected = HashSet::from([folder, image.clone()]);
+        assert_eq!(compare_candidates(&files, &selected), vec![image]);
+    }
+
+    #[test]
+    fn compare_toolbar_uses_two_rows_when_narrow() {
+        assert!(compare_toolbar_two_rows(360.0));
+        assert!(!compare_toolbar_two_rows(800.0));
     }
 }
