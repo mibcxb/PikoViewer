@@ -22,6 +22,28 @@ pub(crate) fn wheel_navigate_steps(accum: f32) -> (isize, f32) {
     (steps, accum - steps as f32 * WHEEL_NAV_STEP)
 }
 
+#[derive(Debug, PartialEq)]
+enum CanvasWheelAction {
+    Zoom(f32),
+    Navigate(isize),
+}
+
+fn canvas_wheel_action(
+    mode: crate::model::WheelMode,
+    zoom_modifier: bool,
+    scroll: f32,
+    accum: &mut f32,
+) -> CanvasWheelAction {
+    if mode == crate::model::WheelMode::Navigate && !zoom_modifier {
+        *accum += scroll;
+        let (steps, remainder) = wheel_navigate_steps(*accum);
+        *accum = remainder;
+        CanvasWheelAction::Navigate(steps)
+    } else {
+        CanvasWheelAction::Zoom((scroll * 0.0025).exp())
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct ViewerToolbarLayout {
     compact: bool,
@@ -368,6 +390,18 @@ impl ImageBrowser {
         self.video_seq = 0;
     }
 
+    fn apply_zoom_factor(&mut self, anchor: egui::Pos2, avail: egui::Rect, factor: f32) {
+        let old_zoom = self.zoom;
+        let new_zoom = (old_zoom * factor).clamp(0.05, 64.0);
+        if (new_zoom - old_zoom).abs() > f32::EPSILON {
+            let center = avail.center() + self.pan;
+            let rel = anchor - center;
+            let ratio = new_zoom / old_zoom;
+            self.pan += rel * (1.0 - ratio);
+            self.zoom = new_zoom;
+        }
+    }
+
     pub(crate) fn canvas_pan_zoom(
         &mut self,
         ui: &egui::Ui,
@@ -375,25 +409,31 @@ impl ImageBrowser {
         avail: egui::Rect,
     ) {
         if resp.hovered() {
-            let scroll = ui.ctx().input_mut(|i| {
+            let ctx = ui.ctx();
+            let zoom_modifier = ctx.input(|i| i.modifiers.ctrl || i.modifiers.command);
+            let scroll = ctx.input_mut(|i| {
                 let d = i.smooth_scroll_delta.y;
                 i.smooth_scroll_delta = Vec2::ZERO;
                 d
             });
             if scroll != 0.0 {
-                let factor = (scroll * 0.0025).exp();
-                let old_zoom = self.zoom;
-                let new_zoom = (old_zoom * factor).clamp(0.05, 64.0);
-                if (new_zoom - old_zoom).abs() > f32::EPSILON {
-                    let anchor = ui
-                        .ctx()
-                        .input(|i| i.pointer.hover_pos())
-                        .unwrap_or(avail.center());
-                    let center = avail.center() + self.pan;
-                    let rel = anchor - center;
-                    let ratio = new_zoom / old_zoom;
-                    self.pan += rel * (1.0 - ratio);
-                    self.zoom = new_zoom;
+                let anchor = ctx
+                    .input(|i| i.pointer.hover_pos())
+                    .unwrap_or(avail.center());
+                match canvas_wheel_action(
+                    self.settings.wheel_mode,
+                    zoom_modifier,
+                    scroll,
+                    &mut self.wheel_nav_accum,
+                ) {
+                    CanvasWheelAction::Navigate(steps) => {
+                        if steps != 0 {
+                            self.next_image(-steps);
+                        }
+                    }
+                    CanvasWheelAction::Zoom(factor) => {
+                        self.apply_zoom_factor(anchor, avail, factor);
+                    }
                 }
             }
         }
@@ -1348,27 +1388,23 @@ impl ImageBrowser {
                 d
             });
             if scroll != 0.0 {
-                if self.settings.wheel_mode == crate::model::WheelMode::Navigate && !zoom_modifier {
-                    self.wheel_nav_accum += scroll;
-                    let (steps, remainder) = wheel_navigate_steps(self.wheel_nav_accum);
-                    self.wheel_nav_accum = remainder;
-                    if steps != 0 {
-                        self.next_image(-steps);
+                let anchor = ctx
+                    .input(|i| i.pointer.hover_pos())
+                    .unwrap_or(avail.center());
+                match canvas_wheel_action(
+                    self.settings.wheel_mode,
+                    zoom_modifier,
+                    scroll,
+                    &mut self.wheel_nav_accum,
+                ) {
+                    CanvasWheelAction::Navigate(steps) => {
+                        if steps != 0 {
+                            self.next_image(-steps);
+                        }
                     }
-                } else {
-                    dbg_info!("viewer wheel scroll={:.3} zoom={:.4}", scroll, self.zoom);
-                    let factor = (scroll * 0.0025).exp();
-                    let old_zoom = self.zoom;
-                    let new_zoom = (old_zoom * factor).clamp(0.05, 64.0);
-                    if (new_zoom - old_zoom).abs() > f32::EPSILON {
-                        let anchor = ctx
-                            .input(|i| i.pointer.hover_pos())
-                            .unwrap_or(avail.center());
-                        let center = avail.center() + self.pan;
-                        let rel = anchor - center;
-                        let ratio = new_zoom / old_zoom;
-                        self.pan += rel * (1.0 - ratio);
-                        self.zoom = new_zoom;
+                    CanvasWheelAction::Zoom(factor) => {
+                        dbg_info!("viewer wheel scroll={:.3} zoom={:.4}", scroll, self.zoom);
+                        self.apply_zoom_factor(anchor, avail, factor);
                     }
                 }
             }
@@ -1738,7 +1774,7 @@ impl ImageBrowser {
                             );
                         }
                         if resp.clicked() {
-                            self.open_viewer(f.clone());
+                            self.open_viewer_manual(f.clone());
                         }
                     }
                 });
@@ -1817,6 +1853,27 @@ mod tests {
         assert_eq!(wheel_navigate_steps(50.0), (1, 0.0));
         assert_eq!(wheel_navigate_steps(120.0), (2, 20.0));
         assert_eq!(wheel_navigate_steps(-60.0), (-1, -10.0));
+    }
+
+    #[test]
+    fn canvas_wheel_action_handles_zoom_and_navigate_modes() {
+        let mut accum = 0.0;
+        assert!(matches!(
+            canvas_wheel_action(crate::model::WheelMode::Navigate, false, 20.0, &mut accum),
+            CanvasWheelAction::Navigate(0)
+        ));
+        assert!(matches!(
+            canvas_wheel_action(crate::model::WheelMode::Navigate, false, 30.0, &mut accum),
+            CanvasWheelAction::Navigate(1)
+        ));
+        assert!(matches!(
+            canvas_wheel_action(crate::model::WheelMode::Zoom, false, 30.0, &mut accum),
+            CanvasWheelAction::Zoom(_)
+        ));
+        assert!(matches!(
+            canvas_wheel_action(crate::model::WheelMode::Navigate, true, 30.0, &mut accum),
+            CanvasWheelAction::Zoom(_)
+        ));
     }
 
     #[test]

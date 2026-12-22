@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::paths::{display_path, io_path, is_local_path, normalize_path};
+use crate::paths::{display_path, io_path, is_local_path, normalize_path, unique_temp_file};
 
 #[derive(Clone, Debug)]
 pub(crate) struct FileClipboard {
@@ -80,6 +80,16 @@ fn is_within(base: &Path, candidate: &Path) -> bool {
     cand_k.len() >= base_k.len() && cand_k[..base_k.len()] == base_k[..]
 }
 
+fn path_exists(path: &Path) -> bool {
+    fs::symlink_metadata(io_path(path)).is_ok()
+}
+
+fn path_is_dir(path: &Path) -> bool {
+    fs::metadata(io_path(path))
+        .map(|m| m.is_dir())
+        .unwrap_or(false)
+}
+
 pub(crate) fn plan_paste(sources: &[PathBuf], dest: &Path, cut: bool) -> PastePlan {
     let mut plan = PastePlan {
         dest: dest.to_path_buf(),
@@ -89,7 +99,7 @@ pub(crate) fn plan_paste(sources: &[PathBuf], dest: &Path, cut: bool) -> PastePl
     let dest_norm = normalize_path(dest);
     let mut seen: HashSet<String> = HashSet::new();
     for source in sources {
-        if !source.exists() {
+        if !path_exists(source) {
             plan.skipped_missing += 1;
             continue;
         }
@@ -107,11 +117,11 @@ pub(crate) fn plan_paste(sources: &[PathBuf], dest: &Path, cut: bool) -> PastePl
             plan.skipped_same_path += 1;
             continue;
         }
-        if source.is_dir() && is_within(source, &dest_norm) {
+        if path_is_dir(source) && is_within(source, &dest_norm) {
             plan.skipped_self_contained += 1;
             continue;
         }
-        if target.exists() {
+        if path_exists(&target) {
             plan.conflicts.push((source.clone(), target));
         } else {
             plan.operations.push((source.clone(), target));
@@ -129,19 +139,42 @@ fn remove_existing(path: &Path) -> Result<(), String> {
     }
 }
 
+fn copy_symlink(src: &Path, dst: &Path) -> Result<(), String> {
+    let target = fs::read_link(io_path(src)).map_err(|e| e.to_string())?;
+    if let Some(parent) = dst.parent() {
+        fs::create_dir_all(io_path(parent)).map_err(|e| e.to_string())?;
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&target, io_path(dst)).map_err(|e| e.to_string())
+    }
+    #[cfg(windows)]
+    {
+        let meta = fs::metadata(io_path(src)).map_err(|e| e.to_string())?;
+        let result = if meta.is_dir() {
+            std::os::windows::fs::symlink_dir(&target, io_path(dst))
+        } else {
+            std::os::windows::fs::symlink_file(&target, io_path(dst))
+        };
+        result.map_err(|e| e.to_string())
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (&target, dst);
+        Err(crate::i18n::t("不支持的文件类型"))
+    }
+}
+
 fn copy_item(src: &Path, dst: &Path) -> Result<(), String> {
     let meta = fs::symlink_metadata(io_path(src)).map_err(|e| e.to_string())?;
     if meta.file_type().is_symlink() {
-        return Err(crate::i18n::t("不支持的文件类型"));
+        return copy_symlink(src, dst);
     }
     if meta.is_dir() {
         fs::create_dir_all(io_path(dst)).map_err(|e| e.to_string())?;
         let entries = fs::read_dir(io_path(src)).map_err(|e| e.to_string())?;
         for entry in entries {
             let entry = entry.map_err(|e| e.to_string())?;
-            if entry.file_type().map(|t| t.is_symlink()).unwrap_or(false) {
-                continue;
-            }
             copy_item(&entry.path(), &dst.join(entry.file_name()))?;
         }
         Ok(())
@@ -163,14 +196,63 @@ fn move_item(src: &Path, dst: &Path) -> Result<(), String> {
     }
     match fs::rename(io_path(src), io_path(dst)) {
         Ok(()) => Ok(()),
-        Err(_) => {
-            copy_item(src, dst)?;
-            let meta = fs::symlink_metadata(io_path(src)).map_err(|e| e.to_string())?;
-            if meta.is_dir() {
-                fs::remove_dir_all(io_path(src)).map_err(|e| e.to_string())
-            } else {
-                fs::remove_file(io_path(src)).map_err(|e| e.to_string())
+        Err(_) => move_item_fallback(src, dst),
+    }
+}
+
+fn move_item_fallback(src: &Path, dst: &Path) -> Result<(), String> {
+    if let Err(e) = copy_item(src, dst) {
+        if path_exists(dst) {
+            let _ = remove_existing(dst);
+        }
+        return Err(e);
+    }
+    let meta = fs::symlink_metadata(io_path(src)).map_err(|e| e.to_string())?;
+    if meta.is_dir() {
+        fs::remove_dir_all(io_path(src)).map_err(|e| e.to_string())
+    } else {
+        fs::remove_file(io_path(src)).map_err(|e| e.to_string())
+    }
+}
+
+fn replace_target(
+    source: &Path,
+    target: &Path,
+    overwrite: bool,
+    op: impl FnOnce(&Path, &Path) -> Result<(), String>,
+) -> Result<(), String> {
+    let backup = if overwrite && path_exists(target) && !same_path(source, target) {
+        let parent = target
+            .parent()
+            .ok_or_else(|| crate::i18n::t("无法获取父目录"))?;
+        let backup = unique_temp_file(parent, "piko-backup");
+        fs::rename(io_path(target), io_path(&backup)).map_err(|e| e.to_string())?;
+        Some(backup)
+    } else {
+        None
+    };
+    match op(source, target) {
+        Ok(()) => {
+            if let Some(backup) = backup {
+                let _ = remove_existing(&backup);
             }
+            Ok(())
+        }
+        Err(e) => {
+            if path_exists(target) {
+                let _ = remove_existing(target);
+            }
+            if let Some(backup) = backup
+                && let Err(restore) = fs::rename(io_path(&backup), io_path(target))
+            {
+                return Err(format!(
+                    "{}; {}: {}",
+                    e,
+                    crate::i18n::t("无法恢复原有文件"),
+                    restore
+                ));
+            }
+            Err(e)
         }
     }
 }
@@ -193,26 +275,21 @@ pub(crate) fn execute_paste(plan: &PastePlan, policy: PasteConflictPolicy) -> Pa
         }
     }
     for (source, target) in items {
-        if !source.exists() {
+        if !path_exists(&source) {
             outcome.errors.push(crate::i18n::tf(
                 "源文件不存在：{}",
                 &[&display_path(&source)],
             ));
             continue;
         }
-        if policy == PasteConflictPolicy::Overwrite
-            && target.exists()
-            && !same_path(&source, &target)
-            && let Err(e) = remove_existing(&target)
-        {
-            outcome.errors.push(e);
-            continue;
-        }
-        let result = if plan.cut {
-            move_item(&source, &target)
-        } else {
-            copy_item(&source, &target)
-        };
+        let overwrite = policy == PasteConflictPolicy::Overwrite;
+        let result = replace_target(&source, &target, overwrite, |s, t| {
+            if plan.cut {
+                move_item(s, t)
+            } else {
+                copy_item(s, t)
+            }
+        });
         match result {
             Ok(()) => {
                 if plan.cut {
@@ -241,7 +318,7 @@ pub(crate) fn validate_new_folder_name(name: &str) -> Result<String, String> {
 pub(crate) fn create_folder(parent: &Path, name: &str) -> Result<PathBuf, String> {
     let name = validate_new_folder_name(name)?;
     let target = parent.join(&name);
-    if target.exists() {
+    if path_exists(&target) {
         return Err(crate::i18n::t("目标文件夹已存在"));
     }
     fs::create_dir(io_path(&target))
@@ -407,5 +484,79 @@ mod tests {
         assert_eq!(out.copied, 1);
         assert_eq!(out.errors.len(), 1);
         assert!(dest.join("ok.txt").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn move_fallback_preserves_nested_symlinks() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src");
+        let dst = dir.path().join("dst");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(src.join("real.txt"), b"x").unwrap();
+        std::os::unix::fs::symlink("real.txt", src.join("link.txt")).unwrap();
+        move_item_fallback(&src, &dst).unwrap();
+        let link = dst.join("link.txt");
+        assert!(
+            fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(fs::read_link(&link).unwrap(), PathBuf::from("real.txt"));
+        assert!(!src.exists());
+    }
+
+    #[test]
+    fn move_fallback_failure_keeps_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(src.join("a.txt"), b"a").unwrap();
+        let blocker = dir.path().join("blocker");
+        fs::write(&blocker, b"file").unwrap();
+        let dst = blocker.join("dst");
+        assert!(move_item_fallback(&src, &dst).is_err());
+        assert!(src.join("a.txt").exists());
+    }
+
+    #[test]
+    fn long_paths_are_handled_via_io_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = dir.path().to_path_buf();
+        for i in 0..8 {
+            p.push(format!("segment_{}_xxxxxxxxxxxxxxxxxxxxxxxx", i));
+        }
+        fs::create_dir_all(io_path(&p)).unwrap();
+        let file = p.join("photo.txt");
+        fs::write(io_path(&file), b"x").unwrap();
+        assert!(path_exists(&p));
+        assert!(path_is_dir(&p));
+        assert!(path_exists(&file));
+        let dest = dir.path().join("dest");
+        fs::create_dir_all(io_path(&dest)).unwrap();
+        let plan = plan_paste(std::slice::from_ref(&file), &dest, false);
+        assert_eq!(plan.skipped_missing, 0);
+        assert_eq!(plan.operations.len(), 1);
+        let plan = plan_paste(std::slice::from_ref(&p), &dest, false);
+        assert_eq!(plan.skipped_self_contained, 0);
+        assert_eq!(plan.operations.len(), 1);
+    }
+
+    #[test]
+    fn overwrite_failure_restores_existing_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src.txt");
+        let target = dir.path().join("target.txt");
+        fs::write(&src, b"new").unwrap();
+        fs::write(&target, b"old").unwrap();
+        let res = replace_target(&src, &target, true, |_s, _t| Err("boom".to_string()));
+        assert!(res.is_err());
+        assert_eq!(fs::read(&target).unwrap(), b"old");
+        let names: Vec<String> = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+            .collect();
+        assert_eq!(names.len(), 2, "leftover temp files: {names:?}");
     }
 }

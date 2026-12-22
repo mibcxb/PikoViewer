@@ -366,5 +366,6 @@
     "已移动 {} 项": "Moved {} item(s)",
     "文件操作完成：复制 {} 项，移动 {} 项，跳过 {} 项": "File operation complete: copied {}, moved {}, skipped {}",
     "文件操作部分失败（失败 {} 项）：{}": "File operation partially failed ({} failed): {}",
-    "文件操作失败：{}": "File operation failed: {}"
+    "文件操作失败：{}": "File operation failed: {}",
+    "无法恢复原有文件": "Failed to restore the original file"
 }

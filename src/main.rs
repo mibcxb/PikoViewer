@@ -103,6 +103,22 @@ pub(crate) fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
         .unwrap_or_else(|| "unknown panic".to_string())
 }
 
+fn reset_slideshow_after_manual_navigation(bag: &mut Vec<PathBuf>, fade: &mut Option<Instant>) {
+    bag.clear();
+    *fade = None;
+}
+
+fn browser_shortcuts_blocked(
+    new_folder: bool,
+    pending_paste: bool,
+    confirm_delete: bool,
+    rename: bool,
+    help: bool,
+    about: bool,
+) -> bool {
+    new_folder || pending_paste || confirm_delete || rename || help || about
+}
+
 struct Smoke {
     path: PathBuf,
     scale: f32,
@@ -1280,9 +1296,15 @@ impl ImageBrowser {
             .collect()
     }
 
+    fn open_viewer_manual(&mut self, p: PathBuf) {
+        reset_slideshow_after_manual_navigation(
+            &mut self.slideshow_bag,
+            &mut self.slideshow_fade_start,
+        );
+        self.open_viewer(p);
+    }
+
     fn next_image(&mut self, delta: isize) {
-        self.slideshow_bag.clear();
-        self.slideshow_fade_start = None;
         let media = self.viewer_media();
         if media.is_empty() {
             return;
@@ -1293,7 +1315,7 @@ impl ImageBrowser {
             Some(i) => ((i as isize + delta).rem_euclid(media.len() as isize)) as usize,
             None => 0,
         };
-        self.open_viewer(media[ni].clone());
+        self.open_viewer_manual(media[ni].clone());
     }
 
     fn toggle_slideshow(&mut self) {
@@ -1587,13 +1609,13 @@ impl ImageBrowser {
         if plain && pressed(Key::Home) {
             let media = self.viewer_media();
             if let Some(first) = media.first().cloned() {
-                self.open_viewer(first);
+                self.open_viewer_manual(first);
             }
         }
         if plain && pressed(Key::End) {
             let media = self.viewer_media();
             if let Some(last) = media.last().cloned() {
-                self.open_viewer(last);
+                self.open_viewer_manual(last);
             }
         }
         if plain && pressed(Key::PageUp) {
@@ -1625,6 +1647,16 @@ impl ImageBrowser {
 
     fn handle_browser_keys(&mut self, ctx: &egui::Context) {
         if ctx.egui_wants_keyboard_input() {
+            return;
+        }
+        if browser_shortcuts_blocked(
+            self.new_folder_name.is_some(),
+            self.pending_paste.is_some(),
+            self.confirm_delete.is_some(),
+            self.rename_target.is_some(),
+            self.show_help,
+            self.show_about,
+        ) {
             return;
         }
         let mods = ctx.input(|i| i.modifiers);
@@ -2262,4 +2294,43 @@ fn main() -> eframe::Result {
             Ok(Box::new(app))
         }),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn manual_viewer_navigation_resets_slideshow_state() {
+        let mut bag = vec![PathBuf::from("a.jpg")];
+        let mut fade = Some(Instant::now());
+        reset_slideshow_after_manual_navigation(&mut bag, &mut fade);
+        assert!(bag.is_empty());
+        assert!(fade.is_none());
+    }
+
+    #[test]
+    fn browser_shortcuts_blocked_while_dialogs_open() {
+        assert!(browser_shortcuts_blocked(
+            true, false, false, false, false, false
+        ));
+        assert!(browser_shortcuts_blocked(
+            false, true, false, false, false, false
+        ));
+        assert!(browser_shortcuts_blocked(
+            false, false, true, false, false, false
+        ));
+        assert!(browser_shortcuts_blocked(
+            false, false, false, true, false, false
+        ));
+        assert!(browser_shortcuts_blocked(
+            false, false, false, false, true, false
+        ));
+        assert!(browser_shortcuts_blocked(
+            false, false, false, false, false, true
+        ));
+        assert!(!browser_shortcuts_blocked(
+            false, false, false, false, false, false
+        ));
+    }
 }

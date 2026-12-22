@@ -579,6 +579,7 @@ impl ImageBrowser {
                             .hint_text(crate::i18n::t("文件夹名称"))
                             .desired_width(260.0),
                     );
+                    resp.request_focus();
                     if resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                         submit = true;
                     }
