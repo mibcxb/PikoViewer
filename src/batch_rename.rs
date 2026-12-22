@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::paths::{io_path, is_local_file, normalize_path, unique_temp_file};
+use crate::paths::{display_path, io_path, is_local_file, normalize_path, unique_temp_file};
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct BatchRenamePlan {
@@ -193,10 +193,52 @@ pub(crate) fn plan_batch_rename(
     })
 }
 
-fn rollback_staged(staged: &[(PathBuf, PathBuf, PathBuf)]) {
-    for (temp, _, source) in staged.iter().rev() {
-        let _ = fs::rename(io_path(temp), io_path(source));
+fn rollback_errors_suffix(errors: &[String]) -> String {
+    if errors.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "; {}",
+            crate::i18n::tf("回滚不完整：{}", &[&errors.join("; ")])
+        )
     }
+}
+
+fn rollback_staged(staged: &[(PathBuf, PathBuf, PathBuf)]) -> Vec<String> {
+    let mut errors = Vec::new();
+    for (temp, _, source) in staged.iter().rev() {
+        if let Err(e) = fs::rename(io_path(temp), io_path(source)) {
+            errors.push(format!("{}: {}", display_path(temp), e));
+        }
+    }
+    errors
+}
+
+fn rollback_phase2(staged: &[(PathBuf, PathBuf, PathBuf)], failed_index: usize) -> Vec<String> {
+    let mut errors = Vec::new();
+    let mut rollback_temps: Vec<(PathBuf, PathBuf)> = Vec::new();
+    for (_, target, source) in staged.iter().take(failed_index) {
+        let parent = target
+            .parent()
+            .or_else(|| source.parent())
+            .unwrap_or_else(|| Path::new("."));
+        let rt = unique_temp_file(parent, "rollback");
+        match fs::rename(io_path(target), io_path(&rt)) {
+            Ok(()) => rollback_temps.push((rt, source.clone())),
+            Err(e) => errors.push(format!("{}: {}", display_path(target), e)),
+        }
+    }
+    for (rt, source) in &rollback_temps {
+        if let Err(e) = fs::rename(io_path(rt), io_path(source)) {
+            errors.push(format!("{}: {}", display_path(rt), e));
+        }
+    }
+    for (tmp, _, source) in staged.iter().skip(failed_index) {
+        if let Err(e) = fs::rename(io_path(tmp), io_path(source)) {
+            errors.push(format!("{}: {}", display_path(tmp), e));
+        }
+    }
+    errors
 }
 
 pub(crate) fn execute_batch_rename(plan: &BatchRenamePlan) -> Result<usize, String> {
@@ -206,29 +248,39 @@ pub(crate) fn execute_batch_rename(plan: &BatchRenamePlan) -> Result<usize, Stri
     let mut staged: Vec<(PathBuf, PathBuf, PathBuf)> = Vec::with_capacity(plan.operations.len());
     for (source, target) in &plan.operations {
         let Some(parent) = source.parent() else {
-            rollback_staged(&staged);
-            return Err(crate::i18n::tf("重命名失败: {}", &["无法获取父目录"]));
+            let detail = format!("{} → {}", display_path(source), display_path(target));
+            let rollback_errors = rollback_staged(&staged);
+            return Err(format!(
+                "{}{}",
+                crate::i18n::tf(
+                    "重命名失败: {}",
+                    &[&format!("{}: {}", detail, crate::i18n::t("无法获取父目录"))]
+                ),
+                rollback_errors_suffix(&rollback_errors)
+            ));
         };
         let temp = unique_temp_file(parent, "rename");
         if let Err(e) = fs::rename(io_path(source), io_path(&temp)) {
-            rollback_staged(&staged);
-            return Err(crate::i18n::tf("重命名失败: {}", &[&e.to_string()]));
+            let detail = format!("{} → {}: {}", display_path(source), display_path(target), e);
+            let rollback_errors = rollback_staged(&staged);
+            return Err(format!(
+                "{}{}",
+                crate::i18n::tf("重命名失败: {}", &[&detail]),
+                rollback_errors_suffix(&rollback_errors)
+            ));
         }
         staged.push((temp, target.clone(), source.clone()));
     }
-    let mut finalized: Vec<usize> = Vec::with_capacity(staged.len());
-    for (i, (temp, target, _source)) in staged.iter().enumerate() {
+    for (i, (temp, target, source)) in staged.iter().enumerate() {
         if let Err(e) = fs::rename(io_path(temp), io_path(target)) {
-            for &fi in finalized.iter().rev() {
-                let (_, ftarget, fsource) = &staged[fi];
-                let _ = fs::rename(io_path(ftarget), io_path(fsource));
-            }
-            for (rt, _, rsource) in staged.iter().skip(i) {
-                let _ = fs::rename(io_path(rt), io_path(rsource));
-            }
-            return Err(crate::i18n::tf("重命名失败: {}", &[&e.to_string()]));
+            let detail = format!("{} → {}: {}", display_path(source), display_path(target), e);
+            let rollback_errors = rollback_phase2(&staged, i);
+            return Err(format!(
+                "{}{}",
+                crate::i18n::tf("重命名失败: {}", &[&detail]),
+                rollback_errors_suffix(&rollback_errors)
+            ));
         }
-        finalized.push(i);
     }
     Ok(plan.operations.len())
 }
@@ -371,6 +423,39 @@ mod tests {
         assert_eq!(execute_batch_rename(&plan).unwrap(), 1);
         let upper = dir.path().join("Photo_1.jpg");
         assert!(upper.exists());
+        let entries: Vec<String> = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+            .collect();
+        assert!(
+            entries.iter().any(|name| name == "Photo_1.jpg"),
+            "case-only rename did not change entry casing: {entries:?}"
+        );
+    }
+
+    #[test]
+    fn execute_batch_rename_phase2_failure_restores_chain() {
+        let dir = tempfile::tempdir().unwrap();
+        let p1 = dir.path().join("1.txt");
+        let p2 = dir.path().join("2.txt");
+        let p3 = dir.path().join("3.txt");
+        fs::write(&p1, b"1").unwrap();
+        fs::write(&p2, b"2").unwrap();
+        fs::write(&p3, b"3").unwrap();
+        let plan = plan_batch_rename(&[p1, p2, p3], "{n}", 2, 1).unwrap();
+        assert_eq!(plan.operations.len(), 3);
+        let blocker = dir.path().join("4.txt");
+        fs::create_dir(&blocker).unwrap();
+        fs::write(blocker.join("keep"), b"k").unwrap();
+        let err = execute_batch_rename(&plan).unwrap_err();
+        assert!(
+            err.contains("4.txt"),
+            "error should identify the failed item: {err}"
+        );
+        assert_eq!(fs::read(dir.path().join("1.txt")).unwrap(), b"1");
+        assert_eq!(fs::read(dir.path().join("2.txt")).unwrap(), b"2");
+        assert_eq!(fs::read(dir.path().join("3.txt")).unwrap(), b"3");
+        assert!(dir.path().join("4.txt").join("keep").exists());
     }
 
     #[test]

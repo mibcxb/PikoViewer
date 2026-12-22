@@ -23,7 +23,7 @@
 
 ### 验证
 
-- 新增设置、收藏夹、直方图、同级文件夹、滚轮阈值、外部编辑器参数模板、文件操作、批量重命名、多图对比、查看器几何等单元测试；Windows 本机 194 项测试全部通过，`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、release 构建与 GUI 冒烟脚本通过。
+- 新增设置、收藏夹、直方图、同级文件夹、滚轮阈值、外部编辑器参数模板、文件操作、批量重命名、多图对比、查看器几何等单元测试；Windows 本机 197 项测试全部通过，`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、release 构建与 GUI 冒烟脚本通过。
 
 ## [1.0.0] - 2026-12-21
 

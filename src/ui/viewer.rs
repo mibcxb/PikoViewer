@@ -114,6 +114,24 @@ fn magnifier_image_center(
     image_center + (pointer - image_center) * (1.0 - target_scale / scale)
 }
 
+fn magnifier_should_show(
+    ctrl: bool,
+    fits: bool,
+    primary_down: bool,
+    pointer_in_canvas: bool,
+) -> bool {
+    !ctrl && fits && primary_down && pointer_in_canvas
+}
+
+fn clamp_loupe_center(pointer: egui::Pos2, avail: egui::Rect, size: f32) -> egui::Pos2 {
+    let radius = size * 0.5;
+    let min_x = avail.left() + radius;
+    let max_x = (avail.right() - radius).max(min_x);
+    let min_y = avail.top() + radius;
+    let max_y = (avail.bottom() - radius).max(min_y);
+    egui::pos2(pointer.x.clamp(min_x, max_x), pointer.y.clamp(min_y, max_y))
+}
+
 pub(crate) fn wheel_navigate_steps(accum: f32) -> (isize, f32) {
     let steps = (accum / WHEEL_NAV_STEP).trunc() as isize;
     (steps, accum - steps as f32 * WHEEL_NAV_STEP)
@@ -1572,10 +1590,16 @@ impl ImageBrowser {
                 && geom.image_rect.right() <= avail.right() + 0.5
                 && geom.image_rect.top() >= avail.top() - 0.5
                 && geom.image_rect.bottom() <= avail.bottom() + 0.5;
-            if !ctrl && fits && resp.is_pointer_button_down_on() {
-                if let Some(p) = pointer {
-                    self.magnifier_pos = Some(p);
-                }
+            let primary_down = ctx.input(|i| i.pointer.button_down(egui::PointerButton::Primary));
+            let pressed_on_canvas = resp.is_pointer_button_down_on();
+            let pointer_in_canvas = pointer.is_some_and(|p| avail.contains(p));
+            if magnifier_should_show(
+                ctrl,
+                fits,
+                primary_down && pressed_on_canvas,
+                pointer_in_canvas,
+            ) {
+                self.magnifier_pos = pointer;
             } else {
                 self.magnifier_pos = None;
             }
@@ -1647,17 +1671,7 @@ impl ImageBrowser {
         };
         let tex = doc.overview.clone();
         let (w, h) = (doc.width, doc.height);
-        let radius = MAGNIFIER_SIZE * 0.5;
-        let loupe_center = egui::pos2(
-            pointer.x.clamp(
-                avail.left() + radius,
-                (avail.right() - radius).max(avail.left() + radius),
-            ),
-            pointer.y.clamp(
-                avail.top() + radius,
-                (avail.bottom() - radius).max(avail.top() + radius),
-            ),
-        );
+        let loupe_center = clamp_loupe_center(pointer, avail, MAGNIFIER_SIZE);
         let rect = egui::Rect::from_center_size(loupe_center, Vec2::splat(MAGNIFIER_SIZE));
         let image_center = magnifier_image_center(
             pointer,
@@ -2183,6 +2197,9 @@ mod tests {
         let rot = viewer_geometry(avail, 4000, 2000, 1, 1.0, Vec2::ZERO, 24.0);
         assert_eq!(rot.display_w, 2000.0);
         assert_eq!(rot.display_h, 4000.0);
+        assert!((rot.image_rect.width() - 2000.0 * rot.scale).abs() < 0.01);
+        assert!((rot.image_rect.height() - 4000.0 * rot.scale).abs() < 0.01);
+        assert_eq!(rot.image_rect.center(), avail.center());
         assert_eq!(displayed_dims(4000, 2000, 3), (2000.0, 4000.0));
     }
 
@@ -2216,6 +2233,22 @@ mod tests {
         )
         .unwrap();
         assert!(z <= 64.0);
+
+        let right = egui::Rect::from_min_size(egui::pos2(500.0, 250.0), egui::vec2(200.0, 100.0));
+        let (zoom, pan) =
+            region_zoom_target(1.0, Vec2::ZERO, avail, image_rect, (800.0, 600.0), right).unwrap();
+        assert!((zoom - 4.0).abs() < 0.01);
+        assert!((pan.x + 800.0).abs() < 0.01, "unexpected pan {pan:?}");
+        assert!(pan.y.abs() < 0.01);
+        let corner = egui::Rect::from_min_size(egui::pos2(700.0, 500.0), egui::vec2(100.0, 100.0));
+        let (zoom, pan) =
+            region_zoom_target(1.0, Vec2::ZERO, avail, image_rect, (800.0, 600.0), corner).unwrap();
+        assert!((zoom - 6.0).abs() < 0.01);
+        assert!(
+            (pan.x + 2000.0).abs() < 0.01,
+            "unexpected clamped pan {pan:?}"
+        );
+        assert!((pan.y + 1500.0).abs() < 0.01);
     }
 
     #[test]
@@ -2229,6 +2262,38 @@ mod tests {
         let after = (pointer - c) / target_scale;
         assert!((before.x - after.x).abs() < 0.01);
         assert!((before.y - after.y).abs() < 0.01);
+        let avail = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 800.0));
+        let rotated = viewer_geometry(avail, 4000, 2000, 1, 1.0, Vec2::ZERO, 24.0);
+        let p = rotated.image_rect.center()
+            + Vec2::new(
+                rotated.image_rect.width() * 0.2,
+                rotated.image_rect.height() * 0.1,
+            );
+        let c = magnifier_image_center(p, rotated.image_rect.center(), rotated.scale, target_scale);
+        let before = (p - rotated.image_rect.center()) / rotated.scale;
+        let after = (p - c) / target_scale;
+        assert!((before.x - after.x).abs() < 0.01);
+        assert!((before.y - after.y).abs() < 0.01);
+    }
+
+    #[test]
+    fn magnifier_requires_primary_inside_fit_canvas() {
+        assert!(magnifier_should_show(false, true, true, true));
+        assert!(!magnifier_should_show(true, true, true, true));
+        assert!(!magnifier_should_show(false, false, true, true));
+        assert!(!magnifier_should_show(false, true, false, true));
+        assert!(!magnifier_should_show(false, true, true, false));
+    }
+
+    #[test]
+    fn clamp_loupe_center_keeps_loupe_in_canvas() {
+        let avail = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+        let inside = egui::pos2(400.0, 300.0);
+        assert_eq!(clamp_loupe_center(inside, avail, 160.0), inside);
+        let top_left = clamp_loupe_center(egui::pos2(5.0, 5.0), avail, 160.0);
+        assert_eq!(top_left, egui::pos2(80.0, 80.0));
+        let bottom_right = clamp_loupe_center(egui::pos2(795.0, 595.0), avail, 160.0);
+        assert_eq!(bottom_right, egui::pos2(720.0, 520.0));
     }
 
     #[test]
