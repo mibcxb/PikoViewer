@@ -70,7 +70,7 @@ impl ImageBrowser {
         selected: bool,
         icon: &str,
         tint: Color32,
-    ) -> (bool, bool) {
+    ) -> (bool, bool, egui::Response) {
         let label = label.into();
         let row_h = 28.0;
         let w = ui.available_width().max(120.0);
@@ -159,11 +159,11 @@ impl ImageBrowser {
             );
         }
         let row_clicked = resp.clicked();
-        let _ = resp.on_hover_text(&label);
+        let resp = resp.on_hover_text(&label);
         if selected && self.tree_scroll_to > 0 {
             self.tree_scroll_y = Some(rect.center().y - ui.max_rect().top());
         }
-        (row_clicked && !chev_clicked, chev_clicked)
+        (row_clicked && !chev_clicked, chev_clicked, resp)
     }
 
     pub(crate) fn tree_sidebar(&mut self, ui: &mut egui::Ui) {
@@ -174,6 +174,67 @@ impl ImageBrowser {
         let mut computer_open = self.tree_computer_open;
         let mut remote_to_connect: Option<crate::remote::RemoteConnection> = None;
         let id_base = ui.scope_id();
+        let mut favorites_open = self.favorites_open;
+
+        if !self.settings.favorites.is_empty() {
+            if self.tree_group_row(
+                ui,
+                id_base.with("grp_favorites"),
+                crate::i18n::t("收藏"),
+                favorites_open,
+            ) {
+                favorites_open = !favorites_open;
+            }
+            if favorites_open {
+                let current_idx =
+                    crate::config::favorite_index(&self.settings.favorites, &self.current_dir);
+                let favorites = self.settings.favorites.clone();
+                let mut remove_favorite: Option<PathBuf> = None;
+                for (idx, fav) in favorites.iter().enumerate() {
+                    let label = fav
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .map(|s| s.to_string())
+                        .unwrap_or_else(|| crate::paths::display_path(fav));
+                    let selected = current_idx == Some(idx);
+                    let id = id_base.with(("favorite", idx));
+                    let (clicked, _, resp) = self.tree_row(
+                        ui,
+                        id,
+                        &label,
+                        1,
+                        false,
+                        false,
+                        selected,
+                        "ic_star",
+                        if selected {
+                            pal().accent
+                        } else {
+                            pal().text_muted
+                        },
+                    );
+                    if clicked {
+                        if crate::paths::is_local_dir(fav) {
+                            go = Some(fav.clone());
+                        } else {
+                            self.toast = Some((crate::i18n::t("文件夹不存在"), Instant::now()));
+                        }
+                    }
+                    let fav_for_menu = fav.clone();
+                    resp.context_menu(|ui| {
+                        if ui.button(crate::i18n::t("取消收藏")).clicked() {
+                            remove_favorite = Some(fav_for_menu.clone());
+                            ui.close();
+                        }
+                    });
+                }
+                if let Some(path) = remove_favorite {
+                    crate::config::toggle_favorite(&mut self.settings.favorites, &path);
+                    self.settings_dirty = true;
+                }
+            }
+        }
+        self.favorites_open = favorites_open;
 
         if self.tree_group_row(
             ui,
@@ -201,7 +262,7 @@ impl ImageBrowser {
                 if path.is_dir() {
                     let selected = self.current_dir == path;
                     let id = id_base.with(("quick", label.clone()));
-                    let (clicked, _) = self.tree_row(
+                    let (clicked, _, _) = self.tree_row(
                         ui,
                         id,
                         label,
@@ -227,7 +288,7 @@ impl ImageBrowser {
             } else {
                 let selected = self.current_dir == root;
                 let id = id_base.with(("remote_root", conn.key()));
-                let (clicked, _) = self.tree_row(
+                let (clicked, _, _) = self.tree_row(
                     ui,
                     id,
                     conn.display_path(),
@@ -348,7 +409,7 @@ impl ImageBrowser {
         } else {
             "ic_folder_tree"
         };
-        let (clicked, chev) = self.tree_row(
+        let (clicked, chev, _) = self.tree_row(
             ui,
             id,
             &name,

@@ -305,5 +305,12 @@
     "无法校验 SFTP 主机密钥：{}": "Failed to verify SFTP host key: {}",
     "无法写入 ~/.ssh/known_hosts：{}": "Failed to write ~/.ssh/known_hosts: {}",
     "SFTP 主机密钥与 ~/.ssh/known_hosts 中记录不一致，已拒绝连接（可能是服务器密钥变更或中间人攻击）": "The SFTP host key does not match ~/.ssh/known_hosts; connection refused (the server key may have changed or this may be a man-in-the-middle attack)",
-    "WebDAV 响应过大或读取失败": "WebDAV response is too large or could not be read"
+    "WebDAV 响应过大或读取失败": "WebDAV response is too large or could not be read",
+    "收藏": "Favorites",
+    "收藏当前文件夹": "Add current folder to favorites",
+    "取消收藏当前文件夹": "Remove current folder from favorites",
+    "取消收藏": "Remove from favorites",
+    "文件夹不存在": "Folder does not exist",
+    "已收藏当前文件夹": "Added current folder to favorites",
+    "已取消收藏当前文件夹": "Removed current folder from favorites"
 }

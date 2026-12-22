@@ -679,9 +679,10 @@ impl ImageBrowser {
             self.grid_size_menu(ui);
             self.sort_menu(ui);
             if compact {
-                self.toolbar_overflow_menu(ui);
+                self.toolbar_overflow_menu(ui, true);
             } else {
                 self.toolbar_view_options(ui);
+                self.toolbar_overflow_menu(ui, false);
             }
             ui.add(
                 egui::TextEdit::singleline(&mut self.filter)
@@ -716,9 +717,33 @@ impl ImageBrowser {
         }
     }
 
-    fn toolbar_overflow_menu(&mut self, ui: &mut egui::Ui) {
+    fn toolbar_overflow_menu(&mut self, ui: &mut egui::Ui, compact: bool) {
         let resp = ui.menu_button("…", |ui| {
-            self.toolbar_view_options(ui);
+            if compact {
+                self.toolbar_view_options(ui);
+                ui.separator();
+            }
+            let is_local = crate::paths::is_local_dir(&self.current_dir);
+            let is_fav = crate::config::is_favorite(&self.settings.favorites, &self.current_dir);
+            let label = if is_fav {
+                crate::i18n::t("取消收藏当前文件夹")
+            } else {
+                crate::i18n::t("收藏当前文件夹")
+            };
+            if ui.add_enabled(is_local, egui::Button::new(label)).clicked() {
+                let added =
+                    crate::config::toggle_favorite(&mut self.settings.favorites, &self.current_dir);
+                self.settings_dirty = true;
+                self.toast = Some((
+                    if added {
+                        crate::i18n::t("已收藏当前文件夹")
+                    } else {
+                        crate::i18n::t("已取消收藏当前文件夹")
+                    },
+                    Instant::now(),
+                ));
+                ui.close();
+            }
         });
         resp.response.on_hover_text(crate::i18n::t("更多选项"));
     }

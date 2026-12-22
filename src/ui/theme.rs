@@ -55,7 +55,7 @@ pub(crate) fn install_logo(ctx: &egui::Context) -> TextureHandle {
 
 /// Icons are embedded at compile time so release binaries are self-contained
 /// across Windows/macOS/Linux.
-const ICON_SVGS: [(&str, &[u8]); 23] = [
+const ICON_SVGS: [(&str, &[u8]); 24] = [
     (
         "ic_folder_upward",
         include_bytes!("../../assets/icons/ic_folder_upward.svg"),
@@ -133,6 +133,7 @@ const ICON_SVGS: [(&str, &[u8]); 23] = [
         "ic_server",
         include_bytes!("../../assets/icons/ic_server.svg"),
     ),
+    ("ic_star", include_bytes!("../../assets/icons/ic_star.svg")),
 ];
 
 pub(crate) struct IconTex {

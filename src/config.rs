@@ -153,18 +153,15 @@ pub(crate) fn normalize_favorites(paths: Vec<PathBuf>) -> Vec<PathBuf> {
     out
 }
 
-#[allow(dead_code)]
 pub(crate) fn favorite_index(favorites: &[PathBuf], path: &Path) -> Option<usize> {
     let key = favorite_key(path);
     favorites.iter().position(|f| favorite_key(f) == key)
 }
 
-#[allow(dead_code)]
 pub(crate) fn is_favorite(favorites: &[PathBuf], path: &Path) -> bool {
     favorite_index(favorites, path).is_some()
 }
 
-#[allow(dead_code)]
 pub(crate) fn toggle_favorite(favorites: &mut Vec<PathBuf>, path: &Path) -> bool {
     if let Some(i) = favorite_index(favorites, path) {
         favorites.remove(i);

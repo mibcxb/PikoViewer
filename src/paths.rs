@@ -358,12 +358,10 @@ pub(crate) fn is_file(p: &Path) -> bool {
     file_stat(p).is_some_and(|m| !m.is_dir)
 }
 
-#[allow(dead_code)]
 pub(crate) fn is_local_path(p: &Path) -> bool {
     !is_archive_entry(p) && !remote::is_remote_path(p)
 }
 
-#[allow(dead_code)]
 pub(crate) fn is_local_dir(p: &Path) -> bool {
     is_local_path(p) && is_dir(p)
 }
