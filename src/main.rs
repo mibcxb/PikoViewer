@@ -117,8 +117,9 @@ fn browser_shortcuts_blocked(
     rename: bool,
     help: bool,
     about: bool,
+    batch_rename: bool,
 ) -> bool {
-    new_folder || pending_paste || confirm_delete || rename || help || about
+    new_folder || pending_paste || confirm_delete || rename || help || about || batch_rename
 }
 
 struct Smoke {
@@ -218,6 +219,7 @@ struct ImageBrowser {
     selection_multi: HashSet<PathBuf>,
     selection_anchor: Option<PathBuf>,
     rename_target: Option<(PathBuf, String)>,
+    batch_rename: Option<ui::batch_rename::BatchRenameUi>,
     confirm_delete: Option<Vec<PathBuf>>,
     show_settings: bool,
     show_help: bool,
@@ -414,6 +416,7 @@ impl ImageBrowser {
             selection_multi: HashSet::new(),
             selection_anchor: None,
             rename_target: None,
+            batch_rename: None,
             confirm_delete: None,
             show_settings: false,
             show_help: false,
@@ -1658,6 +1661,7 @@ impl ImageBrowser {
             self.rename_target.is_some(),
             self.show_help,
             self.show_about,
+            self.batch_rename.is_some(),
         ) {
             return;
         }
@@ -1703,17 +1707,27 @@ impl ImageBrowser {
                 }
             }
         }
-        if pressed(Key::F2)
-            && let Some(p) = self.selected.clone()
-            && !is_archive_entry(&p)
-            && !remote::is_remote_path(&p)
-        {
-            let name = p
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .to_string();
-            self.rename_target = Some((p, name));
+        if pressed(Key::F2) {
+            let selected: HashSet<PathBuf> = if self.selection_multi.is_empty() {
+                self.selected.iter().cloned().collect()
+            } else {
+                self.selection_multi.clone()
+            };
+            let candidates =
+                crate::batch_rename::batch_rename_candidates(&self.filtered_files(), &selected);
+            if candidates.len() >= 2 {
+                self.open_batch_rename_dialog(ctx);
+            } else if let Some(p) = self.selected.clone()
+                && !is_archive_entry(&p)
+                && !remote::is_remote_path(&p)
+            {
+                let name = p
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .to_string();
+                self.rename_target = Some((p, name));
+            }
         }
         if pressed(Key::Backspace) {
             self.go_up();
@@ -2314,25 +2328,28 @@ mod tests {
     #[test]
     fn browser_shortcuts_blocked_while_dialogs_open() {
         assert!(browser_shortcuts_blocked(
-            true, false, false, false, false, false
+            true, false, false, false, false, false, false
         ));
         assert!(browser_shortcuts_blocked(
-            false, true, false, false, false, false
+            false, true, false, false, false, false, false
         ));
         assert!(browser_shortcuts_blocked(
-            false, false, true, false, false, false
+            false, false, true, false, false, false, false
         ));
         assert!(browser_shortcuts_blocked(
-            false, false, false, true, false, false
+            false, false, false, true, false, false, false
         ));
         assert!(browser_shortcuts_blocked(
-            false, false, false, false, true, false
+            false, false, false, false, true, false, false
         ));
         assert!(browser_shortcuts_blocked(
-            false, false, false, false, false, true
+            false, false, false, false, false, true, false
+        ));
+        assert!(browser_shortcuts_blocked(
+            false, false, false, false, false, false, true
         ));
         assert!(!browser_shortcuts_blocked(
-            false, false, false, false, false, false
+            false, false, false, false, false, false, false
         ));
     }
 }

@@ -1,5 +1,4 @@
 //! Batch rename planning and two-phase execution for local files.
-#![allow(dead_code)]
 
 use std::collections::HashSet;
 use std::fs;

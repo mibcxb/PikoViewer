@@ -266,6 +266,11 @@ impl ImageBrowser {
                     ui.close();
                 }
             }
+            if ui.button(crate::i18n::t("批量重命名…")).clicked() {
+                let ctx = ui.ctx().clone();
+                self.open_batch_rename_dialog(&ctx);
+                ui.close();
+            }
             if crate::paths::is_local_file(f) && !self.settings.external_editors.is_empty() {
                 let editors = self.settings.external_editors.clone();
                 let mut chosen: Option<usize> = None;
@@ -503,6 +508,7 @@ impl ImageBrowser {
     }
 
     pub(crate) fn show_dialogs(&mut self, ctx: &egui::Context) {
+        self.draw_batch_rename_dialog(ctx);
         if let Some((path, mut name)) = self.rename_target.clone() {
             let mut apply = false;
             let mut cancel = false;
@@ -972,6 +978,22 @@ impl ImageBrowser {
             {
                 let ctx = ui.ctx().clone();
                 self.start_paste(&ctx);
+                ui.close();
+            }
+            let selected: std::collections::HashSet<PathBuf> = if self.selection_multi.is_empty() {
+                self.selected.iter().cloned().collect()
+            } else {
+                self.selection_multi.clone()
+            };
+            let has_local =
+                !crate::batch_rename::batch_rename_candidates(&self.filtered_files(), &selected)
+                    .is_empty();
+            if ui
+                .add_enabled(has_local, egui::Button::new(crate::i18n::t("批量重命名…")))
+                .clicked()
+            {
+                let ctx = ui.ctx().clone();
+                self.open_batch_rename_dialog(&ctx);
                 ui.close();
             }
         });

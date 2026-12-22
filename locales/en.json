@@ -376,5 +376,16 @@
     "文件名不能为空": "File name cannot be empty",
     "文件名包含非法字符": "File name contains invalid characters",
     "文件名为保留名称": "File name is a reserved name",
-    "文件名不能以点或空格结尾": "File name cannot end with a dot or space"
+    "文件名不能以点或空格结尾": "File name cannot end with a dot or space",
+    "批量重命名": "Batch Rename",
+    "批量重命名…": "Batch Rename…",
+    "已选择 {} 个文件": "{} file(s) selected",
+    "模板": "Template",
+    "起始序号": "Start number",
+    "步长": "Step",
+    "占位符：{name} 原文件名，{n} 序号，{n:3} 补零序号": "Placeholders: {name} original name, {n} counter, {n:3} zero-padded counter",
+    "{} 项名称未变化（将跳过）": "{} item(s) unchanged (will be skipped)",
+    "已重命名 {} 项": "Renamed {} item(s)",
+    "已重命名 {} 项，跳过 {} 项": "Renamed {} item(s), skipped {}",
+    "起始序号必须为非负整数": "Start number must be a non-negative integer"
 }
