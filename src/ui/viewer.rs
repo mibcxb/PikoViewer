@@ -270,10 +270,11 @@ fn drag_start_point(
 fn viewer_pan_allowed(
     dragged: bool,
     region_active: bool,
+    region_suppressed: bool,
     magnifier_active: bool,
     ctrl: bool,
 ) -> bool {
-    dragged && !region_active && !magnifier_active && !ctrl
+    dragged && !region_active && !region_suppressed && !magnifier_active && !ctrl
 }
 
 fn region_zoom_commit_allowed(ctrl: bool, region_active: bool, drag_stopped: bool) -> bool {
@@ -1158,6 +1159,7 @@ impl ImageBrowser {
         self.slideshow_fade_start = None;
         self.magnifier_pos = None;
         self.region_drag = None;
+        self.region_pan_suppressed = false;
         self.crop_mode = None;
         self.pan = Vec2::ZERO;
         self.zoom = 1.0;
@@ -1280,6 +1282,7 @@ impl ImageBrowser {
         }
         self.magnifier_pos = None;
         self.region_drag = None;
+        self.region_pan_suppressed = false;
         self.crop_mode = Some(CropModeState::default());
     }
 
@@ -1802,6 +1805,7 @@ impl ImageBrowser {
             });
             if scroll != 0.0 {
                 self.magnifier_pos = None;
+                self.region_pan_suppressed = self.region_drag.is_some();
                 self.region_drag = None;
                 let anchor = ctx
                     .input(|i| i.pointer.hover_pos())
@@ -1834,6 +1838,7 @@ impl ImageBrowser {
             {
                 let p = clamp_point(p, geom.image_rect);
                 self.region_drag = Some((p, p));
+                self.region_pan_suppressed = false;
                 self.magnifier_pos = None;
             }
             if resp.dragged()
@@ -1846,25 +1851,28 @@ impl ImageBrowser {
             let had_region = self.region_drag.is_some();
             if !ctrl && had_region {
                 self.region_drag = None;
+                self.region_pan_suppressed = true;
             }
-            if resp.drag_stopped()
-                && region_zoom_commit_allowed(ctrl, had_region, true)
-                && let Some((start, end)) = self.region_drag.take()
-            {
-                let selection = egui::Rect::from_two_pos(start, end);
-                if let Some((zoom, pan)) = region_zoom_target(
-                    self.zoom,
-                    self.pan,
-                    avail,
-                    geom.image_rect,
-                    (geom.display_w, geom.display_h),
-                    selection,
-                ) {
-                    self.zoom = zoom;
-                    self.pan = pan;
-                    self.wheel_nav_accum = 0.0;
-                    self.magnifier_pos = None;
+            if resp.drag_stopped() {
+                if region_zoom_commit_allowed(ctrl, had_region, true)
+                    && let Some((start, end)) = self.region_drag.take()
+                {
+                    let selection = egui::Rect::from_two_pos(start, end);
+                    if let Some((zoom, pan)) = region_zoom_target(
+                        self.zoom,
+                        self.pan,
+                        avail,
+                        geom.image_rect,
+                        (geom.display_w, geom.display_h),
+                        selection,
+                    ) {
+                        self.zoom = zoom;
+                        self.pan = pan;
+                        self.wheel_nav_accum = 0.0;
+                        self.magnifier_pos = None;
+                    }
                 }
+                self.region_pan_suppressed = false;
             }
             let fits = geom.image_rect.left() >= avail.left() - 0.5
                 && geom.image_rect.right() <= avail.right() + 0.5
@@ -1885,11 +1893,13 @@ impl ImageBrowser {
             }
         } else {
             self.region_drag = None;
+            self.region_pan_suppressed = false;
             self.magnifier_pos = None;
         }
         if viewer_pan_allowed(
             resp.dragged(),
             self.region_drag.is_some(),
+            self.region_pan_suppressed,
             self.magnifier_pos.is_some(),
             ctrl,
         ) {
@@ -1906,6 +1916,7 @@ impl ImageBrowser {
             self.pan = Vec2::ZERO;
             self.magnifier_pos = None;
             self.region_drag = None;
+            self.region_pan_suppressed = false;
         }
     }
 
@@ -2694,10 +2705,12 @@ mod tests {
 
     #[test]
     fn region_drag_blocks_pan_and_requires_control_to_commit() {
-        assert!(!viewer_pan_allowed(true, true, false, false));
-        assert!(!viewer_pan_allowed(true, false, true, false));
-        assert!(!viewer_pan_allowed(true, false, false, true));
-        assert!(viewer_pan_allowed(true, false, false, false));
+        assert!(!viewer_pan_allowed(true, true, false, false, false));
+        assert!(!viewer_pan_allowed(true, false, true, false, false));
+        assert!(!viewer_pan_allowed(true, false, false, true, false));
+        assert!(!viewer_pan_allowed(true, false, false, false, true));
+        assert!(viewer_pan_allowed(true, false, false, false, false));
+        assert!(!viewer_pan_allowed(false, false, false, false, false));
         assert!(region_zoom_commit_allowed(true, true, true));
         assert!(!region_zoom_commit_allowed(false, true, true));
         assert!(!region_zoom_commit_allowed(true, false, true));

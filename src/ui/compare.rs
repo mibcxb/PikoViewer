@@ -31,7 +31,11 @@ pub(crate) struct CompareEvent {
     pub(crate) image: Result<egui::ColorImage, String>,
 }
 
-pub(crate) fn compare_candidates(files: &[PathBuf], selected: &HashSet<PathBuf>) -> Vec<PathBuf> {
+pub(crate) fn compare_candidates(
+    files: &[PathBuf],
+    selected: &HashSet<PathBuf>,
+    dirs: &HashSet<PathBuf>,
+) -> Vec<PathBuf> {
     files
         .iter()
         .filter(|p| {
@@ -39,6 +43,7 @@ pub(crate) fn compare_candidates(files: &[PathBuf], selected: &HashSet<PathBuf>)
                 && is_media_ext(p)
                 && !is_video_ext(p)
                 && !is_gif(p)
+                && !dirs.contains(*p)
                 && !crate::paths::is_local_dir(p)
         })
         .cloned()
@@ -196,7 +201,7 @@ impl ImageBrowser {
             self.selection_multi.clone()
         };
         let files = self.filtered_files();
-        let paths = compare_candidates(&files, &selected);
+        let paths = compare_candidates(&files, &selected, &self.view_dirs);
         if !(2..=4).contains(&paths.len()) {
             self.toast = Some((
                 crate::i18n::t("请选择 2–4 张静态图片进行对比"),
@@ -488,9 +493,20 @@ mod tests {
             PathBuf::from("clip.mp4"),
         ]);
         assert_eq!(
-            compare_candidates(&files, &selected),
+            compare_candidates(&files, &selected, &HashSet::new()),
             vec![PathBuf::from("b.jpg"), PathBuf::from("a.png")]
         );
+    }
+
+    #[test]
+    fn compare_candidates_exclude_remote_and_archive_dirs() {
+        let remote_dir = PathBuf::from("smb://host/share/folder.jpg");
+        let archive_dir = PathBuf::from("a.zip!/sub.jpg");
+        let image = PathBuf::from("smb://host/share/a.jpg");
+        let files = vec![remote_dir.clone(), archive_dir.clone(), image.clone()];
+        let selected = HashSet::from([remote_dir.clone(), archive_dir.clone(), image.clone()]);
+        let dirs = HashSet::from([remote_dir, archive_dir]);
+        assert_eq!(compare_candidates(&files, &selected, &dirs), vec![image]);
     }
 
     #[test]
@@ -564,8 +580,9 @@ mod tests {
         let image = dir.path().join("a.jpg");
         std::fs::write(&image, b"x").unwrap();
         let files = vec![folder.clone(), image.clone()];
-        let selected = HashSet::from([folder, image.clone()]);
-        assert_eq!(compare_candidates(&files, &selected), vec![image]);
+        let selected = HashSet::from([folder.clone(), image.clone()]);
+        let dirs = HashSet::from([folder]);
+        assert_eq!(compare_candidates(&files, &selected, &dirs), vec![image]);
     }
 
     #[test]

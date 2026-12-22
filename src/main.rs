@@ -241,6 +241,7 @@ struct ImageBrowser {
     pan: Vec2,
     magnifier_pos: Option<egui::Pos2>,
     region_drag: Option<(egui::Pos2, egui::Pos2)>,
+    region_pan_suppressed: bool,
     crop_mode: Option<ui::viewer::CropModeState>,
     rotation: u16,
     flip_h: bool,
@@ -453,6 +454,7 @@ impl ImageBrowser {
             pan: Vec2::ZERO,
             magnifier_pos: None,
             region_drag: None,
+            region_pan_suppressed: false,
             crop_mode: None,
             rotation: 0,
             flip_h: false,
@@ -1385,6 +1387,7 @@ impl ImageBrowser {
         self.wheel_nav_accum = 0.0;
         self.magnifier_pos = None;
         self.region_drag = None;
+        self.region_pan_suppressed = false;
         self.crop_mode = None;
     }
 
@@ -1666,6 +1669,7 @@ impl ImageBrowser {
         if pressed(Key::Escape) {
             if self.region_drag.take().is_some() {
                 self.magnifier_pos = None;
+                self.region_pan_suppressed = true;
             } else if self.fullscreen {
                 self.toggle_fullscreen(ctx);
             } else {
@@ -2100,7 +2104,13 @@ impl eframe::App for ImageBrowser {
         self.handle_dropped_files(&ctx);
 
         if self.compare.is_some() {
-            self.handle_compare_keys(&ctx);
+            if !viewer_shortcuts_blocked(
+                self.export_dialog.is_some(),
+                self.contact_sheet_dialog.is_some(),
+                self.batch_rename.is_some(),
+            ) {
+                self.handle_compare_keys(&ctx);
+            }
             self.compare_ui(ui, &ctx);
             self.show_toast(&ctx);
             self.show_dialogs(&ctx);
