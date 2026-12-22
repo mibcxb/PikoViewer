@@ -1,10 +1,11 @@
 //! Image export pipeline: transforms, crop, resize, encoding and safe writes.
-#![allow(dead_code)]
 
 use std::fs;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
+use std::thread;
 
+use crossbeam_channel::{Receiver, Sender};
 use image::imageops::FilterType;
 use image::{DynamicImage, ImageFormat};
 
@@ -272,6 +273,7 @@ pub(crate) fn default_export_destination(source: &Path, format: ExportFormat) ->
     parent.join(format!("{stem}_edited.{}", format.extension()))
 }
 
+#[allow(dead_code)]
 pub(crate) fn resolve_destination(
     base: &Path,
     input: &str,
@@ -391,6 +393,38 @@ pub(crate) fn execute_export(job: &ExportJob) -> Result<PathBuf, String> {
     let bytes = encode_image(&processed, job.spec.format, job.spec.quality)?;
     write_export_file(&job.dest, &bytes)?;
     Ok(job.dest.clone())
+}
+
+pub(crate) enum ExportTask {
+    Image(ExportJob),
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct ExportOutcome {
+    pub(crate) dest: PathBuf,
+    pub(crate) result: Result<(), String>,
+}
+
+pub(crate) fn spawn_export_worker(
+    rx: Receiver<ExportTask>,
+    tx: Sender<ExportOutcome>,
+    ctx: egui::Context,
+) {
+    let _ = thread::Builder::new()
+        .name("export-worker".into())
+        .spawn(move || {
+            while let Ok(task) = rx.recv() {
+                let outcome = match task {
+                    ExportTask::Image(job) => {
+                        let dest = job.dest.clone();
+                        let result = execute_export(&job).map(|_| ());
+                        ExportOutcome { dest, result }
+                    }
+                };
+                let _ = tx.send(outcome);
+                ctx.request_repaint();
+            }
+        });
 }
 
 #[cfg(test)]
@@ -548,6 +582,37 @@ mod tests {
             resolve_destination(&dir.path().join("missing"), "o.png", ExportFormat::Png).is_err()
         );
         assert!(resolve_export_destination(&src, "a.jpg", ExportFormat::Jpeg).is_err());
+    }
+
+    #[test]
+    fn export_worker_runs_image_task() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("s.png");
+        sample().save(&src).unwrap();
+        let dest = dir.path().join("o.png");
+        let ctx = eframe::egui::Context::default();
+        let (req_tx, req_rx) = crossbeam_channel::unbounded();
+        let (res_tx, res_rx) = crossbeam_channel::unbounded();
+        spawn_export_worker(req_rx, res_tx, ctx);
+        req_tx
+            .send(ExportTask::Image(ExportJob {
+                source: src,
+                dest: dest.clone(),
+                spec: ExportSpec {
+                    format: ExportFormat::Png,
+                    quality: 90,
+                    transform: TransformSpec::default(),
+                    crop: None,
+                    resize: None,
+                },
+            }))
+            .unwrap();
+        let out = res_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        assert!(out.result.is_ok());
+        assert_eq!(out.dest, dest);
+        assert!(dest.exists());
     }
 
     #[test]

@@ -271,6 +271,28 @@ impl ImageBrowser {
                 self.open_batch_rename_dialog(&ctx);
                 ui.close();
             }
+            if crate::export::is_exportable_source(f) {
+                if ui.button(crate::i18n::t("另存为…")).clicked() {
+                    let ctx = ui.ctx().clone();
+                    self.open_export_dialog_for(
+                        f.to_path_buf(),
+                        crate::ui::export_dialog::ExportDialogMode::SaveAs,
+                        crate::decode::collect_file_meta(f).dims,
+                    );
+                    ui.close();
+                    ctx.request_repaint();
+                }
+                if ui.button(crate::i18n::t("调整尺寸…")).clicked() {
+                    let ctx = ui.ctx().clone();
+                    self.open_export_dialog_for(
+                        f.to_path_buf(),
+                        crate::ui::export_dialog::ExportDialogMode::Resize,
+                        crate::decode::collect_file_meta(f).dims,
+                    );
+                    ui.close();
+                    ctx.request_repaint();
+                }
+            }
             if crate::paths::is_local_file(f) && !self.settings.external_editors.is_empty() {
                 let editors = self.settings.external_editors.clone();
                 let mut chosen: Option<usize> = None;
@@ -514,6 +536,7 @@ impl ImageBrowser {
 
     pub(crate) fn show_dialogs(&mut self, ctx: &egui::Context) {
         self.draw_batch_rename_dialog(ctx);
+        self.draw_export_dialog(ctx);
         if let Some((path, mut name)) = self.rename_target.clone() {
             let mut apply = false;
             let mut cancel = false;

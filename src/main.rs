@@ -112,6 +112,7 @@ fn reset_slideshow_after_manual_navigation(bag: &mut Vec<PathBuf>, fade: &mut Op
     *fade = None;
 }
 
+#[allow(clippy::too_many_arguments)]
 fn browser_shortcuts_blocked(
     new_folder: bool,
     pending_paste: bool,
@@ -120,8 +121,16 @@ fn browser_shortcuts_blocked(
     help: bool,
     about: bool,
     batch_rename: bool,
+    export_dialog: bool,
 ) -> bool {
-    new_folder || pending_paste || confirm_delete || rename || help || about || batch_rename
+    new_folder
+        || pending_paste
+        || confirm_delete
+        || rename
+        || help
+        || about
+        || batch_rename
+        || export_dialog
 }
 
 struct Smoke {
@@ -189,6 +198,10 @@ struct ImageBrowser {
     compare: Option<ui::compare::CompareState>,
     compare_tx: XSender<ui::compare::CompareEvent>,
     compare_rx: XReceiver<ui::compare::CompareEvent>,
+    export_dialog: Option<ui::export_dialog::ExportDialog>,
+    export_running: bool,
+    export_tx: XSender<export::ExportTask>,
+    export_rx: XReceiver<export::ExportOutcome>,
     gif: Option<GifAnim>,
     gif_path: Option<PathBuf>,
     gif_pending: HashMap<PathBuf, u64>,
@@ -311,6 +324,9 @@ impl ImageBrowser {
         let (copy_tx, copy_rx) = unbounded();
         let (file_op_tx, file_op_rx) = unbounded();
         let (compare_tx, compare_rx) = unbounded();
+        let (export_req_tx, export_req_rx) = unbounded();
+        let (export_res_tx, export_res_rx) = unbounded();
+        export::spawn_export_worker(export_req_rx, export_res_tx, ctx.clone());
         let (remote_connect_tx, remote_connect_rx) = unbounded();
         let (remote_meta_tx, remote_meta_rx) = unbounded();
 
@@ -392,6 +408,10 @@ impl ImageBrowser {
             compare: None,
             compare_tx,
             compare_rx,
+            export_dialog: None,
+            export_running: false,
+            export_tx: export_req_tx,
+            export_rx: export_res_rx,
             gif: None,
             gif_path: None,
             gif_pending: HashMap::new(),
@@ -937,6 +957,7 @@ impl ImageBrowser {
         self.poll_copy_results(ctx);
         self.poll_file_ops_results(ctx);
         self.poll_compare_results(ctx);
+        self.poll_export_results(ctx);
         self.poll_tree_results(ctx);
         self.poll_search_results(ctx);
         self.poll_scan_results(ctx);
@@ -1108,6 +1129,30 @@ impl ImageBrowser {
             self.toast = Some((msg, Instant::now()));
             if self.current_dir == done.dest {
                 self.refresh_dir();
+            }
+            ctx.request_repaint();
+        }
+    }
+
+    fn poll_export_results(&mut self, ctx: &egui::Context) {
+        while let Ok(out) = self.export_rx.try_recv() {
+            self.export_running = false;
+            match out.result {
+                Ok(()) => {
+                    self.export_dialog = None;
+                    self.toast = Some((crate::i18n::t("已导出"), Instant::now()));
+                    if out.dest.parent() == Some(self.current_dir.as_path()) {
+                        self.refresh_dir();
+                    }
+                }
+                Err(e) => {
+                    if let Some(dialog) = self.export_dialog.as_mut() {
+                        dialog.error = Some(e);
+                        dialog.confirm_overwrite = false;
+                    } else {
+                        self.toast = Some((e, Instant::now()));
+                    }
+                }
             }
             ctx.request_repaint();
         }
@@ -1559,6 +1604,9 @@ impl ImageBrowser {
     }
 
     fn handle_viewer_keys(&mut self, ctx: &egui::Context) {
+        if self.export_dialog.is_some() {
+            return;
+        }
         let mods = ctx.input(|i| i.modifiers);
         let plain = !(mods.ctrl || mods.command || mods.alt);
         let pressed = |k: Key| ctx.input(|i| i.key_pressed(k));
@@ -1610,6 +1658,9 @@ impl ImageBrowser {
         }
         if plain && pressed(Key::I) {
             self.show_info = !self.show_info;
+        }
+        if plain && pressed(Key::S) {
+            self.open_export_save_dialog(ctx);
         }
         if plain
             && pressed(Key::E)
@@ -1680,6 +1731,7 @@ impl ImageBrowser {
             self.show_help,
             self.show_about,
             self.batch_rename.is_some(),
+            self.export_dialog.is_some(),
         ) {
             return;
         }
@@ -2358,28 +2410,31 @@ mod tests {
     #[test]
     fn browser_shortcuts_blocked_while_dialogs_open() {
         assert!(browser_shortcuts_blocked(
-            true, false, false, false, false, false, false
+            true, false, false, false, false, false, false, false
         ));
         assert!(browser_shortcuts_blocked(
-            false, true, false, false, false, false, false
+            false, true, false, false, false, false, false, false
         ));
         assert!(browser_shortcuts_blocked(
-            false, false, true, false, false, false, false
+            false, false, true, false, false, false, false, false
         ));
         assert!(browser_shortcuts_blocked(
-            false, false, false, true, false, false, false
+            false, false, false, true, false, false, false, false
         ));
         assert!(browser_shortcuts_blocked(
-            false, false, false, false, true, false, false
+            false, false, false, false, true, false, false, false
         ));
         assert!(browser_shortcuts_blocked(
-            false, false, false, false, false, true, false
+            false, false, false, false, false, true, false, false
         ));
         assert!(browser_shortcuts_blocked(
-            false, false, false, false, false, false, true
+            false, false, false, false, false, false, true, false
+        ));
+        assert!(browser_shortcuts_blocked(
+            false, false, false, false, false, false, false, true
         ));
         assert!(!browser_shortcuts_blocked(
-            false, false, false, false, false, false, false
+            false, false, false, false, false, false, false, false
         ));
     }
 }

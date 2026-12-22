@@ -974,6 +974,7 @@ impl ImageBrowser {
         self.slideshow_fade_start = None;
         self.magnifier_pos = None;
         self.region_drag = None;
+        self.export_dialog = None;
         self.pan = Vec2::ZERO;
         self.zoom = 1.0;
     }
@@ -1058,7 +1059,22 @@ impl ImageBrowser {
         Self::dark_button_sized(ui, text, tip, active, Vec2::new(0.0, 28.0))
     }
 
+    fn viewer_export_actions(&mut self, ui: &mut egui::Ui) {
+        if ui.button(crate::i18n::t("另存为… (S)")).clicked() {
+            let ctx = ui.ctx().clone();
+            self.open_export_save_dialog(&ctx);
+            ui.close();
+        }
+        if ui.button(crate::i18n::t("调整尺寸…")).clicked() {
+            let ctx = ui.ctx().clone();
+            self.open_export_resize_dialog(&ctx);
+            ui.close();
+        }
+    }
+
     fn viewer_secondary_actions(&mut self, ui: &mut egui::Ui, slideshow: bool) {
+        self.viewer_export_actions(ui);
+        ui.separator();
         if ui
             .button(crate::i18n::t("旋转"))
             .on_hover_text(crate::i18n::t("顺时针旋转 (R)"))
@@ -1242,6 +1258,9 @@ impl ImageBrowser {
                         {
                             self.show_info = !self.show_info;
                         }
+                        ui.menu_button(crate::i18n::t("导出"), |ui| {
+                            self.viewer_export_actions(ui);
+                        });
                         if Self::dark_toggle_button(
                             ui,
                             if slideshow {
