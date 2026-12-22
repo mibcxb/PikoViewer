@@ -358,6 +358,21 @@ pub(crate) fn is_file(p: &Path) -> bool {
     file_stat(p).is_some_and(|m| !m.is_dir)
 }
 
+#[allow(dead_code)]
+pub(crate) fn is_local_path(p: &Path) -> bool {
+    !is_archive_entry(p) && !remote::is_remote_path(p)
+}
+
+#[allow(dead_code)]
+pub(crate) fn is_local_dir(p: &Path) -> bool {
+    is_local_path(p) && is_dir(p)
+}
+
+#[allow(dead_code)]
+pub(crate) fn is_local_file(p: &Path) -> bool {
+    is_local_path(p) && is_file(p)
+}
+
 pub(crate) fn display_path(p: &Path) -> String {
     if remote::is_remote_path(p) {
         remote::display_path(p)
@@ -637,5 +652,19 @@ mod tests {
             strip_verbatim(Path::new(r"C:\pics\a.jpg")),
             PathBuf::from(r"C:\pics\a.jpg")
         );
+    }
+
+    #[test]
+    fn local_path_helpers_reject_archive_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("photo.jpg");
+        std::fs::write(&file, b"x").unwrap();
+        assert!(is_local_path(&file));
+        assert!(is_local_file(&file));
+        assert!(is_local_dir(dir.path()));
+        let archive_entry = archive_join_inner(&dir.path().join("x.zip"), "inner/a.jpg");
+        assert!(!is_local_path(&archive_entry));
+        assert!(!is_local_file(&archive_entry));
+        assert!(!is_local_dir(&archive_entry));
     }
 }

@@ -24,6 +24,13 @@ pub(crate) enum ThemePref {
     System,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub(crate) enum WheelMode {
+    #[default]
+    Zoom,
+    Navigate,
+}
+
 #[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
 pub(crate) enum GridSize {
     Small,

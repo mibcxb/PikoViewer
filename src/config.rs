@@ -5,11 +5,18 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::{GridSize, SortType, ThemePref, UiFontPref};
+use crate::model::{GridSize, SortType, ThemePref, UiFontPref, WheelMode};
 use crate::paths::{AppDirKind, app_data_dir};
 use crate::sftp::SftpConnection;
 use crate::smb::SmbConnection;
 use crate::webdav::WebDavConnection;
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub(crate) struct ExternalEditor {
+    pub(crate) name: String,
+    pub(crate) command: String,
+    pub(crate) args_template: String,
+}
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub(crate) struct Settings {
@@ -60,6 +67,16 @@ pub(crate) struct Settings {
     pub(crate) window_pos: Option<[f32; 2]>,
     #[serde(default = "default_interval")]
     pub(crate) slide_interval_ms: u64,
+    #[serde(default)]
+    pub(crate) favorites: Vec<PathBuf>,
+    #[serde(default)]
+    pub(crate) wheel_mode: WheelMode,
+    #[serde(default = "default_true")]
+    pub(crate) fullscreen_info_overlay: bool,
+    #[serde(default)]
+    pub(crate) slideshow_shuffle: bool,
+    #[serde(default)]
+    pub(crate) external_editors: Vec<ExternalEditor>,
 }
 
 fn default_volume() -> f32 {
@@ -103,7 +120,58 @@ impl Default for Settings {
             window: None,
             window_pos: None,
             slide_interval_ms: default_interval(),
+            favorites: Vec::new(),
+            wheel_mode: WheelMode::Zoom,
+            fullscreen_info_overlay: true,
+            slideshow_shuffle: false,
+            external_editors: Vec::new(),
         }
+    }
+}
+
+fn favorite_key(path: &Path) -> String {
+    let norm = crate::paths::normalize_path(path);
+    let s = norm.to_string_lossy().to_string();
+    #[cfg(any(windows, target_os = "macos"))]
+    {
+        s.to_lowercase()
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        s
+    }
+}
+
+pub(crate) fn normalize_favorites(paths: Vec<PathBuf>) -> Vec<PathBuf> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::with_capacity(paths.len());
+    for p in paths {
+        if seen.insert(favorite_key(&p)) {
+            out.push(p);
+        }
+    }
+    out
+}
+
+#[allow(dead_code)]
+pub(crate) fn favorite_index(favorites: &[PathBuf], path: &Path) -> Option<usize> {
+    let key = favorite_key(path);
+    favorites.iter().position(|f| favorite_key(f) == key)
+}
+
+#[allow(dead_code)]
+pub(crate) fn is_favorite(favorites: &[PathBuf], path: &Path) -> bool {
+    favorite_index(favorites, path).is_some()
+}
+
+#[allow(dead_code)]
+pub(crate) fn toggle_favorite(favorites: &mut Vec<PathBuf>, path: &Path) -> bool {
+    if let Some(i) = favorite_index(favorites, path) {
+        favorites.remove(i);
+        false
+    } else {
+        favorites.push(path.to_path_buf());
+        true
     }
 }
 
@@ -116,6 +184,7 @@ pub(crate) fn load() -> Settings {
     let mut settings = load_from_path(&path);
     settings.font_scale = crate::ui::tokens::clamp_font_scale(settings.font_scale);
     settings.ui_font = crate::ui::fonts::normalize_ui_font_pref(settings.ui_font);
+    settings.favorites = normalize_favorites(settings.favorites);
     if migrate_legacy_remote_passwords(&mut settings)
         && let Err(e) = save(&settings)
     {
@@ -267,6 +336,50 @@ mod tests {
         assert!(back.locale.is_empty());
         assert_eq!(back.font_scale, crate::ui::tokens::DEFAULT_FONT_SCALE);
         assert_eq!(back.slide_interval_ms, 3000);
+        assert!(back.favorites.is_empty());
+        assert_eq!(back.wheel_mode, WheelMode::Zoom);
+        assert!(back.fullscreen_info_overlay);
+        assert!(!back.slideshow_shuffle);
+        assert!(back.external_editors.is_empty());
+    }
+
+    #[test]
+    fn legacy_settings_default_new_fields() {
+        let s: Settings = serde_json::from_str(r#"{"locale":"en"}"#).unwrap();
+        assert!(s.favorites.is_empty());
+        assert_eq!(s.wheel_mode, WheelMode::Zoom);
+        assert!(s.fullscreen_info_overlay);
+        assert!(!s.slideshow_shuffle);
+        assert!(s.external_editors.is_empty());
+    }
+
+    #[test]
+    fn favorites_normalize_dedup_and_toggle() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a");
+        fs::create_dir(&a).unwrap();
+        let mut favs = normalize_favorites(vec![a.clone(), a.clone()]);
+        assert_eq!(favs.len(), 1);
+        assert!(is_favorite(&favs, &a));
+        assert_eq!(favorite_index(&favs, &a), Some(0));
+        assert!(!toggle_favorite(&mut favs, &a));
+        assert!(favs.is_empty());
+        assert!(toggle_favorite(&mut favs, &a));
+        assert!(is_favorite(&favs, &a));
+    }
+
+    #[test]
+    fn external_editors_roundtrip() {
+        let s = Settings {
+            external_editors: vec![ExternalEditor {
+                name: "GIMP".into(),
+                command: "gimp".into(),
+                args_template: "{path}".into(),
+            }],
+            ..Default::default()
+        };
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back.external_editors, s.external_editors);
     }
 
     #[test]
