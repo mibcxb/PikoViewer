@@ -387,5 +387,9 @@
     "{} 项名称未变化（将跳过）": "{} item(s) unchanged (will be skipped)",
     "已重命名 {} 项": "Renamed {} item(s)",
     "已重命名 {} 项，跳过 {} 项": "Renamed {} item(s), skipped {}",
-    "起始序号必须为非负整数": "Start number must be a non-negative integer"
+    "起始序号必须为非负整数": "Start number must be a non-negative integer",
+    "对比选中图片": "Compare selected images",
+    "对比（{} 张）": "Compare ({} images)",
+    "请选择 2–4 张静态图片进行对比": "Select 2–4 still images to compare",
+    "无法加载": "Unable to load"
 }

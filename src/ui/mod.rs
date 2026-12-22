@@ -1,5 +1,6 @@
 pub(crate) mod batch_rename;
 pub(crate) mod browse;
+pub(crate) mod compare;
 pub(crate) mod fonts;
 pub(crate) mod settings;
 pub(crate) mod theme;

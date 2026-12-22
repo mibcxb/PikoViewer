@@ -184,6 +184,9 @@ struct ImageBrowser {
     file_op_running: bool,
     file_op_tx: XSender<file_ops::FileOpDone>,
     file_op_rx: XReceiver<file_ops::FileOpDone>,
+    compare: Option<ui::compare::CompareState>,
+    compare_tx: XSender<ui::compare::CompareEvent>,
+    compare_rx: XReceiver<ui::compare::CompareEvent>,
     gif: Option<GifAnim>,
     gif_path: Option<PathBuf>,
     gif_pending: HashMap<PathBuf, u64>,
@@ -303,6 +306,7 @@ impl ImageBrowser {
         let (tree_tx, tree_rx) = unbounded();
         let (copy_tx, copy_rx) = unbounded();
         let (file_op_tx, file_op_rx) = unbounded();
+        let (compare_tx, compare_rx) = unbounded();
         let (remote_connect_tx, remote_connect_rx) = unbounded();
         let (remote_meta_tx, remote_meta_rx) = unbounded();
 
@@ -381,6 +385,9 @@ impl ImageBrowser {
             file_op_running: false,
             file_op_tx,
             file_op_rx,
+            compare: None,
+            compare_tx,
+            compare_rx,
             gif: None,
             gif_path: None,
             gif_pending: HashMap::new(),
@@ -923,6 +930,7 @@ impl ImageBrowser {
         self.poll_remote_connect(ctx);
         self.poll_copy_results(ctx);
         self.poll_file_ops_results(ctx);
+        self.poll_compare_results(ctx);
         self.poll_tree_results(ctx);
         self.poll_search_results(ctx);
         self.poll_scan_results(ctx);
@@ -1693,6 +1701,9 @@ impl ImageBrowser {
                 self.selected = Some(first.clone());
             }
         }
+        if !ctrl && !mods.alt && pressed(Key::P) {
+            self.open_compare_from_selection(ctx);
+        }
         if pressed(Key::Delete) {
             let paths: Vec<PathBuf> = self
                 .selected_paths()
@@ -1968,6 +1979,15 @@ impl eframe::App for ImageBrowser {
         self.update_search_and_watcher(&ctx);
 
         self.handle_dropped_files(&ctx);
+
+        if self.compare.is_some() {
+            self.handle_compare_keys(&ctx);
+            self.compare_ui(ui, &ctx);
+            self.show_toast(&ctx);
+            self.show_dialogs(&ctx);
+            self.maybe_smoke(&ctx);
+            return;
+        }
 
         let single = self.view_image.is_some();
         if self.show_settings {

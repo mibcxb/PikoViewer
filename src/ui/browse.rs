@@ -337,6 +337,11 @@ impl ImageBrowser {
             }
         }
         ui.separator();
+        if ui.button(crate::i18n::t("对比选中图片")).clicked() {
+            let ctx = ui.ctx().clone();
+            self.open_compare_from_selection(&ctx);
+            ui.close();
+        }
         if ui.button(crate::i18n::t("信息 / EXIF")).clicked() {
             self.select_only(f);
             self.show_info = true;
@@ -994,6 +999,11 @@ impl ImageBrowser {
             {
                 let ctx = ui.ctx().clone();
                 self.open_batch_rename_dialog(&ctx);
+                ui.close();
+            }
+            if ui.button(crate::i18n::t("对比选中图片")).clicked() {
+                let ctx = ui.ctx().clone();
+                self.open_compare_from_selection(&ctx);
                 ui.close();
             }
         });
