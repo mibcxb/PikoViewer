@@ -326,5 +326,17 @@
     "全屏信息叠加": "Fullscreen info overlay",
     "全屏时显示文件信息叠加": "Show file info overlay in fullscreen",
     "幻灯片顺序": "Slideshow order",
-    "幻灯片随机顺序": "Random slideshow order"
+    "幻灯片随机顺序": "Random slideshow order",
+    "外部编辑器": "External editors",
+    "命令": "Command",
+    "参数模板": "Argument template",
+    "参数模板（可选，占位符：{path} {name} {dir}）": "Argument template (optional; placeholders: {path} {name} {dir})",
+    "参数留空时自动把文件路径作为参数": "Leave the arguments empty to pass the file path automatically",
+    "添加": "Add",
+    "用外部编辑器打开": "Open with external editor",
+    "尚未配置外部编辑器": "No external editor configured",
+    "外部编辑器仅支持本地文件": "External editors only support local files",
+    "外部编辑器命令为空": "External editor command is empty",
+    "启动外部编辑器失败：{}": "Failed to launch external editor: {}",
+    "E 用外部编辑器打开": "E Open with external editor"
 }

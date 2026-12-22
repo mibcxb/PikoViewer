@@ -311,6 +311,7 @@ impl ImageBrowser {
                     self.settings_appearance_section(ui, &mut actions);
                     self.settings_browsing_section(ui, &mut actions);
                     self.settings_viewer_section(ui, &mut actions);
+                    self.settings_editors_section(ui);
                     self.settings_remote_section(ui, &mut actions);
                     self.settings_storage_section(ui, &mut actions);
 
@@ -748,6 +749,76 @@ impl ImageBrowser {
                         ));
                 }
                 ui.end_row();
+            },
+        );
+    }
+
+    fn settings_editors_section(&mut self, ui: &mut egui::Ui) {
+        section(
+            ui,
+            "settings_editors",
+            crate::i18n::t("外部编辑器"),
+            |ui| {
+                if self.settings.external_editors.is_empty() {
+                    hint(ui, crate::i18n::t("尚未配置外部编辑器"));
+                } else {
+                    let mut remove: Option<usize> = None;
+                    for (i, editor) in self.settings.external_editors.iter().enumerate() {
+                        ui.horizontal(|ui| {
+                            ui.label(format!("{}  ·  {}", editor.name, editor.command));
+                            if ui.button(crate::i18n::t("删除")).clicked() {
+                                remove = Some(i);
+                            }
+                        });
+                    }
+                    if let Some(i) = remove {
+                        self.settings.external_editors.remove(i);
+                        self.settings_dirty = true;
+                    }
+                }
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.editor_name)
+                            .hint_text(crate::i18n::t("名称"))
+                            .desired_width(120.0),
+                    );
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.editor_command)
+                            .hint_text(crate::i18n::t("命令"))
+                            .desired_width(180.0),
+                    );
+                });
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.editor_args)
+                            .hint_text(crate::i18n::t("参数模板"))
+                            .desired_width(320.0),
+                    );
+                    let can_add = !self.editor_name.trim().is_empty()
+                        && !self.editor_command.trim().is_empty();
+                    if ui
+                        .add_enabled(can_add, egui::Button::new(crate::i18n::t("添加")))
+                        .clicked()
+                    {
+                        self.settings
+                            .external_editors
+                            .push(crate::config::ExternalEditor {
+                                name: self.editor_name.trim().to_string(),
+                                command: self.editor_command.trim().to_string(),
+                                args_template: self.editor_args.trim().to_string(),
+                            });
+                        self.editor_name.clear();
+                        self.editor_command.clear();
+                        self.editor_args.clear();
+                        self.settings_dirty = true;
+                    }
+                });
+                hint(
+                    ui,
+                    crate::i18n::t("参数模板（可选，占位符：{path} {name} {dir}）"),
+                );
+                hint(ui, crate::i18n::t("参数留空时自动把文件路径作为参数"));
             },
         );
     }

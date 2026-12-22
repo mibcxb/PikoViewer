@@ -151,6 +151,79 @@ pub(crate) fn open_with_default(path: &Path) -> Result<(), String> {
     opener::open(io_path(path)).map_err(|e| e.to_string())
 }
 
+pub(crate) fn expand_editor_args(template: &str, path: &Path) -> Vec<String> {
+    let path_s = path.to_string_lossy().to_string();
+    let name_s = path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_string();
+    let dir_s = path
+        .parent()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let template = template.trim();
+    if template.is_empty() {
+        return vec![path_s];
+    }
+    let mut tokens = Vec::new();
+    let mut cur = String::new();
+    let mut in_quotes = false;
+    let mut has_token = false;
+    for ch in template.chars() {
+        match ch {
+            '"' => {
+                in_quotes = !in_quotes;
+                has_token = true;
+            }
+            c if c.is_whitespace() && !in_quotes => {
+                if has_token {
+                    tokens.push(std::mem::take(&mut cur));
+                    has_token = false;
+                }
+            }
+            c => {
+                cur.push(c);
+                has_token = true;
+            }
+        }
+    }
+    if has_token {
+        tokens.push(cur);
+    }
+    let has_placeholder =
+        template.contains("{path}") || template.contains("{name}") || template.contains("{dir}");
+    let expand = |s: &str| {
+        s.replace("{path}", &path_s)
+            .replace("{name}", &name_s)
+            .replace("{dir}", &dir_s)
+    };
+    let mut args: Vec<String> = tokens.into_iter().map(|t| expand(&t)).collect();
+    if !has_placeholder {
+        args.push(path_s);
+    }
+    args
+}
+
+pub(crate) fn open_with_editor(
+    path: &Path,
+    editor: &crate::config::ExternalEditor,
+) -> Result<(), String> {
+    if !crate::paths::is_local_file(path) {
+        return Err(crate::i18n::t("外部编辑器仅支持本地文件"));
+    }
+    let command = editor.command.trim();
+    if command.is_empty() {
+        return Err(crate::i18n::t("外部编辑器命令为空"));
+    }
+    let args = expand_editor_args(&editor.args_template, path);
+    Command::new(command)
+        .args(&args)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
 pub(crate) fn copy_text(text: &str) -> Result<(), String> {
     let mut cb = arboard::Clipboard::new().map_err(|e| e.to_string())?;
     cb.set_text(text.to_string()).map_err(|e| e.to_string())
@@ -318,5 +391,53 @@ mod tests {
         let renamed = rename_file(&path, "PHOTO.JPG").unwrap();
         assert!(renamed.exists());
         assert_eq!(renamed.parent(), Some(dir.path()));
+    }
+
+    #[test]
+    fn expand_editor_args_empty_and_no_placeholder_append_path() {
+        let path = Path::new("/My Photos/a.jpg");
+        assert_eq!(
+            expand_editor_args("", path),
+            vec![path.to_string_lossy().to_string()]
+        );
+        assert_eq!(
+            expand_editor_args("--fast", path),
+            vec!["--fast".to_string(), path.to_string_lossy().to_string()]
+        );
+    }
+
+    #[test]
+    fn expand_editor_args_quotes_and_placeholders() {
+        let path = Path::new("/My Photos/a.jpg");
+        let p = path.to_string_lossy().to_string();
+        assert_eq!(
+            expand_editor_args("--open \"{path}\" --title \"My Photo\"", path),
+            vec![
+                "--open".into(),
+                p.clone(),
+                "--title".into(),
+                "My Photo".into()
+            ]
+        );
+        assert_eq!(
+            expand_editor_args("-f={name}", path),
+            vec!["-f=a.jpg".to_string()]
+        );
+        let dir = path.parent().unwrap().to_string_lossy().to_string();
+        assert_eq!(
+            expand_editor_args("--dir {dir}", path),
+            vec!["--dir".into(), dir]
+        );
+    }
+
+    #[test]
+    fn open_with_editor_rejects_archive_entries() {
+        let editor = crate::config::ExternalEditor {
+            name: "Test".into(),
+            command: "echo".into(),
+            args_template: String::new(),
+        };
+        let entry = crate::paths::archive_join_inner(Path::new("/tmp/x.zip"), "a.jpg");
+        assert!(open_with_editor(&entry, &editor).is_err());
     }
 }

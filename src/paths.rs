@@ -366,7 +366,6 @@ pub(crate) fn is_local_dir(p: &Path) -> bool {
     is_local_path(p) && is_dir(p)
 }
 
-#[allow(dead_code)]
 pub(crate) fn is_local_file(p: &Path) -> bool {
     is_local_path(p) && is_file(p)
 }

@@ -207,6 +207,9 @@ struct ImageBrowser {
     tree_computer_open: bool,
     favorites_open: bool,
     remote_pending_navigate: Option<PathBuf>,
+    editor_name: String,
+    editor_command: String,
+    editor_args: String,
     remote_form: ui::settings::RemoteForm,
     remote_connect_tx: XSender<remote::ConnectResult>,
     remote_connect_rx: XReceiver<remote::ConnectResult>,
@@ -392,6 +395,9 @@ impl ImageBrowser {
             tree_computer_open: true,
             favorites_open: true,
             remote_pending_navigate: None,
+            editor_name: String::new(),
+            editor_command: String::new(),
+            editor_args: String::new(),
             remote_form: ui::settings::RemoteForm::default(),
             remote_connect_tx,
             remote_connect_rx,
@@ -1502,6 +1508,21 @@ impl ImageBrowser {
         }
         if plain && pressed(Key::I) {
             self.show_info = !self.show_info;
+        }
+        if plain
+            && pressed(Key::E)
+            && let Some(path) = self.view_image.clone()
+        {
+            if let Some(editor) = self.settings.external_editors.first().cloned() {
+                if let Err(e) = crate::platform::open_with_editor(&path, &editor) {
+                    self.toast = Some((
+                        crate::i18n::tf("启动外部编辑器失败：{}", &[&e]),
+                        Instant::now(),
+                    ));
+                }
+            } else {
+                self.toast = Some((crate::i18n::t("尚未配置外部编辑器"), Instant::now()));
+            }
         }
         if plain && pressed(Key::Space) {
             self.toggle_slideshow();
