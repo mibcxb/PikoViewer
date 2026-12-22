@@ -16,6 +16,103 @@ use egui::{Align2, Color32, FontId, Sense, TextureOptions, Vec2};
 
 const STRIP_HEIGHT: f32 = 108.0;
 const WHEEL_NAV_STEP: f32 = 50.0;
+const MAGNIFIER_SIZE: f32 = 160.0;
+const MAGNIFIER_SCALE: f32 = 2.5;
+
+#[derive(Clone, Copy, Debug)]
+struct ViewerGeometry {
+    fit_scale: f32,
+    scale: f32,
+    display_w: f32,
+    display_h: f32,
+    image_rect: egui::Rect,
+}
+
+fn displayed_dims(w: usize, h: usize, rotation: u16) -> (f32, f32) {
+    if rotation % 2 == 1 {
+        (h as f32, w as f32)
+    } else {
+        (w as f32, h as f32)
+    }
+}
+
+fn viewer_geometry(
+    avail: egui::Rect,
+    src_w: usize,
+    src_h: usize,
+    rotation: u16,
+    zoom: f32,
+    pan: Vec2,
+    pad: f32,
+) -> ViewerGeometry {
+    let (display_w, display_h) = displayed_dims(src_w, src_h, rotation);
+    let fit_scale = ((avail.width() - pad * 2.0) / display_w)
+        .min((avail.height() - pad * 2.0) / display_h)
+        .clamp(0.001, 1.0);
+    let scale = (fit_scale * zoom).max(0.001);
+    let size = Vec2::new(display_w * scale, display_h * scale);
+    let max_x = ((size.x - avail.width()) / 2.0).max(0.0);
+    let max_y = ((size.y - avail.height()) / 2.0).max(0.0);
+    let clamped_pan = Vec2::new(pan.x.clamp(-max_x, max_x), pan.y.clamp(-max_y, max_y));
+    let image_rect = egui::Rect::from_center_size(avail.center() + clamped_pan, size);
+    ViewerGeometry {
+        fit_scale,
+        scale,
+        display_w,
+        display_h,
+        image_rect,
+    }
+}
+
+fn clamp_point(point: egui::Pos2, rect: egui::Rect) -> egui::Pos2 {
+    egui::pos2(
+        point.x.clamp(rect.min.x, rect.max.x),
+        point.y.clamp(rect.min.y, rect.max.y),
+    )
+}
+
+fn region_zoom_target(
+    old_zoom: f32,
+    old_pan: Vec2,
+    avail: egui::Rect,
+    image_rect: egui::Rect,
+    display_dims: (f32, f32),
+    selection: egui::Rect,
+) -> Option<(f32, Vec2)> {
+    let x0 = selection.min.x.max(image_rect.min.x).min(image_rect.max.x);
+    let x1 = selection.max.x.max(image_rect.min.x).min(image_rect.max.x);
+    let y0 = selection.min.y.max(image_rect.min.y).min(image_rect.max.y);
+    let y1 = selection.max.y.max(image_rect.min.y).min(image_rect.max.y);
+    let sel = egui::Rect::from_min_max(egui::pos2(x0, y0), egui::pos2(x1, y1));
+    if sel.width() < 4.0 || sel.height() < 4.0 {
+        return None;
+    }
+    let raw = (avail.width() / sel.width()).min(avail.height() / sel.height());
+    let new_zoom = (old_zoom * raw).clamp(0.05, 64.0);
+    let factor = new_zoom / old_zoom;
+    let image_center = avail.center() + old_pan;
+    let mut new_pan = (image_center - sel.center()) * factor;
+    let current_scale = image_rect.width() / display_dims.0.max(1.0);
+    let new_size = Vec2::new(
+        display_dims.0 * current_scale * factor,
+        display_dims.1 * current_scale * factor,
+    );
+    let max_x = ((new_size.x - avail.width()) / 2.0).max(0.0);
+    let max_y = ((new_size.y - avail.height()) / 2.0).max(0.0);
+    new_pan.x = new_pan.x.clamp(-max_x, max_x);
+    new_pan.y = new_pan.y.clamp(-max_y, max_y);
+    Some((new_zoom, new_pan))
+}
+
+fn magnifier_image_center(
+    pointer: egui::Pos2,
+    image_center: egui::Pos2,
+    main_scale: f32,
+    target_scale: f32,
+) -> egui::Pos2 {
+    let scale = main_scale.max(0.0001);
+    image_center + (pointer - image_center) * (1.0 - target_scale / scale)
+}
 
 pub(crate) fn wheel_navigate_steps(accum: f32) -> (isize, f32) {
     let steps = (accum / WHEEL_NAV_STEP).trunc() as isize;
@@ -857,6 +954,8 @@ impl ImageBrowser {
         self.slideshow_last = None;
         self.slideshow_bag.clear();
         self.slideshow_fade_start = None;
+        self.magnifier_pos = None;
+        self.region_drag = None;
         self.pan = Vec2::ZERO;
         self.zoom = 1.0;
     }
@@ -1302,8 +1401,26 @@ impl ImageBrowser {
         let resp = ui.allocate_rect(avail, Sense::click_and_drag());
         let painter = ui.painter_at(avail);
         painter.rect_filled(avail, 0.0, dark::CANVAS);
-        self.handle_single_view_pointer(&ctx, &resp, avail);
+        let geom = self.full.as_ref().filter(|d| d.path == path).map(|d| {
+            viewer_geometry(
+                avail,
+                d.width,
+                d.height,
+                self.rotation,
+                self.zoom,
+                self.pan,
+                24.0,
+            )
+        });
+        if let Some(g) = geom {
+            self.last_fit = g.fit_scale;
+        }
+        self.handle_single_view_pointer(&ctx, &resp, avail, geom);
         self.draw_single_view(ui, &ctx, &painter, avail, path);
+        if let Some(geom) = geom {
+            self.draw_region_zoom_overlay(&painter, geom);
+            self.draw_magnifier(ui, &painter, geom, avail, path);
+        }
         if show_caption {
             self.viewer_fullscreen_caption(&ctx, path);
         }
@@ -1379,6 +1496,7 @@ impl ImageBrowser {
         ctx: &egui::Context,
         resp: &egui::Response,
         avail: egui::Rect,
+        geom: Option<ViewerGeometry>,
     ) {
         if resp.hovered() {
             let zoom_modifier = ctx.input(|i| i.modifiers.ctrl || i.modifiers.command);
@@ -1388,6 +1506,8 @@ impl ImageBrowser {
                 d
             });
             if scroll != 0.0 {
+                self.magnifier_pos = None;
+                self.region_drag = None;
                 let anchor = ctx
                     .input(|i| i.pointer.hover_pos())
                     .unwrap_or(avail.center());
@@ -1409,7 +1529,61 @@ impl ImageBrowser {
                 }
             }
         }
-        if resp.dragged() {
+        let ctrl = ctx.input(|i| i.modifiers.ctrl || i.modifiers.command);
+        let pointer = ctx.input(|i| i.pointer.interact_pos());
+        if let Some(geom) = geom {
+            if resp.drag_started()
+                && ctrl
+                && let Some(p) = pointer
+            {
+                let p = clamp_point(p, geom.image_rect);
+                self.region_drag = Some((p, p));
+                self.magnifier_pos = None;
+            }
+            if resp.dragged()
+                && let Some((start, _)) = self.region_drag
+                && let Some(p) = pointer
+            {
+                let p = clamp_point(p, geom.image_rect);
+                self.region_drag = Some((start, p));
+            }
+            if resp.drag_stopped()
+                && let Some((start, end)) = self.region_drag.take()
+            {
+                let selection = egui::Rect::from_two_pos(start, end);
+                if let Some((zoom, pan)) = region_zoom_target(
+                    self.zoom,
+                    self.pan,
+                    avail,
+                    geom.image_rect,
+                    (geom.display_w, geom.display_h),
+                    selection,
+                ) {
+                    self.zoom = zoom;
+                    self.pan = pan;
+                    self.wheel_nav_accum = 0.0;
+                    self.magnifier_pos = None;
+                }
+            }
+            if !ctrl && self.region_drag.is_some() {
+                self.region_drag = None;
+            }
+            let fits = geom.image_rect.left() >= avail.left() - 0.5
+                && geom.image_rect.right() <= avail.right() + 0.5
+                && geom.image_rect.top() >= avail.top() - 0.5
+                && geom.image_rect.bottom() <= avail.bottom() + 0.5;
+            if !ctrl && fits && resp.is_pointer_button_down_on() {
+                if let Some(p) = pointer {
+                    self.magnifier_pos = Some(p);
+                }
+            } else {
+                self.magnifier_pos = None;
+            }
+        } else {
+            self.region_drag = None;
+            self.magnifier_pos = None;
+        }
+        if resp.dragged() && self.region_drag.is_none() && self.magnifier_pos.is_none() {
             self.pan += resp.drag_delta();
         }
         if resp.double_clicked() {
@@ -1421,7 +1595,108 @@ impl ImageBrowser {
                 self.pan = Vec2::ZERO;
             }
             self.pan = Vec2::ZERO;
+            self.magnifier_pos = None;
+            self.region_drag = None;
         }
+    }
+
+    fn draw_region_zoom_overlay(&self, painter: &egui::Painter, geom: ViewerGeometry) {
+        let Some((start, end)) = self.region_drag else {
+            return;
+        };
+        let rect = egui::Rect::from_two_pos(
+            clamp_point(start, geom.image_rect),
+            clamp_point(end, geom.image_rect),
+        );
+        if rect.width() < 1.0 || rect.height() < 1.0 {
+            return;
+        }
+        painter.rect_filled(
+            rect,
+            0.0,
+            Color32::from_rgba_unmultiplied(255, 255, 255, 28),
+        );
+        painter.rect_stroke(
+            rect,
+            0.0,
+            egui::Stroke::new(2.0, dark::ACCENT_TEXT),
+            egui::StrokeKind::Inside,
+        );
+    }
+
+    fn draw_magnifier(
+        &mut self,
+        ui: &mut egui::Ui,
+        painter: &egui::Painter,
+        geom: ViewerGeometry,
+        avail: egui::Rect,
+        path: &Path,
+    ) {
+        let Some(pointer) = self.magnifier_pos else {
+            return;
+        };
+        let fits = geom.image_rect.left() >= avail.left() - 0.5
+            && geom.image_rect.right() <= avail.right() + 0.5
+            && geom.image_rect.top() >= avail.top() - 0.5
+            && geom.image_rect.bottom() <= avail.bottom() + 0.5;
+        if !fits {
+            return;
+        }
+        let Some(doc) = self.full.as_ref().filter(|d| d.path == path) else {
+            return;
+        };
+        let tex = doc.overview.clone();
+        let (w, h) = (doc.width, doc.height);
+        let radius = MAGNIFIER_SIZE * 0.5;
+        let loupe_center = egui::pos2(
+            pointer.x.clamp(
+                avail.left() + radius,
+                (avail.right() - radius).max(avail.left() + radius),
+            ),
+            pointer.y.clamp(
+                avail.top() + radius,
+                (avail.bottom() - radius).max(avail.top() + radius),
+            ),
+        );
+        let rect = egui::Rect::from_center_size(loupe_center, Vec2::splat(MAGNIFIER_SIZE));
+        let image_center = magnifier_image_center(
+            pointer,
+            geom.image_rect.center(),
+            geom.scale,
+            MAGNIFIER_SCALE,
+        );
+        let uv = if self.flip_h || self.flip_v {
+            egui::Rect::from_min_max(
+                egui::pos2(
+                    if self.flip_h { 1.0 } else { 0.0 },
+                    if self.flip_v { 1.0 } else { 0.0 },
+                ),
+                egui::pos2(
+                    if self.flip_h { 0.0 } else { 1.0 },
+                    if self.flip_v { 0.0 } else { 1.0 },
+                ),
+            )
+        } else {
+            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0))
+        };
+        let angle = self.rotation as f32 * std::f32::consts::FRAC_PI_2;
+        let image_size = Vec2::new(w as f32 * MAGNIFIER_SCALE, h as f32 * MAGNIFIER_SCALE);
+        let image_rect = egui::Rect::from_center_size(image_center, image_size);
+        painter.rect_filled(rect.expand(2.0), 16.0, Color32::from_black_alpha(140));
+        painter.rect_filled(rect, 12.0, dark::PANEL);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+            ui.set_clip_rect(rect);
+            egui::Image::new(egui::load::SizedTexture::new(tex.id(), image_size))
+                .uv(uv)
+                .rotate(angle, Vec2::splat(0.5))
+                .paint_at(ui, image_rect);
+        });
+        painter.rect_stroke(
+            rect,
+            12.0,
+            egui::Stroke::new(2.0, dark::ACCENT_TEXT),
+            egui::StrokeKind::Inside,
+        );
     }
 
     fn draw_single_view(
@@ -1896,6 +2171,64 @@ mod tests {
     fn fullscreen_caption_lines_omit_missing_metadata() {
         let lines = fullscreen_caption_lines(Path::new("photo.png"), 0, 1, &Default::default());
         assert_eq!(lines, vec!["photo.png".to_string(), "1 / 1".to_string()]);
+    }
+
+    #[test]
+    fn viewer_geometry_matches_layout() {
+        let avail = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 800.0));
+        let g = viewer_geometry(avail, 4000, 2000, 0, 1.0, Vec2::ZERO, 24.0);
+        assert!((g.fit_scale - 0.238).abs() < 0.01);
+        assert_eq!(g.display_w, 4000.0);
+        assert_eq!(g.image_rect.center(), avail.center());
+        let rot = viewer_geometry(avail, 4000, 2000, 1, 1.0, Vec2::ZERO, 24.0);
+        assert_eq!(rot.display_w, 2000.0);
+        assert_eq!(rot.display_h, 4000.0);
+        assert_eq!(displayed_dims(4000, 2000, 3), (2000.0, 4000.0));
+    }
+
+    #[test]
+    fn region_zoom_target_centers_and_clamps() {
+        let avail = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+        let image_rect = egui::Rect::from_center_size(avail.center(), egui::vec2(800.0, 600.0));
+        let half = egui::Rect::from_center_size(avail.center(), egui::vec2(400.0, 300.0));
+        let (zoom, pan) =
+            region_zoom_target(1.0, Vec2::ZERO, avail, image_rect, (800.0, 600.0), half).unwrap();
+        assert!((zoom - 2.0).abs() < 0.01);
+        assert!(pan.length() < 0.01);
+        assert!(
+            region_zoom_target(
+                1.0,
+                Vec2::ZERO,
+                avail,
+                image_rect,
+                (800.0, 600.0),
+                egui::Rect::from_min_size(avail.center(), egui::vec2(2.0, 2.0))
+            )
+            .is_none()
+        );
+        let (z, _) = region_zoom_target(
+            60.0,
+            Vec2::ZERO,
+            avail,
+            image_rect,
+            (800.0, 600.0),
+            egui::Rect::from_center_size(avail.center(), egui::vec2(100.0, 100.0)),
+        )
+        .unwrap();
+        assert!(z <= 64.0);
+    }
+
+    #[test]
+    fn magnifier_center_keeps_pointer_point() {
+        let pointer = egui::pos2(650.0, 450.0);
+        let image_center = egui::pos2(500.0, 400.0);
+        let main_scale = 0.25;
+        let target_scale = 2.5;
+        let c = magnifier_image_center(pointer, image_center, main_scale, target_scale);
+        let before = (pointer - image_center) / main_scale;
+        let after = (pointer - c) / target_scale;
+        assert!((before.x - after.x).abs() < 0.01);
+        assert!((before.y - after.y).abs() < 0.01);
     }
 
     #[test]

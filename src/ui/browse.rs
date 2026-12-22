@@ -696,6 +696,8 @@ impl ImageBrowser {
                         crate::i18n::t("Alt+← / Alt+→  上一个 / 下一个文件夹"),
                         crate::i18n::t("A 原始像素   B 适应窗口   L 逆时针旋转"),
                         crate::i18n::t("E 用外部编辑器打开"),
+                        crate::i18n::t("适应窗口时按住左键 放大镜"),
+                        crate::i18n::t("Ctrl+拖拽 选区放大"),
                         crate::i18n::t("R 旋转   H 水平翻转   V 垂直翻转"),
                         crate::i18n::t("空格  幻灯片   I 信息"),
                         crate::i18n::t("Ctrl+A 全选   Delete 删除   F2 重命名"),

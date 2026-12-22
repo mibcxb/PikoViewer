@@ -391,5 +391,7 @@
     "对比选中图片": "Compare selected images",
     "对比（{} 张）": "Compare ({} images)",
     "请选择 2–4 张静态图片进行对比": "Select 2–4 still images to compare",
-    "无法加载": "Unable to load"
+    "无法加载": "Unable to load",
+    "适应窗口时按住左键 放大镜": "Hold left mouse button at fit to magnify",
+    "Ctrl+拖拽 选区放大": "Ctrl+drag to zoom to selection"
 }

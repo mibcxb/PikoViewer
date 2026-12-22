@@ -209,6 +209,8 @@ struct ImageBrowser {
     settings: Settings,
     font_warning: Option<ui::fonts::FontWarning>,
     pan: Vec2,
+    magnifier_pos: Option<egui::Pos2>,
+    region_drag: Option<(egui::Pos2, egui::Pos2)>,
     rotation: u16,
     flip_h: bool,
     flip_v: bool,
@@ -410,6 +412,8 @@ impl ImageBrowser {
             settings,
             font_warning,
             pan: Vec2::ZERO,
+            magnifier_pos: None,
+            region_drag: None,
             rotation: 0,
             flip_h: false,
             flip_v: false,
@@ -1299,6 +1303,8 @@ impl ImageBrowser {
         self.flip_h = false;
         self.flip_v = false;
         self.wheel_nav_accum = 0.0;
+        self.magnifier_pos = None;
+        self.region_drag = None;
     }
 
     fn viewer_media(&self) -> Vec<PathBuf> {
@@ -1555,7 +1561,9 @@ impl ImageBrowser {
         let plain = !(mods.ctrl || mods.command || mods.alt);
         let pressed = |k: Key| ctx.input(|i| i.key_pressed(k));
         if pressed(Key::Escape) {
-            if self.fullscreen {
+            if self.region_drag.take().is_some() {
+                self.magnifier_pos = None;
+            } else if self.fullscreen {
                 self.toggle_fullscreen(ctx);
             } else {
                 self.close_viewer(ctx);
