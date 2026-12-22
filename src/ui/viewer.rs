@@ -1249,7 +1249,7 @@ impl ImageBrowser {
             flip_v: self.flip_v,
         };
         let mut dialog = ExportDialog::new_save_as(path, transform, format, dims);
-        dialog.crop = Some(rect);
+        dialog.set_crop(Some(rect));
         self.export_dialog = Some(dialog);
         self.crop_mode = None;
     }

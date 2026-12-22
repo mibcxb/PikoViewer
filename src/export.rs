@@ -124,7 +124,7 @@ pub(crate) fn is_exportable_source(path: &Path) -> bool {
     };
     matches!(
         ext.to_ascii_lowercase().as_str(),
-        "jpg" | "jpeg" | "png" | "bmp" | "webp" | "tif" | "tiff" | "ico"
+        "jpg" | "jpeg" | "png" | "apng" | "bmp" | "webp" | "tif" | "tiff" | "ico"
     )
 }
 
@@ -636,6 +636,14 @@ mod tests {
             resolve_destination(&dir.path().join("missing"), "o.png", ExportFormat::Png).is_err()
         );
         assert!(resolve_export_destination(&src, "a.jpg", ExportFormat::Jpeg).is_err());
+    }
+
+    #[test]
+    fn exportable_source_accepts_apng_first_frame() {
+        let dir = tempfile::tempdir().unwrap();
+        let apng = dir.path().join("anim.apng");
+        fs::write(&apng, b"x").unwrap();
+        assert!(is_exportable_source(&apng));
     }
 
     #[test]

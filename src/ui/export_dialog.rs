@@ -197,6 +197,26 @@ impl ExportDialog {
         self.confirm_overwrite = false;
     }
 
+    pub(crate) fn set_crop(&mut self, crop: Option<export::CropRect>) {
+        self.crop = crop;
+        if let Some((w, h)) = reference_dims(self.source_dims, self.transform, crop) {
+            self.resize_width = w.to_string();
+            self.resize_height = h.to_string();
+        }
+        self.error = None;
+        self.confirm_overwrite = false;
+    }
+
+    pub(crate) fn preview_output_dims(&self) -> Result<Option<(u32, u32)>, String> {
+        let job = self.build_job()?;
+        let base = reference_dims(self.source_dims, job.spec.transform, self.crop);
+        match (&job.spec.resize, base) {
+            (Some(resize), Some((w, h))) => export::resize_dimensions(w, h, resize).map(Some),
+            (Some(_), None) => Ok(None),
+            (None, dims) => Ok(dims),
+        }
+    }
+
     pub(crate) fn build_job(&self) -> Result<ExportJob, String> {
         let transform = if self.crop.is_some() || self.apply_transform {
             self.transform
@@ -497,7 +517,7 @@ impl ImageBrowser {
                                 ],
                             ));
                             if ui.button(crate::i18n::t("清除裁剪")).clicked() {
-                                d.crop = None;
+                                d.set_crop(None);
                                 changed = true;
                             }
                         });
@@ -507,8 +527,21 @@ impl ImageBrowser {
                     d.error = None;
                     d.confirm_overwrite = false;
                 }
-                if let Some(err) = &d.error {
+                let live = d.preview_output_dims();
+                if let Err(err) = &live {
                     ui.label(RichText::new(err).color(pal().danger));
+                } else {
+                    if d.resize_enabled
+                        && let Ok(Some((w, h))) = &live
+                    {
+                        ui.label(crate::i18n::tf(
+                            "将调整为 {} × {}",
+                            &[&w.to_string(), &h.to_string()],
+                        ));
+                    }
+                    if let Some(err) = &d.error {
+                        ui.label(RichText::new(err).color(pal().danger));
+                    }
                 }
                 if running {
                     ui.horizontal(|ui| {
@@ -523,7 +556,7 @@ impl ImageBrowser {
                         crate::i18n::t("保存")
                     };
                     if ui
-                        .add_enabled(!running, egui::Button::new(save_label))
+                        .add_enabled(!running && live.is_ok(), egui::Button::new(save_label))
                         .clicked()
                     {
                         match d.build_job() {
@@ -618,6 +651,49 @@ mod tests {
         ));
         d.apply_transform = false;
         assert!(d.build_job().unwrap().spec.transform.is_identity());
+    }
+
+    #[test]
+    fn set_crop_refreshes_resize_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("a.png");
+        std::fs::write(&src, b"x").unwrap();
+        let mut d = ExportDialog::new_save_as(
+            src,
+            TransformSpec::default(),
+            ExportFormat::Png,
+            Some((4000, 2000)),
+        );
+        d.set_crop(Some(CropRect {
+            x: 10,
+            y: 20,
+            w: 1000,
+            h: 500,
+        }));
+        assert_eq!(d.resize_width, "1000");
+        assert_eq!(d.resize_height, "500");
+        d.set_crop(None);
+        assert_eq!(d.resize_width, "4000");
+        assert_eq!(d.resize_height, "2000");
+    }
+
+    #[test]
+    fn preview_output_dims_validates_and_reports_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("a.png");
+        std::fs::write(&src, b"x").unwrap();
+        let mut d = ExportDialog::new_resize(
+            src,
+            TransformSpec::default(),
+            ExportFormat::Png,
+            Some((4000, 2000)),
+        );
+        d.resize_width = "1000".into();
+        d.resize_height = "500".into();
+        assert_eq!(d.preview_output_dims().unwrap(), Some((1000, 500)));
+        d.resize_width = "0".into();
+        d.resize_height = "0".into();
+        assert!(d.preview_output_dims().is_err());
     }
 
     #[test]
