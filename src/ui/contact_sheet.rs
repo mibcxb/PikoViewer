@@ -10,7 +10,7 @@ use egui::{Key, RichText};
 use crate::ImageBrowser;
 use crate::contact_sheet::{self, ContactSheetJob, ContactSheetSpec};
 use crate::export::{self, ExportFormat};
-use crate::paths::{display_path, io_path, normalize_path};
+use crate::paths::{display_path, io_path, normalized_key};
 use crate::ui::export_dialog::{
     ExportSaveAction, export_open_allowed, export_save_action, with_export_extension,
 };
@@ -32,16 +32,10 @@ pub(crate) struct ContactSheetDialog {
 }
 
 pub(crate) fn contact_sheet_base_dest_conflict(dest: &Path, sources: &[PathBuf]) -> bool {
-    let dest_key = path_key(dest);
-    sources.iter().any(|source| path_key(source) == dest_key)
-}
-
-fn path_key(path: &Path) -> String {
-    let norm = normalize_path(path);
-    let s = norm.to_string_lossy().replace('\\', "/");
-    #[cfg(any(windows, target_os = "macos"))]
-    let s = s.to_lowercase();
-    s.trim_end_matches('/').to_string()
+    let dest_key = normalized_key(dest);
+    sources
+        .iter()
+        .any(|source| normalized_key(source) == dest_key)
 }
 
 impl ContactSheetDialog {
@@ -140,7 +134,7 @@ impl ImageBrowser {
             if let Some(d) = self.contact_sheet_dialog.as_mut() {
                 d.error = Some(crate::i18n::tf(
                     "导出写入失败：{}",
-                    &["export worker unavailable"],
+                    &[&crate::i18n::t("导出后台任务不可用")],
                 ));
             }
         }

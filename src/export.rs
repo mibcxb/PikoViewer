@@ -9,7 +9,7 @@ use crossbeam_channel::{Receiver, Sender};
 use image::imageops::FilterType;
 use image::{DynamicImage, ImageFormat};
 
-use crate::paths::{io_path, is_local_dir, is_local_file, normalize_path, unique_temp_file};
+use crate::paths::{display_path, io_path, is_local_dir, is_local_file};
 
 pub(crate) const MAX_EXPORT_PIXELS: u64 = 100_000_000;
 
@@ -317,14 +317,6 @@ pub(crate) fn resolve_destination(
     Ok(path)
 }
 
-fn path_key(path: &Path) -> String {
-    let norm = normalize_path(path);
-    let s = norm.to_string_lossy().replace('\\', "/");
-    #[cfg(any(windows, target_os = "macos"))]
-    let s = s.to_lowercase();
-    s.trim_end_matches('/').to_string()
-}
-
 pub(crate) fn resolve_export_destination(
     source: &Path,
     input: &str,
@@ -334,7 +326,7 @@ pub(crate) fn resolve_export_destination(
         .parent()
         .ok_or_else(|| crate::i18n::t("输出目录不存在或不受支持"))?;
     let dest = resolve_destination(base, input, format)?;
-    if path_key(source) == path_key(&dest) {
+    if crate::paths::normalized_key(source) == crate::paths::normalized_key(&dest) {
         return Err(crate::i18n::t("输出文件不能与原文件相同"));
     }
     Ok(dest)
@@ -347,10 +339,9 @@ fn path_exists(path: &Path) -> bool {
 fn remove_existing(path: &Path) -> Result<(), String> {
     let meta = fs::symlink_metadata(io_path(path)).map_err(|e| e.to_string())?;
     if meta.is_dir() {
-        fs::remove_dir_all(io_path(path)).map_err(|e| e.to_string())
-    } else {
-        fs::remove_file(io_path(path)).map_err(|e| e.to_string())
+        return Err(crate::i18n::t("输出目标不能是文件夹"));
     }
+    fs::remove_file(io_path(path)).map_err(|e| e.to_string())
 }
 
 pub(crate) fn write_export_file(dest: &Path, bytes: &[u8]) -> Result<(), String> {
@@ -358,21 +349,28 @@ pub(crate) fn write_export_file(dest: &Path, bytes: &[u8]) -> Result<(), String>
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .ok_or_else(|| crate::i18n::t("输出目录不存在或不受支持"))?;
-    if fs::symlink_metadata(io_path(dest))
-        .map(|m| m.is_dir())
-        .unwrap_or(false)
-    {
-        return Err(crate::i18n::t("输出目标不能是文件夹"));
-    }
-    let tmp = unique_temp_file(parent, "export");
+    let Some(tmp) = crate::paths::reserve_temp_file(parent, "export") else {
+        return Err(crate::i18n::t("无法创建临时文件"));
+    };
     if let Err(e) = fs::write(io_path(&tmp), bytes) {
         let _ = fs::remove_file(io_path(&tmp));
         return Err(crate::i18n::tf("导出写入失败：{}", &[&e.to_string()]));
     }
     if path_exists(dest) {
-        let backup = unique_temp_file(parent, "export-backup");
+        if fs::symlink_metadata(io_path(dest))
+            .map(|m| m.is_dir())
+            .unwrap_or(false)
+        {
+            let _ = fs::remove_file(io_path(&tmp));
+            return Err(crate::i18n::t("输出目标不能是文件夹"));
+        }
+        let Some(backup) = crate::paths::reserve_temp_file(parent, "export-backup") else {
+            let _ = fs::remove_file(io_path(&tmp));
+            return Err(crate::i18n::t("无法创建临时文件"));
+        };
         if let Err(e) = fs::rename(io_path(dest), io_path(&backup)) {
             let _ = fs::remove_file(io_path(&tmp));
+            let _ = fs::remove_file(io_path(&backup));
             return Err(crate::i18n::tf("导出写入失败：{}", &[&e.to_string()]));
         }
         if let Err(e) = fs::rename(io_path(&tmp), io_path(dest)) {
@@ -391,7 +389,12 @@ pub(crate) fn write_export_file(dest: &Path, bytes: &[u8]) -> Result<(), String>
                 ),
             });
         }
-        let _ = remove_existing(&backup);
+        if let Err(e) = remove_existing(&backup) {
+            return Err(crate::i18n::tf(
+                "导出已写入，但清理备份失败：{}",
+                &[&format!("{}: {}", display_path(&backup), e)],
+            ));
+        }
         Ok(())
     } else {
         if let Err(e) = fs::rename(io_path(&tmp), io_path(dest)) {
@@ -406,7 +409,7 @@ pub(crate) fn execute_export(job: &ExportJob) -> Result<PathBuf, String> {
     if !is_exportable_source(&job.source) {
         return Err(crate::i18n::t("仅支持本地静态图片"));
     }
-    if path_key(&job.source) == path_key(&job.dest) {
+    if crate::paths::normalized_key(&job.source) == crate::paths::normalized_key(&job.dest) {
         return Err(crate::i18n::t("输出文件不能与原文件相同"));
     }
     let img = crate::decode::load_local_image_limited(&job.source)
@@ -630,12 +633,137 @@ mod tests {
             resolve_destination(dir.path(), "out", ExportFormat::Png).unwrap(),
             dir.path().join("out.png")
         );
+        assert_eq!(
+            resolve_export_destination(
+                &src,
+                &dir.path().join("abs.png").to_string_lossy(),
+                ExportFormat::Png
+            )
+            .unwrap(),
+            dir.path().join("abs.png")
+        );
         assert!(resolve_destination(dir.path(), "out.jpg", ExportFormat::Png).is_err());
         assert!(resolve_destination(dir.path(), "", ExportFormat::Png).is_err());
         assert!(
             resolve_destination(&dir.path().join("missing"), "o.png", ExportFormat::Png).is_err()
         );
         assert!(resolve_export_destination(&src, "a.jpg", ExportFormat::Jpeg).is_err());
+    }
+
+    #[test]
+    fn encode_png_preserves_alpha_and_all_formats_decode() {
+        let mut img = RgbaImage::new(1, 1);
+        img.put_pixel(0, 0, Rgba([10, 20, 30, 0]));
+        let img = DynamicImage::ImageRgba8(img);
+        let png = encode_image(&img, ExportFormat::Png, 90).unwrap();
+        let decoded = image::load_from_memory(&png).unwrap().to_rgba8();
+        assert_eq!(decoded.get_pixel(0, 0).0[3], 0);
+        for format in [ExportFormat::Bmp, ExportFormat::Tiff] {
+            let bytes = encode_image(&img, format, 90).unwrap();
+            let decoded = image::load_from_memory(&bytes).unwrap();
+            assert_eq!((decoded.width(), decoded.height()), (1, 1));
+        }
+    }
+
+    fn jpeg_with_exif() -> Vec<u8> {
+        use std::io::Cursor;
+        let img =
+            DynamicImage::ImageRgb8(image::RgbImage::from_pixel(4, 2, image::Rgb([200, 10, 10])));
+        let mut raw = Vec::new();
+        img.write_to(&mut Cursor::new(&mut raw), image::ImageFormat::Jpeg)
+            .unwrap();
+        let mut tiff = Vec::new();
+        tiff.extend_from_slice(b"II*\0");
+        tiff.extend_from_slice(&8u32.to_le_bytes());
+        tiff.extend_from_slice(&2u16.to_le_bytes());
+        tiff.extend_from_slice(&0x0112u16.to_le_bytes());
+        tiff.extend_from_slice(&3u16.to_le_bytes());
+        tiff.extend_from_slice(&1u32.to_le_bytes());
+        tiff.extend_from_slice(&[6, 0, 0, 0]);
+        tiff.extend_from_slice(&0x8825u16.to_le_bytes());
+        tiff.extend_from_slice(&4u16.to_le_bytes());
+        tiff.extend_from_slice(&1u32.to_le_bytes());
+        tiff.extend_from_slice(&38u32.to_le_bytes());
+        tiff.extend_from_slice(&0u32.to_le_bytes());
+        tiff.extend_from_slice(&1u16.to_le_bytes());
+        tiff.extend_from_slice(&0x0001u16.to_le_bytes());
+        tiff.extend_from_slice(&2u16.to_le_bytes());
+        tiff.extend_from_slice(&2u32.to_le_bytes());
+        tiff.extend_from_slice(b"N\0\0\0");
+        tiff.extend_from_slice(&0u32.to_le_bytes());
+        let mut exif = Vec::new();
+        exif.extend_from_slice(b"Exif\0\0");
+        exif.extend_from_slice(&tiff);
+        let mut out = Vec::new();
+        out.extend_from_slice(&raw[..2]);
+        out.extend_from_slice(&[0xFF, 0xE1]);
+        out.extend_from_slice(&((exif.len() + 2) as u16).to_be_bytes());
+        out.extend_from_slice(&exif);
+        out.extend_from_slice(&raw[2..]);
+        out
+    }
+
+    #[test]
+    fn execute_export_strips_metadata_and_honors_exif_orientation() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src.jpg");
+        fs::write(&src, jpeg_with_exif()).unwrap();
+        assert_eq!(image::image_dimensions(&src).unwrap(), (4, 2));
+        for (format, ext) in [
+            (ExportFormat::Jpeg, "jpg"),
+            (ExportFormat::Png, "png"),
+            (ExportFormat::Bmp, "bmp"),
+            (ExportFormat::Tiff, "tif"),
+        ] {
+            let dest = dir.path().join(format!("out.{ext}"));
+            let job = ExportJob {
+                source: src.clone(),
+                dest: dest.clone(),
+                spec: ExportSpec {
+                    format,
+                    quality: 90,
+                    transform: TransformSpec::default(),
+                    crop: None,
+                    resize: None,
+                },
+            };
+            execute_export(&job).unwrap();
+            let bytes = fs::read(&dest).unwrap();
+            let decoded = image::load_from_memory(&bytes).unwrap();
+            assert_eq!((decoded.width(), decoded.height()), (2, 4), "{ext}");
+            assert!(
+                !bytes.windows(4).any(|w| w == b"Exif"),
+                "EXIF marker leaked into {ext}"
+            );
+            assert!(
+                !bytes.windows(3).any(|w| w == b"GPS"),
+                "GPS marker leaked into {ext}"
+            );
+        }
+    }
+
+    #[test]
+    fn write_export_file_overwrite_succeeds_and_cleans_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("out.bin");
+        fs::write(&dest, b"old").unwrap();
+        write_export_file(&dest, b"new").unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), b"new");
+        let names: Vec<String> = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+            .collect();
+        assert_eq!(names, vec!["out.bin".to_string()]);
+    }
+
+    #[test]
+    fn remove_existing_refuses_directories() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("backup-dir");
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("keep"), b"k").unwrap();
+        assert!(remove_existing(&folder).is_err());
+        assert!(folder.join("keep").exists());
     }
 
     #[test]

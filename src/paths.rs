@@ -259,6 +259,15 @@ pub(crate) fn normalize_path(p: &Path) -> PathBuf {
     }
 }
 
+/// Normalized path key for equality checks across equivalent local spellings.
+pub(crate) fn normalized_key(path: &Path) -> String {
+    let norm = normalize_path(path);
+    let s = norm.to_string_lossy().replace('\\', "/");
+    #[cfg(any(windows, target_os = "macos"))]
+    let s = s.to_lowercase();
+    s.trim_end_matches('/').to_string()
+}
+
 /// Text form for cache keys / texture ids: internal archive separators become
 /// the human-readable `!/` sequence again (keeps existing cache keys valid and
 /// avoids NUL bytes in SQLite text).
@@ -276,6 +285,23 @@ pub(crate) fn unique_temp_file(dir: &Path, hash: &str) -> PathBuf {
         std::process::id(),
         TEMP_SEQ.fetch_add(1, Ordering::Relaxed)
     ))
+}
+
+/// Reserve a collision-safe temporary file path in `dir` by creating it exclusively.
+pub(crate) fn reserve_temp_file(dir: &Path, hash: &str) -> Option<PathBuf> {
+    for _ in 0..1024 {
+        let path = unique_temp_file(dir, hash);
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(io_path(&path))
+        {
+            Ok(_) => return Some(path),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(_) => return None,
+        }
+    }
+    None
 }
 
 /// Windows long-path safe path for real filesystem I/O. Paths longer than the

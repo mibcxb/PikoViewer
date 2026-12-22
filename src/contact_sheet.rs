@@ -8,7 +8,7 @@ use image::imageops::FilterType;
 use image::{DynamicImage, Rgba, RgbaImage};
 
 use crate::export::{self, ExportFormat};
-use crate::paths::{display_path, is_local_dir, normalize_path};
+use crate::paths::{display_path, is_local_dir, normalized_key};
 
 const CAPTION_HEIGHT: u32 = 20;
 const MAX_SHEET_EDGE: u32 = 20_000;
@@ -296,20 +296,12 @@ pub(crate) fn compose_contact_sheet(
     Ok(canvas)
 }
 
-fn path_key(path: &Path) -> String {
-    let norm = normalize_path(path);
-    let s = norm.to_string_lossy().replace('\\', "/");
-    #[cfg(any(windows, target_os = "macos"))]
-    let s = s.to_lowercase();
-    s.trim_end_matches('/').to_string()
-}
-
 pub(crate) fn execute_contact_sheet(job: &ContactSheetJob) -> Result<PathBuf, String> {
     if !matches!(job.spec.format, ExportFormat::Jpeg | ExportFormat::Png) {
         return Err(crate::i18n::t("联系表仅支持 JPEG 或 PNG"));
     }
-    let dest_key = path_key(&job.dest);
-    if job.paths.iter().any(|p| path_key(p) == dest_key) {
+    let dest_key = normalized_key(&job.dest);
+    if job.paths.iter().any(|p| normalized_key(p) == dest_key) {
         return Err(crate::i18n::t("输出文件名不能与源图片相同"));
     }
     let sheet = compose_contact_sheet(&job.paths, &job.spec)?;

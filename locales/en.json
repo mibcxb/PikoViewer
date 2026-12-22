@@ -468,5 +468,7 @@
     "联系表仅支持 JPEG 或 PNG": "Contact sheet supports JPEG or PNG only",
     "无法加载标题字体": "Unable to load caption font",
     "基础目录：{}": "Base folder: {}",
-    "图片仍在加载，请稍候": "Image is still loading; please wait"
+    "图片仍在加载，请稍候": "Image is still loading; please wait",
+    "导出已写入，但清理备份失败：{}": "Export written, but failed to clean up backup: {}",
+    "导出后台任务不可用": "Export background worker is unavailable"
 }

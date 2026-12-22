@@ -379,7 +379,7 @@ impl ImageBrowser {
             if let Some(d) = self.export_dialog.as_mut() {
                 d.error = Some(crate::i18n::tf(
                     "导出写入失败：{}",
-                    &["export worker unavailable"],
+                    &[&crate::i18n::t("导出后台任务不可用")],
                 ));
             }
         }

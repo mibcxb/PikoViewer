@@ -114,6 +114,12 @@ fn reset_slideshow_after_manual_navigation(bag: &mut Vec<PathBuf>, fade: &mut Op
     *fade = None;
 }
 
+fn export_parent_matches(dest: &Path, current_dir: &Path) -> bool {
+    dest.parent().is_some_and(|parent| {
+        crate::paths::normalized_key(parent) == crate::paths::normalized_key(current_dir)
+    })
+}
+
 fn viewer_shortcuts_blocked(export_dialog: bool, contact_sheet: bool, batch_rename: bool) -> bool {
     export_dialog || contact_sheet || batch_rename
 }
@@ -1153,14 +1159,14 @@ impl ImageBrowser {
                 (export::ExportKind::Image, Ok(())) => {
                     self.export_dialog = None;
                     self.toast = Some((crate::i18n::t("已导出"), Instant::now()));
-                    if out.dest.parent() == Some(self.current_dir.as_path()) {
+                    if export_parent_matches(&out.dest, &self.current_dir) {
                         self.refresh_dir();
                     }
                 }
                 (export::ExportKind::ContactSheet, Ok(())) => {
                     self.contact_sheet_dialog = None;
                     self.toast = Some((crate::i18n::t("已导出联系表"), Instant::now()));
-                    if out.dest.parent() == Some(self.current_dir.as_path()) {
+                    if export_parent_matches(&out.dest, &self.current_dir) {
                         self.refresh_dir();
                     }
                 }
@@ -2456,6 +2462,16 @@ mod tests {
         reset_slideshow_after_manual_navigation(&mut bag, &mut fade);
         assert!(bag.is_empty());
         assert!(fade.is_none());
+    }
+
+    #[test]
+    fn export_refresh_parent_matches_normalized_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let sub = dir.path().join("sub");
+        std::fs::create_dir(&sub).unwrap();
+        let lexical = sub.join("..").join("out.png");
+        assert!(export_parent_matches(&lexical, dir.path()));
+        assert!(!export_parent_matches(&dir.path().join("other.png"), &sub));
     }
 
     #[test]
