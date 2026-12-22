@@ -50,6 +50,8 @@ mod file_ops;
 
 mod batch_rename;
 
+mod export;
+
 mod remote;
 mod sftp;
 mod smb;

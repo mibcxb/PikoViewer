@@ -394,5 +394,16 @@
     "无法加载": "Unable to load",
     "适应窗口时按住左键 放大镜": "Hold left mouse button at fit to magnify",
     "Ctrl+拖拽 选区放大": "Ctrl+drag to zoom to selection",
-    "回滚不完整：{}": "Rollback incomplete: {}"
+    "回滚不完整：{}": "Rollback incomplete: {}",
+    "仅支持本地静态图片": "Only local still images are supported",
+    "裁剪区域超出图像范围": "Crop area is out of image bounds",
+    "目标宽度或高度必须大于 0": "Target width or height must be greater than 0",
+    "目标尺寸过大": "Target size is too large",
+    "图像编码失败：{}": "Image encoding failed: {}",
+    "扩展名与所选格式不一致": "File extension does not match the selected format",
+    "输出目录不存在或不受支持": "Output directory does not exist or is not supported",
+    "输出文件不能与原文件相同": "Output file must differ from the original file",
+    "导出写入失败：{}": "Failed to write export file: {}",
+    "无法加载图片": "Unable to load image",
+    "请输入输出文件名": "Enter an output file name"
 }
