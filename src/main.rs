@@ -147,6 +147,16 @@ fn browser_shortcuts_blocked(
         || contact_sheet
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SmokeAction {
+    None,
+    BatchRename,
+    Compare,
+    Crop,
+    ExportDialog,
+    ContactSheet,
+}
+
 struct Smoke {
     path: PathBuf,
     scale: f32,
@@ -154,8 +164,10 @@ struct Smoke {
     open_archive: bool,
     select_first: bool,
     settings_smb: bool,
+    action: SmokeAction,
     opened: bool,
     scale_applied: bool,
+    action_applied: bool,
     idle_frames: u32,
     requested: bool,
 }
@@ -1322,6 +1334,70 @@ impl ImageBrowser {
         }
     }
 
+    fn run_smoke_action(&mut self, ctx: &egui::Context, action: SmokeAction) -> bool {
+        let media: Vec<PathBuf> = self
+            .view_files
+            .iter()
+            .filter(|p| !self.view_dirs.contains(*p) && is_media_ext(p))
+            .cloned()
+            .collect();
+        match action {
+            SmokeAction::None => true,
+            SmokeAction::BatchRename => {
+                let chosen: Vec<PathBuf> = media.into_iter().take(2).collect();
+                if chosen.is_empty() {
+                    return true;
+                }
+                self.selection_multi = chosen.iter().cloned().collect();
+                self.selected = chosen.first().cloned();
+                self.open_batch_rename_dialog(ctx);
+                true
+            }
+            SmokeAction::Compare => {
+                let paths: Vec<PathBuf> = media.into_iter().take(2).collect();
+                if paths.len() >= 2 {
+                    self.open_compare(paths, ctx);
+                }
+                true
+            }
+            SmokeAction::Crop => {
+                let Some(first) = media.into_iter().next() else {
+                    return true;
+                };
+                if self.view_image.as_ref() != Some(&first) {
+                    self.open_viewer(first);
+                    return false;
+                }
+                if self.full.as_ref().is_some_and(|d| d.path == first) {
+                    self.enter_crop_mode(ctx);
+                    return true;
+                }
+                false
+            }
+            SmokeAction::ExportDialog => {
+                let Some(first) = media.into_iter().next() else {
+                    return true;
+                };
+                self.open_export_dialog_for(
+                    first.clone(),
+                    ui::export_dialog::ExportDialogMode::SaveAs,
+                    crate::decode::oriented_dimensions(&first),
+                );
+                true
+            }
+            SmokeAction::ContactSheet => {
+                let chosen: Vec<PathBuf> = media.into_iter().take(2).collect();
+                if chosen.is_empty() {
+                    return true;
+                }
+                self.selection_multi = chosen.iter().cloned().collect();
+                self.selected = chosen.first().cloned();
+                self.open_contact_sheet_dialog(ctx);
+                true
+            }
+        }
+    }
+
     fn maybe_smoke(&mut self, ctx: &egui::Context) {
         let pending = self.scanning
             || !self.thumb_pending.is_empty()
@@ -1333,19 +1409,39 @@ impl ImageBrowser {
                 .map(|d| !d.tile_pending.is_empty())
                 .unwrap_or(false)
             || !self.gif_pending.is_empty()
-            || self.video_open_pending.is_some();
-        let Some(smoke) = &mut self.smoke else {
-            return;
+            || self.video_open_pending.is_some()
+            || self.compare.as_ref().is_some_and(|state| state.pending > 0);
+        let action = {
+            let Some(smoke) = &mut self.smoke else {
+                return;
+            };
+            if !smoke.scale_applied {
+                ctx.set_zoom_factor(smoke.scale);
+                smoke.scale_applied = true;
+            }
+            if pending {
+                smoke.idle_frames = 0;
+                ctx.request_repaint();
+                return;
+            }
+            if smoke.action_applied {
+                SmokeAction::None
+            } else {
+                smoke.action
+            }
         };
-        if !smoke.scale_applied {
-            ctx.set_zoom_factor(smoke.scale);
-            smoke.scale_applied = true;
-        }
-        if pending {
-            smoke.idle_frames = 0;
+        if action != SmokeAction::None {
+            if self.run_smoke_action(ctx, action)
+                && let Some(smoke) = &mut self.smoke
+            {
+                smoke.action_applied = true;
+            }
             ctx.request_repaint();
             return;
         }
+        let Some(smoke) = &mut self.smoke else {
+            return;
+        };
         if smoke.idle_frames < 3 {
             smoke.idle_frames += 1;
             ctx.request_repaint();
@@ -2314,6 +2410,7 @@ fn main() -> eframe::Result {
     let mut smoke_settings_smb = false;
     let mut smoke_help = false;
     let mut smoke_about = false;
+    let mut smoke_action = SmokeAction::None;
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
@@ -2367,6 +2464,11 @@ fn main() -> eframe::Result {
             }
             "--smoke-help" => smoke_help = true,
             "--smoke-about" => smoke_about = true,
+            "--smoke-batch-rename" => smoke_action = SmokeAction::BatchRename,
+            "--smoke-compare" => smoke_action = SmokeAction::Compare,
+            "--smoke-crop" => smoke_action = SmokeAction::Crop,
+            "--smoke-export" => smoke_action = SmokeAction::ExportDialog,
+            "--smoke-contact-sheet" => smoke_action = SmokeAction::ContactSheet,
             a if !a.starts_with('-') => start_path = Some(PathBuf::from(a)),
             _ => {}
         }
@@ -2458,8 +2560,10 @@ fn main() -> eframe::Result {
                     open_archive: smoke_archive,
                     select_first: smoke_select_first,
                     settings_smb: smoke_settings_smb,
+                    action: smoke_action,
                     opened: false,
                     scale_applied: false,
+                    action_applied: false,
                     idle_frames: 0,
                     requested: false,
                 });

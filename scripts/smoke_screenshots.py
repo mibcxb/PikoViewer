@@ -156,6 +156,36 @@ def main() -> int:
                 images,
                 out_dir / "smoke_settings_smb.png",
             ),
+            (
+                "batch_rename",
+                ["--smoke-batch-rename"],
+                images,
+                out_dir / "smoke_batch_rename.png",
+            ),
+            (
+                "compare",
+                ["--smoke-compare"],
+                images,
+                out_dir / "smoke_compare.png",
+            ),
+            (
+                "crop",
+                ["--smoke-crop"],
+                images,
+                out_dir / "smoke_crop.png",
+            ),
+            (
+                "export_dialog",
+                ["--smoke-export"],
+                images,
+                out_dir / "smoke_export_dialog.png",
+            ),
+            (
+                "contact_sheet",
+                ["--smoke-contact-sheet"],
+                images,
+                out_dir / "smoke_contact_sheet.png",
+            ),
         ]
         for name, extra, start_dir, out_png in scenarios:
             width, height, size = run_smoke(exe, out_png, extra, start_dir)
