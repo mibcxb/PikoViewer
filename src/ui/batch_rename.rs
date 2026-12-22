@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use eframe::egui;
-use egui::{Align2, Key, RichText};
+use egui::{Key, RichText};
 
 use crate::ImageBrowser;
 use crate::batch_rename::{
@@ -19,6 +19,7 @@ pub(crate) struct BatchRenameUi {
     pub(crate) start: String,
     pub(crate) step: String,
     pub(crate) plan: Result<BatchRenamePlan, String>,
+    pub(crate) focus_template: bool,
 }
 
 impl BatchRenameUi {
@@ -29,6 +30,7 @@ impl BatchRenameUi {
             start: "1".into(),
             step: "1".into(),
             plan: Err(String::new()),
+            focus_template: true,
         };
         ui.recompute();
         ui
@@ -64,98 +66,93 @@ impl ImageBrowser {
         let mut cancel = false;
         if let Some(state) = self.batch_rename.as_mut() {
             let title = crate::i18n::t("批量重命名");
-            egui::Window::new(title)
-                .collapsible(false)
-                .resizable(false)
-                .anchor(Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-                .show(ctx, |ui| {
-                    ui.label(crate::i18n::tf(
-                        "已选择 {} 个文件",
-                        &[&state.paths.len().to_string()],
-                    ));
-                    ui.horizontal(|ui| {
-                        ui.label(crate::i18n::t("模板"));
-                        changed |= ui
-                            .add(
-                                egui::TextEdit::singleline(&mut state.template)
-                                    .hint_text("{name}_{n:3}")
-                                    .desired_width(220.0),
-                            )
-                            .changed();
-                        changed |= ui
-                            .add(
-                                egui::TextEdit::singleline(&mut state.start)
-                                    .hint_text(crate::i18n::t("起始序号"))
-                                    .desired_width(60.0),
-                            )
-                            .changed();
-                        changed |= ui
-                            .add(
-                                egui::TextEdit::singleline(&mut state.step)
-                                    .hint_text(crate::i18n::t("步长"))
-                                    .desired_width(60.0),
-                            )
-                            .changed();
-                    });
-                    ui.label(
-                        RichText::new(crate::i18n::t(
-                            "占位符：{name} 原文件名，{n} 序号，{n:3} 补零序号",
-                        ))
-                        .size(font_px(11.5))
-                        .color(pal().text_muted),
+            egui::Modal::new(egui::Id::unique("batch_rename_dialog")).show(ctx, |ui| {
+                ui.label(RichText::new(&title).strong());
+                ui.add_space(6.0);
+                ui.label(crate::i18n::tf(
+                    "已选择 {} 个文件",
+                    &[&state.paths.len().to_string()],
+                ));
+                ui.horizontal(|ui| {
+                    ui.label(crate::i18n::t("模板"));
+                    let resp = ui.add(
+                        egui::TextEdit::singleline(&mut state.template)
+                            .hint_text("{name}_{n:3}")
+                            .desired_width(220.0),
                     );
-                    if ui.input(|i| i.key_pressed(Key::Escape)) {
-                        cancel = true;
+                    if state.focus_template {
+                        resp.request_focus();
+                        state.focus_template = false;
                     }
-                    match &state.plan {
-                        Ok(plan) => {
-                            if plan.unchanged > 0 {
-                                ui.label(
-                                    RichText::new(crate::i18n::tf(
-                                        "{} 项名称未变化（将跳过）",
-                                        &[&plan.unchanged.to_string()],
-                                    ))
-                                    .size(font_px(11.5))
-                                    .color(pal().text_2),
-                                );
-                            }
-                            egui::ScrollArea::vertical()
-                                .id_salt("batch_rename_preview")
-                                .max_height(240.0)
-                                .show(ui, |ui| {
-                                    for (src, dst) in &plan.operations {
-                                        let s =
-                                            src.file_name().unwrap_or_default().to_string_lossy();
-                                        let d =
-                                            dst.file_name().unwrap_or_default().to_string_lossy();
-                                        ui.label(format!("{}  →  {}", s, d));
-                                    }
-                                });
-                            ui.horizontal(|ui| {
-                                if ui
-                                    .add_enabled(
-                                        !plan.operations.is_empty(),
-                                        egui::Button::new(crate::i18n::t("重命名")),
-                                    )
-                                    .clicked()
-                                {
-                                    apply = true;
-                                }
-                                if ui.button(crate::i18n::t("取消")).clicked() {
-                                    cancel = true;
-                                }
-                            });
-                        }
-                        Err(err) => {
-                            ui.label(RichText::new(err).color(pal().danger));
-                            ui.horizontal(|ui| {
-                                if ui.button(crate::i18n::t("取消")).clicked() {
-                                    cancel = true;
-                                }
-                            });
-                        }
-                    }
+                    changed |= resp.changed();
                 });
+                ui.horizontal(|ui| {
+                    ui.label(crate::i18n::t("起始序号"));
+                    changed |= ui
+                        .add(egui::TextEdit::singleline(&mut state.start).desired_width(60.0))
+                        .changed();
+                    ui.label(crate::i18n::t("步长"));
+                    changed |= ui
+                        .add(egui::TextEdit::singleline(&mut state.step).desired_width(60.0))
+                        .changed();
+                });
+                ui.label(
+                    RichText::new(crate::i18n::t(
+                        "占位符：{name} 原文件名，{n} 序号，{n:3} 补零序号",
+                    ))
+                    .size(font_px(11.5))
+                    .color(pal().text_muted),
+                );
+                if ui.input(|i| i.key_pressed(Key::Escape)) {
+                    cancel = true;
+                }
+                match &state.plan {
+                    Ok(plan) => {
+                        if plan.unchanged > 0 {
+                            ui.label(
+                                RichText::new(crate::i18n::tf(
+                                    "{} 项名称未变化（将跳过）",
+                                    &[&plan.unchanged.to_string()],
+                                ))
+                                .size(font_px(11.5))
+                                .color(pal().text_2),
+                            );
+                        }
+                        egui::ScrollArea::vertical()
+                            .id_salt("batch_rename_preview")
+                            .max_height(240.0)
+                            .show(ui, |ui| {
+                                for (src, dst) in &plan.operations {
+                                    let s = src.file_name().unwrap_or_default().to_string_lossy();
+                                    let d = dst.file_name().unwrap_or_default().to_string_lossy();
+                                    ui.label(format!("{}  →  {}", s, d));
+                                }
+                            });
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add_enabled(
+                                    !plan.operations.is_empty(),
+                                    egui::Button::new(crate::i18n::t("重命名")),
+                                )
+                                .clicked()
+                            {
+                                apply = true;
+                            }
+                            if ui.button(crate::i18n::t("取消")).clicked() {
+                                cancel = true;
+                            }
+                        });
+                    }
+                    Err(err) => {
+                        ui.label(RichText::new(err).color(pal().danger));
+                        ui.horizontal(|ui| {
+                            if ui.button(crate::i18n::t("取消")).clicked() {
+                                cancel = true;
+                            }
+                        });
+                    }
+                }
+            });
         }
         if changed && let Some(state) = self.batch_rename.as_mut() {
             state.recompute();
@@ -169,17 +166,21 @@ impl ImageBrowser {
                 template,
                 start,
                 step,
-                plan: _,
+                ..
             } = state;
             match plan_from_inputs(&paths, &template, &start, &step) {
                 Ok(plan) => {
                     let sources: Vec<PathBuf> =
                         plan.operations.iter().map(|(src, _)| src.clone()).collect();
+                    let thumb_keys: Vec<(PathBuf, String)> = sources
+                        .iter()
+                        .map(|p| (p.clone(), crate::thumbnail::path_key(p)))
+                        .collect();
                     let unchanged = plan.unchanged;
                     match execute_batch_rename(&plan) {
                         Ok(renamed) => {
-                            for p in &sources {
-                                self.forget_thumb(p);
+                            for (path, key) in &thumb_keys {
+                                self.forget_thumb_key(path, key);
                             }
                             self.refresh_dir();
                             let msg = if unchanged > 0 {
@@ -199,6 +200,7 @@ impl ImageBrowser {
                                 start,
                                 step,
                                 plan: Err(e),
+                                focus_template: false,
                             });
                         }
                     }
@@ -210,6 +212,7 @@ impl ImageBrowser {
                         start,
                         step,
                         plan: Err(e),
+                        focus_template: false,
                     });
                 }
             }

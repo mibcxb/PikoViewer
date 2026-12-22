@@ -266,7 +266,18 @@ impl ImageBrowser {
                     ui.close();
                 }
             }
-            if ui.button(crate::i18n::t("批量重命名…")).clicked() {
+            let selected: std::collections::HashSet<PathBuf> = if self.selection_multi.is_empty() {
+                self.selected.iter().cloned().collect()
+            } else {
+                self.selection_multi.clone()
+            };
+            let has_local = crate::paths::is_local_file(f)
+                || !crate::batch_rename::batch_rename_candidates(&self.filtered_files(), &selected)
+                    .is_empty();
+            if ui
+                .add_enabled(has_local, egui::Button::new(crate::i18n::t("批量重命名…")))
+                .clicked()
+            {
                 let ctx = ui.ctx().clone();
                 self.open_batch_rename_dialog(&ctx);
                 ui.close();

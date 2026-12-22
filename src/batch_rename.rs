@@ -13,8 +13,7 @@ pub(crate) struct BatchRenamePlan {
 }
 
 pub(crate) fn expand_template(template: &str, stem: &str, index: u32) -> Result<String, String> {
-    let template = template.trim();
-    if template.is_empty() {
+    if template.trim().is_empty() {
         return Err(crate::i18n::t("模板不能为空"));
     }
     let mut out = String::new();
@@ -49,7 +48,6 @@ pub(crate) fn expand_template(template: &str, stem: &str, index: u32) -> Result<
         }
     }
     out.push_str(rest);
-    let out = out.trim().to_string();
     if out.is_empty() {
         return Err(crate::i18n::t("文件名不能为空"));
     }
@@ -393,6 +391,13 @@ mod tests {
         );
         assert_eq!(expand_template("{n:8}", "a", 5).unwrap(), "{n:8}");
         assert!(expand_template("", "a", 1).is_err());
+    }
+
+    #[test]
+    fn expand_template_preserves_spaces_for_validation() {
+        assert_eq!(expand_template("{name}", " a", 1).unwrap(), " a");
+        assert_eq!(expand_template("{name} ", "a", 1).unwrap(), "a ");
+        assert!(validate_stem(&expand_template("{name} ", "a", 1).unwrap()).is_err());
     }
 
     #[test]

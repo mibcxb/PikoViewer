@@ -114,6 +114,10 @@ fn reset_slideshow_after_manual_navigation(bag: &mut Vec<PathBuf>, fade: &mut Op
     *fade = None;
 }
 
+fn viewer_shortcuts_blocked(export_dialog: bool, contact_sheet: bool, batch_rename: bool) -> bool {
+    export_dialog || contact_sheet || batch_rename
+}
+
 #[allow(clippy::too_many_arguments)]
 fn browser_shortcuts_blocked(
     new_folder: bool,
@@ -1601,6 +1605,12 @@ impl ImageBrowser {
     }
 
     fn handle_dropped_files(&mut self, ctx: &egui::Context) {
+        if self.batch_rename.is_some()
+            || self.export_dialog.is_some()
+            || self.contact_sheet_dialog.is_some()
+        {
+            return;
+        }
         // Drag & drop files / folders into the window.
         let dropped: Vec<PathBuf> = ctx.input(|i| {
             i.raw
@@ -1628,7 +1638,11 @@ impl ImageBrowser {
     }
 
     fn handle_viewer_keys(&mut self, ctx: &egui::Context) {
-        if self.export_dialog.is_some() || self.contact_sheet_dialog.is_some() {
+        if viewer_shortcuts_blocked(
+            self.export_dialog.is_some(),
+            self.contact_sheet_dialog.is_some(),
+            self.batch_rename.is_some(),
+        ) {
             return;
         }
         let mods = ctx.input(|i| i.modifiers);
@@ -2442,6 +2456,14 @@ mod tests {
         reset_slideshow_after_manual_navigation(&mut bag, &mut fade);
         assert!(bag.is_empty());
         assert!(fade.is_none());
+    }
+
+    #[test]
+    fn viewer_shortcuts_blocked_by_any_modal_dialog() {
+        assert!(!viewer_shortcuts_blocked(false, false, false));
+        assert!(viewer_shortcuts_blocked(true, false, false));
+        assert!(viewer_shortcuts_blocked(false, true, false));
+        assert!(viewer_shortcuts_blocked(false, false, true));
     }
 
     #[test]
