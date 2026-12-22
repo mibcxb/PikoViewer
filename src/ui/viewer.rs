@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::ImageBrowser;
+use crate::decode::Histogram;
 use crate::media::video::{VideoCmd, VideoEvent, VideoUiState, format_ts};
 use crate::media::{is_gif, is_media_ext, is_video_ext};
 use crate::model::Work;
@@ -60,6 +61,59 @@ fn video_controls_layout(row_width: f32, scale: f32, gap: f32) -> VideoControlsL
         volume_w,
         timeline_w,
     }
+}
+
+fn histogram_widget(ui: &mut egui::Ui, hist: &Histogram) {
+    let width = ui.available_width().clamp(80.0, 260.0);
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 88.0), Sense::hover());
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 6.0, dark::PANEL_2);
+    painter.rect_stroke(
+        rect,
+        6.0,
+        egui::Stroke::new(1.0, dark::BORDER),
+        egui::StrokeKind::Inside,
+    );
+    let max_val = hist.max();
+    if max_val == 0 {
+        return;
+    }
+    let inner = rect.shrink(4.0);
+    let w = inner.width().max(1.0);
+    let h = inner.height().max(1.0);
+    let max_f = max_val as f32;
+    let draw_channel = |data: &[u32; 256], color: Color32, width: f32| {
+        let mut prev = None;
+        for (i, &count) in data.iter().enumerate() {
+            let x = inner.left() + (i as f32 / 255.0) * w;
+            let y = inner.bottom() - (count as f32 / max_f) * h;
+            let p = egui::pos2(x, y);
+            if let Some(prev) = prev {
+                painter.line_segment([prev, p], egui::Stroke::new(width, color));
+            }
+            prev = Some(p);
+        }
+    };
+    draw_channel(
+        &hist.r,
+        Color32::from_rgba_unmultiplied(255, 96, 96, 200),
+        1.2,
+    );
+    draw_channel(
+        &hist.g,
+        Color32::from_rgba_unmultiplied(96, 220, 128, 200),
+        1.2,
+    );
+    draw_channel(
+        &hist.b,
+        Color32::from_rgba_unmultiplied(110, 156, 255, 200),
+        1.2,
+    );
+    draw_channel(
+        &hist.luma,
+        Color32::from_rgba_unmultiplied(255, 255, 255, 150),
+        1.0,
+    );
 }
 
 fn apply_dark_visuals(ui: &mut egui::Ui) {
@@ -124,6 +178,7 @@ impl ImageBrowser {
                     tiled,
                     overview_scale,
                     overview,
+                    histogram,
                 } => {
                     let current = self.full_pending.get(&path) == Some(&request_id);
                     if current {
@@ -146,6 +201,7 @@ impl ImageBrowser {
                         overview: tex,
                         overview_scale,
                         tiled,
+                        histogram: *histogram,
                         tiles: HashMap::new(),
                         tile_order: VecDeque::new(),
                         tile_pending: HashSet::new(),
@@ -1052,6 +1108,11 @@ impl ImageBrowser {
         let size = meta_info.size;
         let exif_text = meta_info.exif;
         let extra_hint = meta_info.hint;
+        let histogram = self
+            .full
+            .as_ref()
+            .filter(|doc| doc.path == path)
+            .map(|doc| doc.histogram.clone());
         let top = if self.settings.filmstrip {
             STRIP_HEIGHT + 16.0
         } else {
@@ -1109,6 +1170,15 @@ impl ImageBrowser {
                                     .color(dark::TEXT_2)
                                     .size(crate::ui::tokens::font_px(12.0)),
                             );
+                        }
+                        if let Some(hist) = &histogram {
+                            ui.add_space(6.0);
+                            ui.label(
+                                egui::RichText::new(crate::i18n::t("直方图"))
+                                    .color(dark::TEXT_2)
+                                    .size(crate::ui::tokens::font_px(11.0)),
+                            );
+                            histogram_widget(ui, hist);
                         }
                     });
             });

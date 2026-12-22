@@ -312,5 +312,6 @@
     "取消收藏": "Remove from favorites",
     "文件夹不存在": "Folder does not exist",
     "已收藏当前文件夹": "Added current folder to favorites",
-    "已取消收藏当前文件夹": "Removed current folder from favorites"
+    "已取消收藏当前文件夹": "Removed current folder from favorites",
+    "直方图": "Histogram"
 }

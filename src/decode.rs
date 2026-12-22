@@ -16,6 +16,51 @@ use crate::model::FileMetaInfo;
 use crate::paths::{file_bytes, file_stat, io_path, is_archive_entry};
 use crate::remote;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Histogram {
+    pub(crate) r: [u32; 256],
+    pub(crate) g: [u32; 256],
+    pub(crate) b: [u32; 256],
+    pub(crate) luma: [u32; 256],
+}
+
+impl Default for Histogram {
+    fn default() -> Self {
+        Self {
+            r: [0; 256],
+            g: [0; 256],
+            b: [0; 256],
+            luma: [0; 256],
+        }
+    }
+}
+
+impl Histogram {
+    pub(crate) fn max(&self) -> u32 {
+        self.r
+            .iter()
+            .chain(self.g.iter())
+            .chain(self.b.iter())
+            .chain(self.luma.iter())
+            .copied()
+            .max()
+            .unwrap_or(0)
+    }
+}
+
+pub(crate) fn compute_histogram(rgba: &[u8]) -> Histogram {
+    let mut h = Histogram::default();
+    for px in rgba.chunks_exact(4) {
+        let (r, g, b) = (px[0] as usize, px[1] as usize, px[2] as usize);
+        h.r[r] += 1;
+        h.g[g] += 1;
+        h.b[b] += 1;
+        let luma = (77 * r + 150 * g + 29 * b) >> 8;
+        h.luma[luma] += 1;
+    }
+    h
+}
+
 pub(crate) const THUMB_SIZE: u32 = 224;
 
 /// Pixel target for thumbnails at the current display scale (1x/1.5x/2x).
@@ -634,5 +679,27 @@ mod tests {
         assert_eq!(out.dimensions(), (2, 3));
         assert_eq!(out.get_pixel(0, 0).0[0], 1);
         assert_eq!(out.get_pixel(1, 0).0[0], 0);
+    }
+
+    #[test]
+    fn histogram_counts_channels_and_luma() {
+        let rgba = [
+            255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255, 10, 20, 30, 255,
+        ];
+        let h = compute_histogram(&rgba);
+        assert_eq!(h.r[255], 2);
+        assert_eq!(h.g[255], 2);
+        assert_eq!(h.b[255], 2);
+        assert_eq!(h.luma[255], 1);
+        assert_eq!(h.luma[18], 1);
+        assert_eq!(h.max(), 2);
+    }
+
+    #[test]
+    fn histogram_handles_empty_and_trailing_bytes() {
+        assert_eq!(compute_histogram(&[]).max(), 0);
+        let h = compute_histogram(&[255, 255, 255, 255, 9, 9, 9]);
+        assert_eq!(h.r[255], 1);
+        assert_eq!(h.max(), 1);
     }
 }

@@ -105,6 +105,7 @@ pub(crate) enum TileEvent {
         tiled: bool,
         overview_scale: f32,
         overview: ColorImage,
+        histogram: Box<decode::Histogram>,
     },
     Failed {
         path: PathBuf,
@@ -200,14 +201,21 @@ fn tile_worker(cmd_rx: Receiver<TileCmd>, ev_tx: Sender<TileEvent>, archive: Arc
 
 /// Build the overview at exactly `ow`×`oh`; aspect-preserving `resize` can
 /// round one axis down and make the RGBA buffer disagree with the requested size.
-fn build_overview(img: &image::DynamicImage, ow: u32, oh: u32, tiled: bool) -> ColorImage {
+fn build_overview_with_histogram(
+    img: &image::DynamicImage,
+    ow: u32,
+    oh: u32,
+    tiled: bool,
+) -> (ColorImage, decode::Histogram) {
     let ov = if tiled {
         img.resize_exact(ow, oh, FilterType::Triangle).to_rgba8()
     } else {
         img.to_rgba8()
     };
+    let histogram = decode::compute_histogram(ov.as_raw());
     let (w, h) = ov.dimensions();
-    ColorImage::from_rgba_unmultiplied([w as usize, h as usize], ov.as_raw())
+    let overview = ColorImage::from_rgba_unmultiplied([w as usize, h as usize], ov.as_raw());
+    (overview, histogram)
 }
 
 fn process_tile_cmd(
@@ -239,7 +247,7 @@ fn process_tile_cmd(
             }
             let tiled = is_large_image(w, h);
             let (ow, oh) = if tiled { overview_dims(w, h) } else { (w, h) };
-            let overview = build_overview(&img, ow, oh, tiled);
+            let (overview, histogram) = build_overview_with_histogram(&img, ow, oh, tiled);
             if tiled {
                 let rgba = img.into_rgba8();
                 *doc = Some(TileDoc {
@@ -258,6 +266,7 @@ fn process_tile_cmd(
                 tiled,
                 overview_scale: ow as f32 / w as f32,
                 overview,
+                histogram: Box::new(histogram),
             });
         }
         TileCmd::RequestTile {
@@ -313,6 +322,7 @@ pub(crate) struct ViewerImage {
     pub(crate) overview: TextureHandle,
     pub(crate) overview_scale: f32,
     pub(crate) tiled: bool,
+    pub(crate) histogram: decode::Histogram,
     pub(crate) tiles: HashMap<(u32, u32), TextureHandle>,
     pub(crate) tile_order: VecDeque<(u32, u32)>,
     pub(crate) tile_pending: HashSet<(u32, u32)>,
@@ -375,8 +385,19 @@ mod tests {
         // `DynamicImage::resize` preserves aspect ratio and can round one axis
         // down (e.g. 2:3 images), so the ColorImage must use exact dimensions.
         let img = image::DynamicImage::new_rgb8(3, 4);
-        let ci = build_overview(&img, 1365, 2048, true);
+        let (ci, _) = build_overview_with_histogram(&img, 1365, 2048, true);
         assert_eq!((ci.width(), ci.height()), (1365, 2048));
+    }
+
+    #[test]
+    fn overview_histogram_samples_resized_overview_only() {
+        let img = image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+            16,
+            16,
+            image::Rgba([10, 20, 30, 255]),
+        ));
+        let (_, hist) = build_overview_with_histogram(&img, 4, 4, true);
+        assert_eq!(hist.r[10], 16);
     }
 
     #[test]
