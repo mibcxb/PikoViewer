@@ -775,6 +775,31 @@ mod tests {
     }
 
     #[test]
+    fn execute_export_accepts_apng_first_frame_content() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("anim.apng");
+        let png = encode_image(&sample(), ExportFormat::Png, 90).unwrap();
+        fs::write(&src, png).unwrap();
+        let src_bytes = fs::read(&src).unwrap();
+        let dest = dir.path().join("out.jpg");
+        let job = ExportJob {
+            source: src,
+            dest: dest.clone(),
+            spec: ExportSpec {
+                format: ExportFormat::Jpeg,
+                quality: 90,
+                transform: TransformSpec::default(),
+                crop: None,
+                resize: None,
+            },
+        };
+        execute_export(&job).unwrap();
+        let decoded = image::open(&dest).unwrap();
+        assert_eq!((decoded.width(), decoded.height()), (2, 2));
+        assert_eq!(fs::read(dir.path().join("anim.apng")).unwrap(), src_bytes);
+    }
+
+    #[test]
     fn export_worker_guard_reports_panic() {
         let out =
             run_export_job_guarded(PathBuf::from("x.png"), ExportKind::Image, || panic!("boom"));

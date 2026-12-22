@@ -259,9 +259,26 @@ pub(crate) fn normalize_path(p: &Path) -> PathBuf {
     }
 }
 
+fn lexical_clean(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !out.pop() {
+                    out.push(comp.as_os_str());
+                }
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
 /// Normalized path key for equality checks across equivalent local spellings.
 pub(crate) fn normalized_key(path: &Path) -> String {
-    let norm = normalize_path(path);
+    let norm = lexical_clean(&normalize_path(path));
     let s = norm.to_string_lossy().replace('\\', "/");
     #[cfg(any(windows, target_os = "macos"))]
     let s = s.to_lowercase();
@@ -456,6 +473,16 @@ mod tests {
             assert_eq!(arc_format(p), want, "{name}");
             assert_eq!(is_archive_ext(p), want.is_some(), "{name}");
         }
+    }
+
+    #[test]
+    fn normalized_key_collapses_dot_segments_for_missing_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let sub = dir.path().join("sub");
+        std::fs::create_dir(&sub).unwrap();
+        let direct = dir.path().join("missing.png");
+        let dotted = sub.join("..").join("missing.png");
+        assert_eq!(normalized_key(&direct), normalized_key(&dotted));
     }
 
     #[test]

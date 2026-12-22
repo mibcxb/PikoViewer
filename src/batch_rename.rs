@@ -4,7 +4,9 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::paths::{display_path, io_path, is_local_file, normalize_path, unique_temp_file};
+use crate::paths::{
+    display_path, io_path, is_local_file, normalize_path, normalized_key, reserve_temp_file,
+};
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct BatchRenamePlan {
@@ -85,31 +87,8 @@ pub(crate) fn validate_stem(name: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn path_key(path: &Path) -> String {
-    let s = path.to_string_lossy().replace('\\', "/");
-    #[cfg(any(windows, target_os = "macos"))]
-    let s = s.to_lowercase();
-    s.trim_end_matches('/').to_string()
-}
-
 fn path_exists(path: &Path) -> bool {
     fs::symlink_metadata(io_path(path)).is_ok()
-}
-
-fn reserve_temp_file(parent: &Path, prefix: &str) -> Option<PathBuf> {
-    for _ in 0..1024 {
-        let path = unique_temp_file(parent, prefix);
-        match fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(io_path(&path))
-        {
-            Ok(_) => return Some(path),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(_) => return None,
-        }
-    }
-    None
 }
 
 pub(crate) fn plan_from_inputs(
@@ -178,8 +157,8 @@ pub(crate) fn plan_batch_rename(
             return Err(crate::i18n::t("文件名无效"));
         };
         let parent_norm = normalize_path(parent);
-        let source_key = path_key(&parent_norm.join(file_name));
-        let target_key = path_key(&parent_norm.join(&new_name));
+        let source_key = normalized_key(&parent_norm.join(file_name));
+        let target_key = normalized_key(&parent_norm.join(&new_name));
         let changed = new_name != file_name;
         if !changed {
             unchanged += 1;
