@@ -15,6 +15,12 @@ use eframe::egui;
 use egui::{Align2, Color32, FontId, Sense, TextureOptions, Vec2};
 
 const STRIP_HEIGHT: f32 = 108.0;
+const WHEEL_NAV_STEP: f32 = 50.0;
+
+pub(crate) fn wheel_navigate_steps(accum: f32) -> (isize, f32) {
+    let steps = (accum / WHEEL_NAV_STEP).trunc() as isize;
+    (steps, accum - steps as f32 * WHEEL_NAV_STEP)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct ViewerToolbarLayout {
@@ -1233,25 +1239,35 @@ impl ImageBrowser {
         avail: egui::Rect,
     ) {
         if resp.hovered() {
+            let zoom_modifier = ctx.input(|i| i.modifiers.ctrl || i.modifiers.command);
             let scroll = ctx.input_mut(|i| {
                 let d = i.smooth_scroll_delta.y;
                 i.smooth_scroll_delta = Vec2::ZERO;
                 d
             });
             if scroll != 0.0 {
-                dbg_info!("viewer wheel scroll={:.3} zoom={:.4}", scroll, self.zoom);
-                let factor = (scroll * 0.0025).exp();
-                let old_zoom = self.zoom;
-                let new_zoom = (old_zoom * factor).clamp(0.05, 64.0);
-                if (new_zoom - old_zoom).abs() > f32::EPSILON {
-                    let anchor = ctx
-                        .input(|i| i.pointer.hover_pos())
-                        .unwrap_or(avail.center());
-                    let center = avail.center() + self.pan;
-                    let rel = anchor - center;
-                    let ratio = new_zoom / old_zoom;
-                    self.pan += rel * (1.0 - ratio);
-                    self.zoom = new_zoom;
+                if self.settings.wheel_mode == crate::model::WheelMode::Navigate && !zoom_modifier {
+                    self.wheel_nav_accum += scroll;
+                    let (steps, remainder) = wheel_navigate_steps(self.wheel_nav_accum);
+                    self.wheel_nav_accum = remainder;
+                    if steps != 0 {
+                        self.next_image(-steps);
+                    }
+                } else {
+                    dbg_info!("viewer wheel scroll={:.3} zoom={:.4}", scroll, self.zoom);
+                    let factor = (scroll * 0.0025).exp();
+                    let old_zoom = self.zoom;
+                    let new_zoom = (old_zoom * factor).clamp(0.05, 64.0);
+                    if (new_zoom - old_zoom).abs() > f32::EPSILON {
+                        let anchor = ctx
+                            .input(|i| i.pointer.hover_pos())
+                            .unwrap_or(avail.center());
+                        let center = avail.center() + self.pan;
+                        let rel = anchor - center;
+                        let ratio = new_zoom / old_zoom;
+                        self.pan += rel * (1.0 - ratio);
+                        self.zoom = new_zoom;
+                    }
                 }
             }
         }
@@ -1691,6 +1707,14 @@ mod tests {
             max_x > 1.0,
             "vertical wheel should scroll the horizontal strip, got offset {max_x}"
         );
+    }
+
+    #[test]
+    fn wheel_navigate_steps_thresholds() {
+        assert_eq!(wheel_navigate_steps(49.0), (0, 49.0));
+        assert_eq!(wheel_navigate_steps(50.0), (1, 0.0));
+        assert_eq!(wheel_navigate_steps(120.0), (2, 20.0));
+        assert_eq!(wheel_navigate_steps(-60.0), (-1, -10.0));
     }
 
     #[test]

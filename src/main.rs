@@ -183,6 +183,7 @@ struct ImageBrowser {
     flip_v: bool,
     fullscreen: bool,
     slideshow_last: Option<Instant>,
+    wheel_nav_accum: f32,
     show_info: bool,
     strip_last_image: Option<PathBuf>,
     selection_multi: HashSet<PathBuf>,
@@ -365,6 +366,7 @@ impl ImageBrowser {
             flip_v: false,
             fullscreen: false,
             slideshow_last: None,
+            wheel_nav_accum: 0.0,
             show_info: false,
             strip_last_image: None,
             selection_multi: HashSet::new(),
@@ -1200,15 +1202,19 @@ impl ImageBrowser {
         self.rotation = 0;
         self.flip_h = false;
         self.flip_v = false;
+        self.wheel_nav_accum = 0.0;
     }
 
-    fn next_image(&mut self, delta: isize) {
-        let media: Vec<PathBuf> = self
-            .view_files
+    fn viewer_media(&self) -> Vec<PathBuf> {
+        self.view_files
             .iter()
             .filter(|f| !self.view_dirs.contains(*f) && is_media_ext(f))
             .cloned()
-            .collect();
+            .collect()
+    }
+
+    fn next_image(&mut self, delta: isize) {
+        let media = self.viewer_media();
         if media.is_empty() {
             return;
         }
@@ -1219,6 +1225,14 @@ impl ImageBrowser {
             None => 0,
         };
         self.open_viewer(media[ni].clone());
+    }
+
+    fn next_folder(&mut self, delta: isize) {
+        if let Some(target) = crate::fs_scan::sibling_folder(&self.current_dir, delta)
+            && target != self.current_dir
+        {
+            self.navigate(&target);
+        }
     }
 
     pub(crate) fn save_settings_with_feedback(&mut self) -> bool {
@@ -1386,53 +1400,88 @@ impl ImageBrowser {
     }
 
     fn handle_viewer_keys(&mut self, ctx: &egui::Context) {
-        if ctx.input(|i| i.key_pressed(Key::Escape)) {
+        let mods = ctx.input(|i| i.modifiers);
+        let plain = !(mods.ctrl || mods.command || mods.alt);
+        let pressed = |k: Key| ctx.input(|i| i.key_pressed(k));
+        if pressed(Key::Escape) {
             if self.fullscreen {
                 self.toggle_fullscreen(ctx);
             } else {
                 self.close_viewer(ctx);
             }
         }
-        if ctx.input(|i| i.key_pressed(Key::F11) || i.key_pressed(Key::F)) {
+        if pressed(Key::F11) || pressed(Key::F) {
             self.toggle_fullscreen(ctx);
         }
-        if ctx.input(|i| i.key_pressed(Key::Plus) || i.key_pressed(Key::Equals)) {
+        if pressed(Key::Plus) || pressed(Key::Equals) {
             self.zoom *= 1.25;
         }
-        if ctx.input(|i| i.key_pressed(Key::Minus)) {
+        if pressed(Key::Minus) {
             self.zoom /= 1.25;
         }
-        if ctx.input(|i| i.key_pressed(Key::Num0)) {
+        if plain && pressed(Key::Num0) {
             self.zoom = 1.0;
             self.pan = Vec2::ZERO;
         }
-        if ctx.input(|i| i.key_pressed(Key::Num1)) {
+        if plain && pressed(Key::Num1) {
             self.zoom = 1.0 / self.last_fit.max(0.001);
             self.pan = Vec2::ZERO;
         }
-        if ctx.input(|i| i.key_pressed(Key::R)) {
+        if plain && pressed(Key::A) {
+            self.zoom = 1.0 / self.last_fit.max(0.001);
+            self.pan = Vec2::ZERO;
+        }
+        if plain && pressed(Key::B) {
+            self.zoom = 1.0;
+            self.pan = Vec2::ZERO;
+        }
+        if plain && pressed(Key::R) {
             self.rotation = (self.rotation + 1) % 4;
         }
-        if ctx.input(|i| i.key_pressed(Key::H)) {
+        if plain && pressed(Key::L) {
+            self.rotation = (self.rotation + 3) % 4;
+        }
+        if plain && pressed(Key::H) {
             self.flip_h = !self.flip_h;
         }
-        if ctx.input(|i| i.key_pressed(Key::V)) {
+        if plain && pressed(Key::V) {
             self.flip_v = !self.flip_v;
         }
-        if ctx.input(|i| i.key_pressed(Key::I)) {
+        if plain && pressed(Key::I) {
             self.show_info = !self.show_info;
         }
-        if ctx.input(|i| i.key_pressed(Key::Space)) {
+        if plain && pressed(Key::Space) {
             self.slideshow_last = if self.slideshow_last.is_some() {
                 None
             } else {
                 Some(Instant::now())
             };
         }
-        if ctx.input(|i| i.key_pressed(Key::ArrowRight)) {
+        if plain && pressed(Key::Home) {
+            let media = self.viewer_media();
+            if let Some(first) = media.first().cloned() {
+                self.open_viewer(first);
+            }
+        }
+        if plain && pressed(Key::End) {
+            let media = self.viewer_media();
+            if let Some(last) = media.last().cloned() {
+                self.open_viewer(last);
+            }
+        }
+        if plain && pressed(Key::PageUp) {
+            self.next_image(-1);
+        }
+        if plain && pressed(Key::PageDown) {
             self.next_image(1);
         }
-        if ctx.input(|i| i.key_pressed(Key::ArrowLeft)) {
+        if mods.alt && pressed(Key::ArrowLeft) {
+            self.next_folder(-1);
+        } else if mods.alt && pressed(Key::ArrowRight) {
+            self.next_folder(1);
+        } else if plain && pressed(Key::ArrowRight) {
+            self.next_image(1);
+        } else if plain && pressed(Key::ArrowLeft) {
             self.next_image(-1);
         }
         if let Some(last) = self.slideshow_last {

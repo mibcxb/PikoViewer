@@ -294,6 +294,29 @@ pub(crate) fn list_subdirs(path: &Path) -> Vec<PathBuf> {
     v
 }
 
+pub(crate) fn sibling_folder(current: &Path, delta: isize) -> Option<PathBuf> {
+    if delta == 0 || crate::paths::is_archive_entry(current) || remote::is_remote_path(current) {
+        return None;
+    }
+    let parent = current.parent()?;
+    let mut dirs = list_subdirs(parent);
+    dirs.sort_by(|a, b| natural_cmp(&name_key(a), &name_key(b)));
+    if dirs.len() <= 1 {
+        return None;
+    }
+    let current_norm = crate::paths::normalize_path(current);
+    let idx = dirs
+        .iter()
+        .position(|d| crate::paths::normalize_path(d) == current_norm)?;
+    let len = dirs.len() as isize;
+    let target = dirs[((idx as isize + delta).rem_euclid(len)) as usize].clone();
+    if crate::paths::normalize_path(&target) == current_norm {
+        None
+    } else {
+        Some(target)
+    }
+}
+
 pub(crate) fn name_key(p: &Path) -> String {
     p.file_name()
         .unwrap_or_default()
@@ -583,5 +606,28 @@ mod tests {
         let dirs = HashSet::new();
         sort_files(&mut files, SortType::FileLength, false, &dirs);
         assert_eq!(files, [small, large]);
+    }
+
+    #[test]
+    fn sibling_folder_orders_and_wraps() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["b", "img_10", "a", "img_2"] {
+            fs::create_dir(dir.path().join(name)).unwrap();
+        }
+        let a = dir.path().join("a");
+        assert_eq!(sibling_folder(&a, 1), Some(dir.path().join("b")));
+        assert_eq!(sibling_folder(&a, -1), Some(dir.path().join("img_10")));
+        let last = dir.path().join("img_10");
+        assert_eq!(sibling_folder(&last, 1), Some(a));
+    }
+
+    #[test]
+    fn sibling_folder_returns_none_for_single_or_virtual_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let only = dir.path().join("only");
+        fs::create_dir(&only).unwrap();
+        assert_eq!(sibling_folder(&only, 1), None);
+        let archive_entry = crate::paths::archive_join_inner(&dir.path().join("x.zip"), "dir");
+        assert_eq!(sibling_folder(&archive_entry, 1), None);
     }
 }

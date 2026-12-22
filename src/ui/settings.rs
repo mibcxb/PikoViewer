@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use crate::ImageBrowser;
 use crate::config;
-use crate::model::{GridSize, SortType, ThemePref, UiFontPref};
+use crate::model::{GridSize, SortType, ThemePref, UiFontPref, WheelMode};
 use crate::platform;
 use crate::remote::{self, RemoteConnection, RemoteKind};
 use crate::sftp::SftpConnection;
@@ -638,6 +638,26 @@ impl ImageBrowser {
                 {
                     self.settings_dirty = true;
                 }
+                ui.end_row();
+
+                label(ui, crate::i18n::t("滚轮行为"));
+                ui.vertical(|ui| {
+                    ui.horizontal(|ui| {
+                        for (text, mode) in [
+                            (crate::i18n::t("缩放"), WheelMode::Zoom),
+                            (crate::i18n::t("翻页"), WheelMode::Navigate),
+                        ] {
+                            if ui
+                                .selectable_label(self.settings.wheel_mode == mode, text)
+                                .clicked()
+                            {
+                                self.settings.wheel_mode = mode;
+                                self.settings_dirty = true;
+                            }
+                        }
+                    });
+                    hint(ui, crate::i18n::t("翻页模式下使用 Ctrl+滚轮缩放"));
+                });
                 ui.end_row();
 
                 label(ui, crate::i18n::t("幻灯片间隔"));
