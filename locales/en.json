@@ -450,5 +450,14 @@
     "缩略图宽度": "Thumbnail width",
     "间距": "Gap",
     "显示文件名": "Show file names",
-    "已导出联系表": "Contact sheet exported"
+    "已导出联系表": "Contact sheet exported",
+    "正在导出，请稍候": "Export in progress; please wait",
+    "导出任务异常：{}": "Export task panicked: {}",
+    "输出目标不能是文件夹": "Output target cannot be a folder",
+    "旋转 {}°": "Rotate {}°",
+    "水平翻转": "Flip horizontal",
+    "垂直翻转": "Flip vertical",
+    "当前变换：{}": "Current transform: {}",
+    "无": "None",
+    "裁剪区域：{} × {} px（{}, {}）": "Crop area: {} × {} px ({}, {})"
 }

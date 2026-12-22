@@ -256,6 +256,10 @@ fn magnifier_should_show(
     !ctrl && fits && primary_down && pointer_in_canvas
 }
 
+fn crop_allows_transform_controls(crop_mode: bool) -> bool {
+    !crop_mode
+}
+
 fn clamp_loupe_center(pointer: egui::Pos2, avail: egui::Rect, size: f32) -> egui::Pos2 {
     let radius = size * 0.5;
     let min_x = avail.left() + radius;
@@ -1107,7 +1111,6 @@ impl ImageBrowser {
         self.slideshow_fade_start = None;
         self.magnifier_pos = None;
         self.region_drag = None;
-        self.export_dialog = None;
         self.crop_mode = None;
         self.pan = Vec2::ZERO;
         self.zoom = 1.0;
@@ -1252,6 +1255,9 @@ impl ImageBrowser {
     }
 
     fn viewer_secondary_actions(&mut self, ui: &mut egui::Ui, slideshow: bool) {
+        if !crop_allows_transform_controls(self.crop_mode.is_some()) {
+            return;
+        }
         self.viewer_export_actions(ui);
         ui.separator();
         if ui
@@ -1384,21 +1390,23 @@ impl ImageBrowser {
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if layout.compact {
-                        let menu_resp = ui
-                            .scope(|ui| {
-                                apply_dark_visuals(ui);
-                                ui.menu_button(
-                                    egui::RichText::new(crate::i18n::t("更多…"))
-                                        .color(dark::TEXT)
-                                        .size(crate::ui::tokens::font_px(12.0)),
-                                    |ui| {
-                                        self.viewer_secondary_actions(ui, slideshow);
-                                    },
-                                )
-                                .response
-                            })
-                            .inner;
-                        menu_resp.on_hover_text(crate::i18n::t("更多选项"));
+                        if self.crop_mode.is_none() {
+                            let menu_resp = ui
+                                .scope(|ui| {
+                                    apply_dark_visuals(ui);
+                                    ui.menu_button(
+                                        egui::RichText::new(crate::i18n::t("更多…"))
+                                            .color(dark::TEXT)
+                                            .size(crate::ui::tokens::font_px(12.0)),
+                                        |ui| {
+                                            self.viewer_secondary_actions(ui, slideshow);
+                                        },
+                                    )
+                                    .response
+                                })
+                                .inner;
+                            menu_resp.on_hover_text(crate::i18n::t("更多选项"));
+                        }
                         if Self::dark_button(ui, "1:1", crate::i18n::t("原始像素 (1)")).clicked()
                         {
                             self.zoom = 1.0 / self.last_fit.max(0.001);
@@ -1437,40 +1445,42 @@ impl ImageBrowser {
                         {
                             self.show_info = !self.show_info;
                         }
-                        ui.menu_button(crate::i18n::t("导出"), |ui| {
-                            self.viewer_export_actions(ui);
-                        });
-                        if Self::dark_toggle_button(
-                            ui,
-                            if slideshow {
-                                crate::i18n::t("暂停")
-                            } else {
-                                crate::i18n::t("幻灯片")
-                            },
-                            crate::i18n::t("幻灯片 (空格)"),
-                            slideshow,
-                        )
-                        .clicked()
-                        {
-                            self.toggle_slideshow();
-                        }
-                        if Self::dark_button(
-                            ui,
-                            crate::i18n::t("翻转"),
-                            crate::i18n::t("水平翻转 (H)"),
-                        )
-                        .clicked()
-                        {
-                            self.flip_h = !self.flip_h;
-                        }
-                        if Self::dark_button(
-                            ui,
-                            crate::i18n::t("旋转"),
-                            crate::i18n::t("顺时针旋转 (R)"),
-                        )
-                        .clicked()
-                        {
-                            self.rotation = (self.rotation + 1) % 4;
+                        if self.crop_mode.is_none() {
+                            ui.menu_button(crate::i18n::t("导出"), |ui| {
+                                self.viewer_export_actions(ui);
+                            });
+                            if Self::dark_toggle_button(
+                                ui,
+                                if slideshow {
+                                    crate::i18n::t("暂停")
+                                } else {
+                                    crate::i18n::t("幻灯片")
+                                },
+                                crate::i18n::t("幻灯片 (空格)"),
+                                slideshow,
+                            )
+                            .clicked()
+                            {
+                                self.toggle_slideshow();
+                            }
+                            if Self::dark_button(
+                                ui,
+                                crate::i18n::t("翻转"),
+                                crate::i18n::t("水平翻转 (H)"),
+                            )
+                            .clicked()
+                            {
+                                self.flip_h = !self.flip_h;
+                            }
+                            if Self::dark_button(
+                                ui,
+                                crate::i18n::t("旋转"),
+                                crate::i18n::t("顺时针旋转 (R)"),
+                            )
+                            .clicked()
+                            {
+                                self.rotation = (self.rotation + 1) % 4;
+                            }
                         }
                         if Self::dark_button(ui, "1:1", crate::i18n::t("原始像素 (1)")).clicked()
                         {
@@ -1861,12 +1871,7 @@ impl ImageBrowser {
                     scroll,
                     &mut self.wheel_nav_accum,
                 ) {
-                    CanvasWheelAction::Navigate(steps) => {
-                        if steps != 0 {
-                            self.next_image(-steps);
-                        }
-                        return;
-                    }
+                    CanvasWheelAction::Navigate(_) => {}
                     CanvasWheelAction::Zoom(factor) => {
                         self.apply_zoom_factor(anchor, avail, factor);
                     }
@@ -2012,11 +2017,11 @@ impl ImageBrowser {
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             for (label, a) in [
-                                ("自由", CropAspect::Free),
-                                ("1:1", CropAspect::Square),
-                                ("4:3", CropAspect::Ratio4x3),
-                                ("3:2", CropAspect::Ratio3x2),
-                                ("16:9", CropAspect::Ratio16x9),
+                                (crate::i18n::t("自由"), CropAspect::Free),
+                                ("1:1".to_string(), CropAspect::Square),
+                                ("4:3".to_string(), CropAspect::Ratio4x3),
+                                ("3:2".to_string(), CropAspect::Ratio3x2),
+                                ("16:9".to_string(), CropAspect::Ratio16x9),
                             ] {
                                 if ui.selectable_label(aspect == a, label).clicked() {
                                     aspect = a;
@@ -2493,7 +2498,7 @@ impl ImageBrowser {
                                 egui::StrokeKind::Inside,
                             );
                         }
-                        if resp.clicked() {
+                        if resp.clicked() && self.crop_mode.is_none() {
                             self.open_viewer_manual(f.clone());
                         }
                     }
@@ -2753,6 +2758,12 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn crop_mode_disables_transform_controls() {
+        assert!(crop_allows_transform_controls(false));
+        assert!(!crop_allows_transform_controls(true));
     }
 
     #[test]

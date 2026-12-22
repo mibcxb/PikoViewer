@@ -308,6 +308,12 @@ pub(crate) fn resolve_destination(
     if !is_local_dir(parent) {
         return Err(crate::i18n::t("输出目录不存在或不受支持"));
     }
+    if fs::symlink_metadata(io_path(&path))
+        .map(|m| m.is_dir())
+        .unwrap_or(false)
+    {
+        return Err(crate::i18n::t("输出目标不能是文件夹"));
+    }
     Ok(path)
 }
 
@@ -352,6 +358,12 @@ pub(crate) fn write_export_file(dest: &Path, bytes: &[u8]) -> Result<(), String>
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .ok_or_else(|| crate::i18n::t("输出目录不存在或不受支持"))?;
+    if fs::symlink_metadata(io_path(dest))
+        .map(|m| m.is_dir())
+        .unwrap_or(false)
+    {
+        return Err(crate::i18n::t("输出目标不能是文件夹"));
+    }
     let tmp = unique_temp_file(parent, "export");
     if let Err(e) = fs::write(io_path(&tmp), bytes) {
         let _ = fs::remove_file(io_path(&tmp));
@@ -364,9 +376,20 @@ pub(crate) fn write_export_file(dest: &Path, bytes: &[u8]) -> Result<(), String>
             return Err(crate::i18n::tf("导出写入失败：{}", &[&e.to_string()]));
         }
         if let Err(e) = fs::rename(io_path(&tmp), io_path(dest)) {
-            let _ = fs::rename(io_path(&backup), io_path(dest));
+            let restore = fs::rename(io_path(&backup), io_path(dest));
             let _ = fs::remove_file(io_path(&tmp));
-            return Err(crate::i18n::tf("导出写入失败：{}", &[&e.to_string()]));
+            return Err(match restore {
+                Ok(()) => crate::i18n::tf("导出写入失败：{}", &[&e.to_string()]),
+                Err(re) => crate::i18n::tf(
+                    "导出写入失败：{}",
+                    &[&format!(
+                        "{}; backup={} restore={}",
+                        e,
+                        backup.display(),
+                        re
+                    )],
+                ),
+            });
         }
         let _ = remove_existing(&backup);
         Ok(())
@@ -412,6 +435,23 @@ pub(crate) struct ExportOutcome {
     pub(crate) result: Result<(), String>,
 }
 
+pub(crate) fn run_export_job_guarded<F>(dest: PathBuf, kind: ExportKind, job: F) -> ExportOutcome
+where
+    F: FnOnce() -> Result<(), String>,
+{
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(job)) {
+        Ok(result) => ExportOutcome { dest, kind, result },
+        Err(payload) => {
+            let message = crate::panic_message(payload.as_ref());
+            ExportOutcome {
+                dest,
+                kind,
+                result: Err(crate::i18n::tf("导出任务异常：{}", &[&message])),
+            }
+        }
+    }
+}
+
 pub(crate) fn spawn_export_worker(
     rx: Receiver<ExportTask>,
     tx: Sender<ExportOutcome>,
@@ -424,21 +464,15 @@ pub(crate) fn spawn_export_worker(
                 let outcome = match task {
                     ExportTask::Image(job) => {
                         let dest = job.dest.clone();
-                        let result = execute_export(&job).map(|_| ());
-                        ExportOutcome {
-                            dest,
-                            kind: ExportKind::Image,
-                            result,
-                        }
+                        run_export_job_guarded(dest, ExportKind::Image, || {
+                            execute_export(&job).map(|_| ())
+                        })
                     }
                     ExportTask::ContactSheet(job) => {
                         let dest = job.dest.clone();
-                        let result = crate::contact_sheet::execute_contact_sheet(&job).map(|_| ());
-                        ExportOutcome {
-                            dest,
-                            kind: ExportKind::ContactSheet,
-                            result,
-                        }
+                        run_export_job_guarded(dest, ExportKind::ContactSheet, || {
+                            crate::contact_sheet::execute_contact_sheet(&job).map(|_| ())
+                        })
                     }
                 };
                 let _ = tx.send(outcome);
@@ -602,6 +636,47 @@ mod tests {
             resolve_destination(&dir.path().join("missing"), "o.png", ExportFormat::Png).is_err()
         );
         assert!(resolve_export_destination(&src, "a.jpg", ExportFormat::Jpeg).is_err());
+    }
+
+    #[test]
+    fn export_worker_guard_reports_panic() {
+        let out =
+            run_export_job_guarded(PathBuf::from("x.png"), ExportKind::Image, || panic!("boom"));
+        assert!(out.result.is_err());
+        assert_eq!(out.dest, PathBuf::from("x.png"));
+        assert_eq!(out.kind, ExportKind::Image);
+    }
+
+    #[test]
+    fn process_image_rotates_then_crops() {
+        let spec = ExportSpec {
+            format: ExportFormat::Png,
+            quality: 90,
+            transform: TransformSpec {
+                rotation: 1,
+                flip_h: false,
+                flip_v: false,
+            },
+            crop: Some(CropRect {
+                x: 0,
+                y: 0,
+                w: 1,
+                h: 2,
+            }),
+            resize: None,
+        };
+        let out = process_image(sample(), &spec).unwrap().to_rgba8();
+        assert_eq!(out.dimensions(), (1, 2));
+        assert_eq!(out.get_pixel(0, 0).0[0], 30);
+        assert_eq!(out.get_pixel(0, 1).0[0], 40);
+    }
+
+    #[test]
+    fn resolve_destination_rejects_directory_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("out.png");
+        fs::create_dir(&folder).unwrap();
+        assert!(resolve_destination(dir.path(), "out.png", ExportFormat::Png).is_err());
     }
 
     #[test]

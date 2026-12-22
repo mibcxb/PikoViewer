@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use eframe::egui;
-use egui::{Align2, Key, RichText};
+use egui::{Key, RichText};
 
 use crate::ImageBrowser;
 use crate::export::{
@@ -41,6 +41,30 @@ pub(crate) struct ExportDialog {
 pub(crate) enum ExportSaveAction {
     Save,
     NeedConfirm,
+}
+
+pub(crate) fn export_open_allowed(export_running: bool) -> bool {
+    !export_running
+}
+
+pub(crate) fn transform_summary(transform: TransformSpec) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    let rotation = transform.rotation % 4;
+    if rotation != 0 {
+        let degrees = (rotation * 90).to_string();
+        parts.push(crate::i18n::tf("旋转 {}°", &[&degrees]));
+    }
+    if transform.flip_h {
+        parts.push(crate::i18n::t("水平翻转"));
+    }
+    if transform.flip_v {
+        parts.push(crate::i18n::t("垂直翻转"));
+    }
+    if parts.is_empty() {
+        crate::i18n::t("无")
+    } else {
+        parts.join(" · ")
+    }
 }
 
 pub(crate) fn export_save_action(dest_exists: bool, confirmed: bool) -> ExportSaveAction {
@@ -174,7 +198,7 @@ impl ExportDialog {
     }
 
     pub(crate) fn build_job(&self) -> Result<ExportJob, String> {
-        let transform = if self.apply_transform {
+        let transform = if self.crop.is_some() || self.apply_transform {
             self.transform
         } else {
             TransformSpec::default()
@@ -224,7 +248,14 @@ fn filter_label(filter: ResizeFilter) -> String {
 }
 
 impl ImageBrowser {
-    pub(crate) fn open_export_save_dialog(&mut self, ctx: &egui::Context) {
+    pub(crate) fn open_export_save_dialog(&mut self, _ctx: &egui::Context) {
+        if !export_open_allowed(self.export_running) {
+            self.toast = Some((
+                crate::i18n::t("正在导出，请稍候"),
+                std::time::Instant::now(),
+            ));
+            return;
+        }
         let Some(path) = self.view_image.clone() else {
             return;
         };
@@ -240,7 +271,7 @@ impl ImageBrowser {
             .as_ref()
             .filter(|d| d.path == path)
             .map(|d| (d.width as u32, d.height as u32))
-            .or_else(|| self.file_meta(&path, ctx).dims);
+            .or_else(|| crate::decode::oriented_dimensions(&path));
         let format = ExportFormat::from_path(&path).unwrap_or(ExportFormat::Png);
         let transform = TransformSpec {
             rotation: self.rotation % 4,
@@ -250,7 +281,14 @@ impl ImageBrowser {
         self.export_dialog = Some(ExportDialog::new_save_as(path, transform, format, dims));
     }
 
-    pub(crate) fn open_export_resize_dialog(&mut self, ctx: &egui::Context) {
+    pub(crate) fn open_export_resize_dialog(&mut self, _ctx: &egui::Context) {
+        if !export_open_allowed(self.export_running) {
+            self.toast = Some((
+                crate::i18n::t("正在导出，请稍候"),
+                std::time::Instant::now(),
+            ));
+            return;
+        }
         let Some(path) = self.view_image.clone() else {
             return;
         };
@@ -266,7 +304,7 @@ impl ImageBrowser {
             .as_ref()
             .filter(|d| d.path == path)
             .map(|d| (d.width as u32, d.height as u32))
-            .or_else(|| self.file_meta(&path, ctx).dims);
+            .or_else(|| crate::decode::oriented_dimensions(&path));
         let format = ExportFormat::from_path(&path).unwrap_or(ExportFormat::Png);
         let transform = TransformSpec {
             rotation: self.rotation % 4,
@@ -282,6 +320,13 @@ impl ImageBrowser {
         mode: ExportDialogMode,
         dims: Option<(u32, u32)>,
     ) {
+        if !export_open_allowed(self.export_running) {
+            self.toast = Some((
+                crate::i18n::t("正在导出，请稍候"),
+                std::time::Instant::now(),
+            ));
+            return;
+        }
         if !export::is_exportable_source(&source) {
             self.toast = Some((
                 crate::i18n::t("仅支持本地静态图片"),
@@ -333,49 +378,57 @@ impl ImageBrowser {
                 ExportDialogMode::SaveAs => crate::i18n::t("另存为"),
                 ExportDialogMode::Resize => crate::i18n::t("调整尺寸"),
             };
-            egui::Window::new(title)
-                .collapsible(false)
-                .resizable(false)
-                .anchor(Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-                .show(ctx, |ui| {
-                    if !running && ui.input(|i| i.key_pressed(Key::Escape)) {
-                        close = true;
-                    }
-                    let mut changed = false;
-                    ui.add_enabled_ui(!running, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label(crate::i18n::t("输出文件"));
-                            changed |= ui
-                                .add(
-                                    egui::TextEdit::singleline(&mut d.dest_input)
-                                        .desired_width(360.0),
-                                )
-                                .changed();
-                        });
-                        ui.horizontal(|ui| {
-                            ui.label(crate::i18n::t("格式"));
-                            for (label, format) in [
-                                ("JPEG", ExportFormat::Jpeg),
-                                ("PNG", ExportFormat::Png),
-                                ("BMP", ExportFormat::Bmp),
-                                ("TIFF", ExportFormat::Tiff),
-                            ] {
-                                if ui.selectable_label(d.format == format, label).clicked()
-                                    && d.format != format
-                                {
-                                    d.change_format(format);
-                                    changed = true;
-                                }
+            egui::Modal::new(egui::Id::unique("export_dialog")).show(ctx, |ui| {
+                ui.label(RichText::new(&title).strong());
+                ui.add_space(6.0);
+                if !running && ui.input(|i| i.key_pressed(Key::Escape)) {
+                    close = true;
+                }
+                let mut changed = false;
+                ui.add_enabled_ui(!running, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(crate::i18n::t("输出文件"));
+                        changed |= ui
+                            .add(egui::TextEdit::singleline(&mut d.dest_input).desired_width(360.0))
+                            .changed();
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label(crate::i18n::t("格式"));
+                        for (label, format) in [
+                            ("JPEG", ExportFormat::Jpeg),
+                            ("PNG", ExportFormat::Png),
+                            ("BMP", ExportFormat::Bmp),
+                            ("TIFF", ExportFormat::Tiff),
+                        ] {
+                            if ui.selectable_label(d.format == format, label).clicked()
+                                && d.format != format
+                            {
+                                d.change_format(format);
+                                changed = true;
                             }
-                        });
-                        if d.format == ExportFormat::Jpeg {
-                            ui.horizontal(|ui| {
-                                ui.label(crate::i18n::t("JPEG 质量"));
-                                changed |=
-                                    ui.add(egui::Slider::new(&mut d.quality, 1..=100)).changed();
-                            });
                         }
-                        if !d.transform.is_identity() {
+                    });
+                    if d.format == ExportFormat::Jpeg {
+                        ui.horizontal(|ui| {
+                            ui.label(crate::i18n::t("JPEG 质量"));
+                            changed |= ui.add(egui::Slider::new(&mut d.quality, 1..=100)).changed();
+                        });
+                    }
+                    if !d.transform.is_identity() {
+                        ui.label(crate::i18n::tf(
+                            "当前变换：{}",
+                            &[&transform_summary(d.transform)],
+                        ));
+                        if d.crop.is_some() {
+                            let mut apply = true;
+                            ui.add_enabled(
+                                false,
+                                egui::Checkbox::new(
+                                    &mut apply,
+                                    crate::i18n::t("应用当前旋转/翻转"),
+                                ),
+                            );
+                        } else {
                             changed |= ui
                                 .checkbox(
                                     &mut d.apply_transform,
@@ -383,122 +436,127 @@ impl ImageBrowser {
                                 )
                                 .changed();
                         }
-                        changed |= ui
-                            .checkbox(&mut d.resize_enabled, crate::i18n::t("调整尺寸"))
-                            .changed();
-                        if d.resize_enabled {
-                            ui.horizontal(|ui| {
-                                ui.label(crate::i18n::t("宽度"));
-                                changed |= ui
-                                    .add(
-                                        egui::TextEdit::singleline(&mut d.resize_width)
-                                            .desired_width(70.0),
-                                    )
-                                    .changed();
-                                ui.label(crate::i18n::t("高度"));
-                                changed |= ui
-                                    .add(
-                                        egui::TextEdit::singleline(&mut d.resize_height)
-                                            .desired_width(70.0),
-                                    )
-                                    .changed();
-                            });
-                            changed |= ui
-                                .checkbox(&mut d.keep_aspect, crate::i18n::t("保持比例"))
-                                .changed();
-                            ui.horizontal(|ui| {
-                                ui.label(crate::i18n::t("重采样滤镜"));
-                                egui::ComboBox::from_id_salt("export_resize_filter")
-                                    .selected_text(filter_label(d.filter))
-                                    .show_ui(ui, |ui| {
-                                        for filter in [
-                                            ResizeFilter::Nearest,
-                                            ResizeFilter::Triangle,
-                                            ResizeFilter::CatmullRom,
-                                            ResizeFilter::Lanczos3,
-                                        ] {
-                                            if ui
-                                                .selectable_value(
-                                                    &mut d.filter,
-                                                    filter,
-                                                    filter_label(filter),
-                                                )
-                                                .changed()
-                                            {
-                                                changed = true;
-                                            }
-                                        }
-                                    });
-                            });
-                        }
-                        if let Some(crop) = d.crop {
-                            ui.horizontal(|ui| {
-                                ui.label(crate::i18n::tf(
-                                    "裁剪区域：{} × {} px",
-                                    &[&crop.w.to_string(), &crop.h.to_string()],
-                                ));
-                                if ui.button(crate::i18n::t("清除裁剪")).clicked() {
-                                    d.crop = None;
-                                    changed = true;
-                                }
-                            });
-                        }
-                    });
-                    if changed {
-                        d.error = None;
-                        d.confirm_overwrite = false;
                     }
-                    if let Some(err) = &d.error {
-                        ui.label(RichText::new(err).color(pal().danger));
-                    }
-                    if running {
+                    changed |= ui
+                        .checkbox(&mut d.resize_enabled, crate::i18n::t("调整尺寸"))
+                        .changed();
+                    if d.resize_enabled {
                         ui.horizontal(|ui| {
-                            ui.spinner();
-                            ui.label(crate::i18n::t("正在导出…"));
+                            ui.label(crate::i18n::t("宽度"));
+                            changed |= ui
+                                .add(
+                                    egui::TextEdit::singleline(&mut d.resize_width)
+                                        .desired_width(70.0),
+                                )
+                                .changed();
+                            ui.label(crate::i18n::t("高度"));
+                            changed |= ui
+                                .add(
+                                    egui::TextEdit::singleline(&mut d.resize_height)
+                                        .desired_width(70.0),
+                                )
+                                .changed();
+                        });
+                        changed |= ui
+                            .checkbox(&mut d.keep_aspect, crate::i18n::t("保持比例"))
+                            .changed();
+                        ui.horizontal(|ui| {
+                            ui.label(crate::i18n::t("重采样滤镜"));
+                            egui::ComboBox::from_id_salt("export_resize_filter")
+                                .selected_text(filter_label(d.filter))
+                                .show_ui(ui, |ui| {
+                                    for filter in [
+                                        ResizeFilter::Nearest,
+                                        ResizeFilter::Triangle,
+                                        ResizeFilter::CatmullRom,
+                                        ResizeFilter::Lanczos3,
+                                    ] {
+                                        if ui
+                                            .selectable_value(
+                                                &mut d.filter,
+                                                filter,
+                                                filter_label(filter),
+                                            )
+                                            .changed()
+                                        {
+                                            changed = true;
+                                        }
+                                    }
+                                });
                         });
                     }
+                    if let Some(crop) = d.crop {
+                        ui.horizontal(|ui| {
+                            ui.label(crate::i18n::tf(
+                                "裁剪区域：{} × {} px（{}, {}）",
+                                &[
+                                    &crop.w.to_string(),
+                                    &crop.h.to_string(),
+                                    &crop.x.to_string(),
+                                    &crop.y.to_string(),
+                                ],
+                            ));
+                            if ui.button(crate::i18n::t("清除裁剪")).clicked() {
+                                d.crop = None;
+                                changed = true;
+                            }
+                        });
+                    }
+                });
+                if changed {
+                    d.error = None;
+                    d.confirm_overwrite = false;
+                }
+                if let Some(err) = &d.error {
+                    ui.label(RichText::new(err).color(pal().danger));
+                }
+                if running {
                     ui.horizontal(|ui| {
-                        let save_label = if d.confirm_overwrite {
-                            crate::i18n::t("覆盖并保存")
-                        } else {
-                            crate::i18n::t("保存")
-                        };
-                        if ui
-                            .add_enabled(!running, egui::Button::new(save_label))
-                            .clicked()
-                        {
-                            match d.build_job() {
-                                Err(e) => {
-                                    d.error = Some(e);
-                                    d.confirm_overwrite = false;
-                                }
-                                Ok(job) => {
-                                    let exists =
-                                        std::fs::symlink_metadata(io_path(&job.dest)).is_ok();
-                                    match export_save_action(exists, d.confirm_overwrite) {
-                                        ExportSaveAction::NeedConfirm => {
-                                            d.confirm_overwrite = true;
-                                            d.error = Some(crate::i18n::tf(
-                                                "目标文件已存在，再次点击保存将覆盖：{}",
-                                                &[&display_path(&job.dest)],
-                                            ));
-                                        }
-                                        ExportSaveAction::Save => {
-                                            d.error = None;
-                                            submit = Some(job);
-                                        }
+                        ui.spinner();
+                        ui.label(crate::i18n::t("正在导出…"));
+                    });
+                }
+                ui.horizontal(|ui| {
+                    let save_label = if d.confirm_overwrite {
+                        crate::i18n::t("覆盖并保存")
+                    } else {
+                        crate::i18n::t("保存")
+                    };
+                    if ui
+                        .add_enabled(!running, egui::Button::new(save_label))
+                        .clicked()
+                    {
+                        match d.build_job() {
+                            Err(e) => {
+                                d.error = Some(e);
+                                d.confirm_overwrite = false;
+                            }
+                            Ok(job) => {
+                                let exists = std::fs::symlink_metadata(io_path(&job.dest)).is_ok();
+                                match export_save_action(exists, d.confirm_overwrite) {
+                                    ExportSaveAction::NeedConfirm => {
+                                        d.confirm_overwrite = true;
+                                        d.error = Some(crate::i18n::tf(
+                                            "目标文件已存在，再次点击保存将覆盖：{}",
+                                            &[&display_path(&job.dest)],
+                                        ));
+                                    }
+                                    ExportSaveAction::Save => {
+                                        d.error = None;
+                                        submit = Some(job);
                                     }
                                 }
                             }
                         }
-                        if ui
-                            .add_enabled(!running, egui::Button::new(crate::i18n::t("取消")))
-                            .clicked()
-                        {
-                            close = true;
-                        }
-                    });
+                    }
+                    if ui
+                        .add_enabled(!running, egui::Button::new(crate::i18n::t("取消")))
+                        .clicked()
+                    {
+                        close = true;
+                    }
                 });
+            });
         }
         if close {
             self.export_dialog = None;
@@ -576,6 +634,56 @@ mod tests {
             export_save_action(true, true),
             ExportSaveAction::Save
         ));
+    }
+
+    #[test]
+    fn transform_summary_formats_rotation_and_flips() {
+        assert_eq!(
+            transform_summary(TransformSpec {
+                rotation: 1,
+                flip_h: true,
+                flip_v: false
+            }),
+            "旋转 90° · 水平翻转"
+        );
+        assert_eq!(
+            transform_summary(TransformSpec {
+                rotation: 0,
+                flip_h: false,
+                flip_v: true
+            }),
+            "垂直翻转"
+        );
+        assert_eq!(transform_summary(TransformSpec::default()), "无");
+    }
+
+    #[test]
+    fn crop_forces_captured_transform() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("a.png");
+        std::fs::write(&src, b"x").unwrap();
+        let transform = TransformSpec {
+            rotation: 1,
+            flip_h: false,
+            flip_v: false,
+        };
+        let mut d = ExportDialog::new_save_as(src, transform, ExportFormat::Png, Some((400, 200)));
+        d.crop = Some(CropRect {
+            x: 0,
+            y: 0,
+            w: 100,
+            h: 50,
+        });
+        d.apply_transform = false;
+        let job = d.build_job().unwrap();
+        assert_eq!(job.spec.transform, transform);
+        assert_eq!(job.spec.crop, d.crop);
+    }
+
+    #[test]
+    fn export_open_guard_rejects_running_job() {
+        assert!(export_open_allowed(false));
+        assert!(!export_open_allowed(true));
     }
 
     #[test]

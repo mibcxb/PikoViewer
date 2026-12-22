@@ -1628,7 +1628,7 @@ impl ImageBrowser {
     }
 
     fn handle_viewer_keys(&mut self, ctx: &egui::Context) {
-        if self.export_dialog.is_some() {
+        if self.export_dialog.is_some() || self.contact_sheet_dialog.is_some() {
             return;
         }
         let mods = ctx.input(|i| i.modifiers);

@@ -229,7 +229,11 @@ pub(crate) fn compose_contact_sheet(
 ) -> Result<RgbaImage, String> {
     let layout = contact_sheet_layout(paths.len(), spec)?;
     let mut canvas = RgbaImage::from_pixel(layout.width, layout.height, Rgba([255, 255, 255, 255]));
-    let font = caption_font();
+    let font = if spec.show_names {
+        caption_font()
+    } else {
+        None
+    };
     let gap = spec.gap;
     for (index, path) in paths.iter().enumerate() {
         let img = crate::decode::load_local_image_limited(path)
@@ -255,7 +259,9 @@ pub(crate) fn compose_contact_sheet(
             }
             dst.0[3] = 255;
         }
-        if let Some(font) = &font {
+        if spec.show_names
+            && let Some(font) = &font
+        {
             let name = path
                 .file_name()
                 .unwrap_or_default()
@@ -405,6 +411,35 @@ mod tests {
         let sheet2 = compose_contact_sheet(&[a.clone(), b], &no_names).unwrap();
         assert!(sheet2.height() < sheet.height());
         assert!(compose_contact_sheet(&[dir.path().join("missing.png")], &spec).is_err());
+    }
+
+    #[test]
+    fn contact_sheet_omits_captions_when_show_names_is_false() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut paths = Vec::new();
+        for i in 0..3 {
+            let p = dir.path().join(format!("image_{i}.png"));
+            let img = image::RgbaImage::from_pixel(20, 10, image::Rgba([255, 0, 0, 255]));
+            image::DynamicImage::ImageRgba8(img).save(&p).unwrap();
+            paths.push(p);
+        }
+        let spec = ContactSheetSpec {
+            columns: 2,
+            cell_width: 80,
+            gap: 8,
+            show_names: false,
+            format: ExportFormat::Png,
+            quality: 90,
+        };
+        let sheet = compose_contact_sheet(&paths, &spec).unwrap();
+        // Row 0 image occupies y=8..61, row 1 cell begins at y=69 and its
+        // centered image starts at y=85; without captions y=61..85 must be white.
+        let caption_band_ink = (61..85)
+            .any(|y| (0..sheet.width()).any(|x| sheet.get_pixel(x, y).0 != [255, 255, 255, 255]));
+        assert!(
+            !caption_band_ink,
+            "caption ink appeared when show_names=false"
+        );
     }
 
     #[test]

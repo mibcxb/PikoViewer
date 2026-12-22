@@ -277,7 +277,7 @@ impl ImageBrowser {
                     self.open_export_dialog_for(
                         f.to_path_buf(),
                         crate::ui::export_dialog::ExportDialogMode::SaveAs,
-                        crate::decode::collect_file_meta(f).dims,
+                        crate::decode::oriented_dimensions(f),
                     );
                     ui.close();
                     ctx.request_repaint();
@@ -287,7 +287,7 @@ impl ImageBrowser {
                     self.open_export_dialog_for(
                         f.to_path_buf(),
                         crate::ui::export_dialog::ExportDialogMode::Resize,
-                        crate::decode::collect_file_meta(f).dims,
+                        crate::decode::oriented_dimensions(f),
                     );
                     ui.close();
                     ctx.request_repaint();

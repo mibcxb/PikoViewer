@@ -151,6 +151,21 @@ pub(crate) fn apply_orientation(img: DynamicImage, orientation: u32) -> DynamicI
     }
 }
 
+/// Image dimensions as displayed after applying EXIF orientation (local files).
+pub(crate) fn oriented_dimensions(path: &Path) -> Option<(u32, u32)> {
+    if is_archive_entry(path) || remote::is_remote_path(path) {
+        return None;
+    }
+    let mut reader = BufReader::new(File::open(io_path(path)).ok()?);
+    let orientation = exif_orientation(&mut reader);
+    let (w, h) = image::image_dimensions(io_path(path)).ok()?;
+    if (5..=8).contains(&orientation) {
+        Some((h, w))
+    } else {
+        Some((w, h))
+    }
+}
+
 /// Human-readable EXIF summary for files (archive entries are skipped).
 pub(crate) fn exif_summary(path: &Path) -> Option<String> {
     if is_archive_entry(path) {
@@ -653,6 +668,38 @@ mod tests {
         let dir_meta = collect_file_meta(dir.path());
         assert!(dir_meta.dims.is_none());
         assert!(dir_meta.exif.is_none());
+    }
+
+    #[test]
+    fn oriented_dimensions_respects_exif_rotation() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rot.jpg");
+        let img = RgbImage::from_pixel(4, 2, Rgb([255, 0, 0]));
+        let mut raw = Vec::new();
+        DynamicImage::ImageRgb8(img)
+            .write_to(&mut Cursor::new(&mut raw), image::ImageFormat::Jpeg)
+            .unwrap();
+        let mut exif = Vec::new();
+        exif.extend_from_slice(b"Exif\0\0");
+        exif.extend_from_slice(b"II*\0");
+        exif.extend_from_slice(&8u32.to_le_bytes());
+        exif.extend_from_slice(&1u16.to_le_bytes());
+        exif.extend_from_slice(&0x0112u16.to_le_bytes());
+        exif.extend_from_slice(&3u16.to_le_bytes());
+        exif.extend_from_slice(&1u32.to_le_bytes());
+        exif.extend_from_slice(&6u16.to_le_bytes());
+        exif.extend_from_slice(&0u16.to_le_bytes());
+        exif.extend_from_slice(&0u32.to_le_bytes());
+        let mut out = Vec::new();
+        out.extend_from_slice(&raw[..2]);
+        out.extend_from_slice(&[0xFF, 0xE1]);
+        out.extend_from_slice(&((exif.len() + 2) as u16).to_be_bytes());
+        out.extend_from_slice(&exif);
+        out.extend_from_slice(&raw[2..]);
+        fs::write(&path, &out).unwrap();
+        assert_eq!(oriented_dimensions(&path), Some((2, 4)));
+        let loaded = load_local_image_limited(&path).unwrap();
+        assert_eq!((loaded.width(), loaded.height()), (2, 4));
     }
 
     #[test]

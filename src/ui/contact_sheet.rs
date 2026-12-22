@@ -5,13 +5,15 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use eframe::egui;
-use egui::{Align2, Key, RichText};
+use egui::{Key, RichText};
 
 use crate::ImageBrowser;
 use crate::contact_sheet::{self, ContactSheetJob, ContactSheetSpec};
 use crate::export::{self, ExportFormat};
 use crate::paths::{display_path, io_path, normalize_path};
-use crate::ui::export_dialog::{ExportSaveAction, export_save_action, with_export_extension};
+use crate::ui::export_dialog::{
+    ExportSaveAction, export_open_allowed, export_save_action, with_export_extension,
+};
 use crate::ui::tokens::pal;
 
 #[derive(Clone, Debug)]
@@ -96,6 +98,10 @@ impl ContactSheetDialog {
 
 impl ImageBrowser {
     pub(crate) fn open_contact_sheet_dialog(&mut self, _ctx: &egui::Context) {
+        if !export_open_allowed(self.export_running) {
+            self.toast = Some((crate::i18n::t("正在导出，请稍候"), Instant::now()));
+            return;
+        }
         let selected: HashSet<PathBuf> = if self.selection_multi.is_empty() {
             self.selected.iter().cloned().collect()
         } else {
@@ -149,119 +155,112 @@ impl ImageBrowser {
         let mut close = false;
         let mut submit: Option<ContactSheetJob> = None;
         if let Some(d) = self.contact_sheet_dialog.as_mut() {
-            egui::Window::new(crate::i18n::t("导出联系表"))
-                .collapsible(false)
-                .resizable(false)
-                .anchor(Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-                .show(ctx, |ui| {
-                    if !running && ui.input(|i| i.key_pressed(Key::Escape)) {
-                        close = true;
-                    }
-                    let mut changed = false;
-                    ui.add_enabled_ui(!running, |ui| {
-                        ui.label(crate::i18n::tf(
-                            "将使用 {} 张图片",
-                            &[&d.paths.len().to_string()],
-                        ));
-                        ui.horizontal(|ui| {
-                            ui.label(crate::i18n::t("列数"));
-                            changed |= ui
-                                .add(egui::DragValue::new(&mut d.columns).range(1..=10))
-                                .changed();
-                            ui.label(crate::i18n::t("缩略图宽度"));
-                            changed |= ui
-                                .add(egui::DragValue::new(&mut d.cell_width).range(80..=640))
-                                .changed();
-                            ui.label(crate::i18n::t("间距"));
-                            changed |= ui
-                                .add(egui::DragValue::new(&mut d.gap).range(0..=64))
-                                .changed();
-                        });
+            egui::Modal::new(egui::Id::unique("contact_sheet_dialog")).show(ctx, |ui| {
+                ui.label(RichText::new(crate::i18n::t("导出联系表")).strong());
+                ui.add_space(6.0);
+                if !running && ui.input(|i| i.key_pressed(Key::Escape)) {
+                    close = true;
+                }
+                let mut changed = false;
+                ui.add_enabled_ui(!running, |ui| {
+                    ui.label(crate::i18n::tf(
+                        "将使用 {} 张图片",
+                        &[&d.paths.len().to_string()],
+                    ));
+                    ui.horizontal(|ui| {
+                        ui.label(crate::i18n::t("列数"));
                         changed |= ui
-                            .checkbox(&mut d.show_names, crate::i18n::t("显示文件名"))
+                            .add(egui::DragValue::new(&mut d.columns).range(1..=10))
                             .changed();
-                        ui.horizontal(|ui| {
-                            ui.label(crate::i18n::t("格式"));
-                            for (label, format) in
-                                [("JPEG", ExportFormat::Jpeg), ("PNG", ExportFormat::Png)]
-                            {
-                                if ui.selectable_label(d.format == format, label).clicked()
-                                    && d.format != format
-                                {
-                                    d.change_format(format);
-                                    changed = true;
-                                }
-                            }
-                        });
-                        if d.format == ExportFormat::Jpeg {
-                            ui.horizontal(|ui| {
-                                ui.label(crate::i18n::t("JPEG 质量"));
-                                changed |=
-                                    ui.add(egui::Slider::new(&mut d.quality, 1..=100)).changed();
-                            });
-                        }
-                        ui.horizontal(|ui| {
-                            ui.label(crate::i18n::t("输出文件"));
-                            changed |= ui
-                                .add(
-                                    egui::TextEdit::singleline(&mut d.dest_input)
-                                        .desired_width(340.0),
-                                )
-                                .changed();
-                        });
+                        ui.label(crate::i18n::t("缩略图宽度"));
+                        changed |= ui
+                            .add(egui::DragValue::new(&mut d.cell_width).range(80..=640))
+                            .changed();
+                        ui.label(crate::i18n::t("间距"));
+                        changed |= ui
+                            .add(egui::DragValue::new(&mut d.gap).range(0..=64))
+                            .changed();
                     });
-                    if changed {
-                        d.error = None;
-                        d.confirm_overwrite = false;
-                    }
-                    if let Some(err) = &d.error {
-                        ui.label(RichText::new(err).color(pal().danger));
-                    }
-                    if running {
+                    changed |= ui
+                        .checkbox(&mut d.show_names, crate::i18n::t("显示文件名"))
+                        .changed();
+                    ui.horizontal(|ui| {
+                        ui.label(crate::i18n::t("格式"));
+                        for (label, format) in
+                            [("JPEG", ExportFormat::Jpeg), ("PNG", ExportFormat::Png)]
+                        {
+                            if ui.selectable_label(d.format == format, label).clicked()
+                                && d.format != format
+                            {
+                                d.change_format(format);
+                                changed = true;
+                            }
+                        }
+                    });
+                    if d.format == ExportFormat::Jpeg {
                         ui.horizontal(|ui| {
-                            ui.spinner();
-                            ui.label(crate::i18n::t("正在导出…"));
+                            ui.label(crate::i18n::t("JPEG 质量"));
+                            changed |= ui.add(egui::Slider::new(&mut d.quality, 1..=100)).changed();
                         });
                     }
                     ui.horizontal(|ui| {
-                        let label = if d.confirm_overwrite {
-                            crate::i18n::t("覆盖并保存")
-                        } else {
-                            crate::i18n::t("保存")
-                        };
-                        if ui.add_enabled(!running, egui::Button::new(label)).clicked() {
-                            match d.build_job() {
-                                Err(e) => {
-                                    d.error = Some(e);
-                                    d.confirm_overwrite = false;
-                                }
-                                Ok(job) => {
-                                    let exists =
-                                        std::fs::symlink_metadata(io_path(&job.dest)).is_ok();
-                                    match export_save_action(exists, d.confirm_overwrite) {
-                                        ExportSaveAction::NeedConfirm => {
-                                            d.confirm_overwrite = true;
-                                            d.error = Some(crate::i18n::tf(
-                                                "目标文件已存在，再次点击保存将覆盖：{}",
-                                                &[&display_path(&job.dest)],
-                                            ));
-                                        }
-                                        ExportSaveAction::Save => {
-                                            d.error = None;
-                                            submit = Some(job);
-                                        }
+                        ui.label(crate::i18n::t("输出文件"));
+                        changed |= ui
+                            .add(egui::TextEdit::singleline(&mut d.dest_input).desired_width(340.0))
+                            .changed();
+                    });
+                });
+                if changed {
+                    d.error = None;
+                    d.confirm_overwrite = false;
+                }
+                if let Some(err) = &d.error {
+                    ui.label(RichText::new(err).color(pal().danger));
+                }
+                if running {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(crate::i18n::t("正在导出…"));
+                    });
+                }
+                ui.horizontal(|ui| {
+                    let label = if d.confirm_overwrite {
+                        crate::i18n::t("覆盖并保存")
+                    } else {
+                        crate::i18n::t("保存")
+                    };
+                    if ui.add_enabled(!running, egui::Button::new(label)).clicked() {
+                        match d.build_job() {
+                            Err(e) => {
+                                d.error = Some(e);
+                                d.confirm_overwrite = false;
+                            }
+                            Ok(job) => {
+                                let exists = std::fs::symlink_metadata(io_path(&job.dest)).is_ok();
+                                match export_save_action(exists, d.confirm_overwrite) {
+                                    ExportSaveAction::NeedConfirm => {
+                                        d.confirm_overwrite = true;
+                                        d.error = Some(crate::i18n::tf(
+                                            "目标文件已存在，再次点击保存将覆盖：{}",
+                                            &[&display_path(&job.dest)],
+                                        ));
+                                    }
+                                    ExportSaveAction::Save => {
+                                        d.error = None;
+                                        submit = Some(job);
                                     }
                                 }
                             }
                         }
-                        if ui
-                            .add_enabled(!running, egui::Button::new(crate::i18n::t("取消")))
-                            .clicked()
-                        {
-                            close = true;
-                        }
-                    });
+                    }
+                    if ui
+                        .add_enabled(!running, egui::Button::new(crate::i18n::t("取消")))
+                        .clicked()
+                    {
+                        close = true;
+                    }
                 });
+            });
         }
         if close {
             self.contact_sheet_dialog = None;
