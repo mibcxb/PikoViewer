@@ -367,5 +367,14 @@
     "文件操作完成：复制 {} 项，移动 {} 项，跳过 {} 项": "File operation complete: copied {}, moved {}, skipped {}",
     "文件操作部分失败（失败 {} 项）：{}": "File operation partially failed ({} failed): {}",
     "文件操作失败：{}": "File operation failed: {}",
-    "无法恢复原有文件": "Failed to restore the original file"
+    "无法恢复原有文件": "Failed to restore the original file",
+    "模板不能为空": "Template cannot be empty",
+    "序号超出范围": "Sequence number is out of range",
+    "步长必须为正整数": "Step must be a positive integer",
+    "目标名称重复：{}": "Duplicate target name: {}",
+    "目标文件已存在：{}": "Target file already exists: {}",
+    "文件名不能为空": "File name cannot be empty",
+    "文件名包含非法字符": "File name contains invalid characters",
+    "文件名为保留名称": "File name is a reserved name",
+    "文件名不能以点或空格结尾": "File name cannot end with a dot or space"
 }

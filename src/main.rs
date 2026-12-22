@@ -48,6 +48,8 @@ mod platform;
 
 mod file_ops;
 
+mod batch_rename;
+
 mod remote;
 mod sftp;
 mod smb;
