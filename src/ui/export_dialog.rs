@@ -432,10 +432,16 @@ impl ImageBrowser {
                             });
                         }
                         if let Some(crop) = d.crop {
-                            ui.label(crate::i18n::tf(
-                                "裁剪区域：{} × {} px",
-                                &[&crop.w.to_string(), &crop.h.to_string()],
-                            ));
+                            ui.horizontal(|ui| {
+                                ui.label(crate::i18n::tf(
+                                    "裁剪区域：{} × {} px",
+                                    &[&crop.w.to_string(), &crop.h.to_string()],
+                                ));
+                                if ui.button(crate::i18n::t("清除裁剪")).clicked() {
+                                    d.crop = None;
+                                    changed = true;
+                                }
+                            });
                         }
                     });
                     if changed {

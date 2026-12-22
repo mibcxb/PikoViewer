@@ -429,5 +429,14 @@
     "覆盖并保存": "Overwrite and save",
     "目标文件已存在，再次点击保存将覆盖：{}": "Target file already exists; click Save again to overwrite: {}",
     "宽度和高度必须为有效数字": "Width and height must be valid numbers",
-    "裁剪区域：{} × {} px": "Crop area: {} × {} px"
+    "裁剪区域：{} × {} px": "Crop area: {} × {} px",
+    "裁剪": "Crop",
+    "裁剪… (X)": "Crop… (X)",
+    "自由": "Free",
+    "裁剪并保存…": "Crop and Save…",
+    "请先选择裁剪区域": "Select a crop area first",
+    "清除裁剪": "Clear crop",
+    "{} × {} px": "{} × {} px",
+    "S 另存为   X 裁剪": "S Save As   X Crop",
+    "取消 (Esc)": "Cancel (Esc)"
 }

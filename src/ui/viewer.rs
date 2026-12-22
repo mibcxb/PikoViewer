@@ -6,10 +6,12 @@ use std::time::{Duration, Instant};
 
 use crate::ImageBrowser;
 use crate::decode::Histogram;
+use crate::export::{CropRect, ExportFormat, TransformSpec};
 use crate::media::video::{VideoCmd, VideoEvent, VideoUiState, format_ts};
 use crate::media::{is_gif, is_media_ext, is_video_ext};
 use crate::model::Work;
 use crate::tile::{TileEvent, ViewerImage, tile_bounds, tile_count, tile_offset};
+use crate::ui::export_dialog::ExportDialog;
 use crate::ui::tokens::dark;
 use eframe::egui;
 use egui::{Align2, Color32, FontId, Sense, TextureOptions, Vec2};
@@ -18,6 +20,137 @@ const STRIP_HEIGHT: f32 = 108.0;
 const WHEEL_NAV_STEP: f32 = 50.0;
 const MAGNIFIER_SIZE: f32 = 160.0;
 const MAGNIFIER_SCALE: f32 = 2.5;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum CropAspect {
+    #[default]
+    Free,
+    Square,
+    Ratio4x3,
+    Ratio3x2,
+    Ratio16x9,
+}
+
+impl CropAspect {
+    fn ratio(self) -> Option<f32> {
+        match self {
+            Self::Free => None,
+            Self::Square => Some(1.0),
+            Self::Ratio4x3 => Some(4.0 / 3.0),
+            Self::Ratio3x2 => Some(3.0 / 2.0),
+            Self::Ratio16x9 => Some(16.0 / 9.0),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct CropModeState {
+    pub(crate) aspect: CropAspect,
+    pub(crate) rect: Option<CropRect>,
+    pub(crate) drag_start: Option<egui::Pos2>,
+    pub(crate) drag_current: Option<egui::Pos2>,
+}
+
+fn screen_rect_to_crop_rect(
+    sel: egui::Rect,
+    image_rect: egui::Rect,
+    display_w: u32,
+    display_h: u32,
+) -> Option<CropRect> {
+    if display_w == 0 || display_h == 0 || image_rect.width() <= 0.0 || image_rect.height() <= 0.0 {
+        return None;
+    }
+    let x0 = sel.min.x.max(image_rect.min.x).min(image_rect.max.x);
+    let x1 = sel.max.x.max(image_rect.min.x).min(image_rect.max.x);
+    let y0 = sel.min.y.max(image_rect.min.y).min(image_rect.max.y);
+    let y1 = sel.max.y.max(image_rect.min.y).min(image_rect.max.y);
+    if x1 - x0 < 1.0 || y1 - y0 < 1.0 {
+        return None;
+    }
+    let fx0 = ((x0 - image_rect.min.x) / image_rect.width()) * display_w as f32;
+    let fx1 = ((x1 - image_rect.min.x) / image_rect.width()) * display_w as f32;
+    let fy0 = ((y0 - image_rect.min.y) / image_rect.height()) * display_h as f32;
+    let fy1 = ((y1 - image_rect.min.y) / image_rect.height()) * display_h as f32;
+    let px0 = (fx0.floor() as i64).clamp(0, display_w as i64) as u32;
+    let px1 = (fx1.ceil() as i64).clamp(0, display_w as i64) as u32;
+    let py0 = (fy0.floor() as i64).clamp(0, display_h as i64) as u32;
+    let py1 = (fy1.ceil() as i64).clamp(0, display_h as i64) as u32;
+    if px1 <= px0 || py1 <= py0 {
+        return None;
+    }
+    Some(CropRect {
+        x: px0,
+        y: py0,
+        w: px1 - px0,
+        h: py1 - py0,
+    })
+}
+
+fn crop_rect_to_screen(
+    rect: CropRect,
+    image_rect: egui::Rect,
+    display_w: u32,
+    display_h: u32,
+) -> egui::Rect {
+    let sx = image_rect.width() / display_w.max(1) as f32;
+    let sy = image_rect.height() / display_h.max(1) as f32;
+    egui::Rect::from_min_size(
+        egui::pos2(
+            image_rect.min.x + rect.x as f32 * sx,
+            image_rect.min.y + rect.y as f32 * sy,
+        ),
+        egui::vec2(rect.w as f32 * sx, rect.h as f32 * sy),
+    )
+}
+
+fn apply_crop_aspect(
+    rect: CropRect,
+    aspect: CropAspect,
+    display_w: u32,
+    display_h: u32,
+) -> CropRect {
+    let Some(ratio) = aspect.ratio() else {
+        return rect;
+    };
+    if display_w == 0 || display_h == 0 {
+        return rect;
+    }
+    let mut w = rect.w.max(1) as f32;
+    let mut h = rect.h.max(1) as f32;
+    if w / h > ratio {
+        h = w / ratio;
+    } else {
+        w = h * ratio;
+    }
+    let max_w = display_w as f32;
+    let max_h = display_h as f32;
+    if w > max_w || h > max_h {
+        let scale = (max_w / w).min(max_h / h);
+        w *= scale;
+        h *= scale;
+    }
+    let mut wi = w.round().max(1.0) as u32;
+    let mut hi = h.round().max(1.0) as u32;
+    if wi > display_w {
+        wi = display_w;
+        hi = ((wi as f32) / ratio).round().max(1.0) as u32;
+    }
+    if hi > display_h {
+        hi = display_h;
+        wi = ((hi as f32) * ratio).round().max(1.0) as u32;
+    }
+    wi = wi.clamp(1, display_w);
+    hi = hi.clamp(1, display_h);
+    let cx = rect.x as f32 + rect.w as f32 / 2.0;
+    let cy = rect.y as f32 + rect.h as f32 / 2.0;
+    let x = (cx - wi as f32 / 2.0)
+        .round()
+        .clamp(0.0, (display_w - wi) as f32) as u32;
+    let y = (cy - hi as f32 / 2.0)
+        .round()
+        .clamp(0.0, (display_h - hi) as f32) as u32;
+    CropRect { x, y, w: wi, h: hi }
+}
 
 #[derive(Clone, Copy, Debug)]
 struct ViewerGeometry {
@@ -975,6 +1108,7 @@ impl ImageBrowser {
         self.magnifier_pos = None;
         self.region_drag = None;
         self.export_dialog = None;
+        self.crop_mode = None;
         self.pan = Vec2::ZERO;
         self.zoom = 1.0;
     }
@@ -1070,6 +1204,51 @@ impl ImageBrowser {
             self.open_export_resize_dialog(&ctx);
             ui.close();
         }
+        if ui.button(crate::i18n::t("裁剪… (X)")).clicked() {
+            let ctx = ui.ctx().clone();
+            self.enter_crop_mode(&ctx);
+            ui.close();
+        }
+    }
+
+    pub(crate) fn enter_crop_mode(&mut self, _ctx: &egui::Context) {
+        let Some(path) = self.view_image.clone() else {
+            return;
+        };
+        if !crate::export::is_exportable_source(&path)
+            || !self.full.as_ref().is_some_and(|doc| doc.path == path)
+        {
+            self.toast = Some((crate::i18n::t("仅支持本地静态图片"), Instant::now()));
+            return;
+        }
+        self.magnifier_pos = None;
+        self.region_drag = None;
+        self.crop_mode = Some(CropModeState::default());
+    }
+
+    pub(crate) fn open_export_from_crop(&mut self, _ctx: &egui::Context) {
+        let Some(rect) = self.crop_mode.as_ref().and_then(|mode| mode.rect) else {
+            self.toast = Some((crate::i18n::t("请先选择裁剪区域"), Instant::now()));
+            return;
+        };
+        let Some(path) = self.view_image.clone() else {
+            return;
+        };
+        let dims = self
+            .full
+            .as_ref()
+            .filter(|d| d.path == path)
+            .map(|d| (d.width as u32, d.height as u32));
+        let format = ExportFormat::from_path(&path).unwrap_or(ExportFormat::Png);
+        let transform = TransformSpec {
+            rotation: self.rotation % 4,
+            flip_h: self.flip_h,
+            flip_v: self.flip_v,
+        };
+        let mut dialog = ExportDialog::new_save_as(path, transform, format, dims);
+        dialog.crop = Some(rect);
+        self.export_dialog = Some(dialog);
+        self.crop_mode = None;
     }
 
     fn viewer_secondary_actions(&mut self, ui: &mut egui::Ui, slideshow: bool) {
@@ -1452,11 +1631,26 @@ impl ImageBrowser {
         if let Some(g) = geom {
             self.last_fit = g.fit_scale;
         }
-        self.handle_single_view_pointer(&ctx, &resp, avail, geom);
+        if self.crop_mode.is_some() {
+            if let Some(geom) = geom {
+                self.handle_crop_pointer(&ctx, &resp, avail, geom);
+            }
+        } else {
+            self.handle_single_view_pointer(&ctx, &resp, avail, geom);
+        }
         self.draw_single_view(ui, &ctx, &painter, avail, path);
         if let Some(geom) = geom {
-            self.draw_region_zoom_overlay(&painter, geom);
-            self.draw_magnifier(ui, &painter, geom, avail, path);
+            if self.crop_mode.is_some() {
+                self.draw_crop_overlay(&painter, geom);
+            } else {
+                self.draw_region_zoom_overlay(&painter, geom);
+                self.draw_magnifier(ui, &painter, geom, avail, path);
+            }
+        }
+        if self.crop_mode.is_some()
+            && let Some(geom) = geom
+        {
+            self.viewer_crop_controls(ui, &ctx, geom);
         }
         if show_caption {
             self.viewer_fullscreen_caption(&ctx, path);
@@ -1640,6 +1834,224 @@ impl ImageBrowser {
             self.pan = Vec2::ZERO;
             self.magnifier_pos = None;
             self.region_drag = None;
+        }
+    }
+
+    fn handle_crop_pointer(
+        &mut self,
+        ctx: &egui::Context,
+        resp: &egui::Response,
+        avail: egui::Rect,
+        geom: ViewerGeometry,
+    ) {
+        if resp.hovered() {
+            let zoom_modifier = ctx.input(|i| i.modifiers.ctrl || i.modifiers.command);
+            let scroll = ctx.input_mut(|i| {
+                let d = i.smooth_scroll_delta.y;
+                i.smooth_scroll_delta = Vec2::ZERO;
+                d
+            });
+            if scroll != 0.0 {
+                let anchor = ctx
+                    .input(|i| i.pointer.hover_pos())
+                    .unwrap_or(avail.center());
+                match canvas_wheel_action(
+                    self.settings.wheel_mode,
+                    zoom_modifier,
+                    scroll,
+                    &mut self.wheel_nav_accum,
+                ) {
+                    CanvasWheelAction::Navigate(steps) => {
+                        if steps != 0 {
+                            self.next_image(-steps);
+                        }
+                        return;
+                    }
+                    CanvasWheelAction::Zoom(factor) => {
+                        self.apply_zoom_factor(anchor, avail, factor);
+                    }
+                }
+            }
+        }
+        let pointer = ctx.input(|i| i.pointer.interact_pos());
+        let Some(mode) = self.crop_mode.as_mut() else {
+            return;
+        };
+        let dw = geom.display_w.round().max(1.0) as u32;
+        let dh = geom.display_h.round().max(1.0) as u32;
+        if resp.drag_started()
+            && let Some(p) = pointer
+        {
+            let p = clamp_point(p, geom.image_rect);
+            mode.drag_start = Some(p);
+            mode.drag_current = Some(p);
+        }
+        if resp.dragged()
+            && mode.drag_start.is_some()
+            && let Some(p) = pointer
+        {
+            mode.drag_current = Some(clamp_point(p, geom.image_rect));
+        }
+        if resp.drag_stopped()
+            && let (Some(start), Some(end)) = (mode.drag_start.take(), mode.drag_current.take())
+        {
+            let screen = egui::Rect::from_two_pos(start, end);
+            if let Some(crop) = screen_rect_to_crop_rect(screen, geom.image_rect, dw, dh) {
+                mode.rect = Some(apply_crop_aspect(crop, mode.aspect, dw, dh));
+            }
+        }
+    }
+
+    fn draw_crop_overlay(&self, painter: &egui::Painter, geom: ViewerGeometry) {
+        let Some(mode) = self.crop_mode.as_ref() else {
+            return;
+        };
+        let dw = geom.display_w.round().max(1.0) as u32;
+        let dh = geom.display_h.round().max(1.0) as u32;
+        let image = geom.image_rect;
+        let sel = if let (Some(start), Some(end)) = (mode.drag_start, mode.drag_current) {
+            egui::Rect::from_two_pos(clamp_point(start, image), clamp_point(end, image))
+        } else if let Some(rect) = mode.rect {
+            crop_rect_to_screen(rect, image, dw, dh)
+        } else {
+            return;
+        };
+        let x0 = sel.min.x.clamp(image.min.x, image.max.x);
+        let x1 = sel.max.x.clamp(image.min.x, image.max.x);
+        let y0 = sel.min.y.clamp(image.min.y, image.max.y);
+        let y1 = sel.max.y.clamp(image.min.y, image.max.y);
+        if x1 - x0 < 1.0 || y1 - y0 < 1.0 {
+            return;
+        }
+        let sel = egui::Rect::from_min_max(egui::pos2(x0, y0), egui::pos2(x1, y1));
+        let shade = Color32::from_black_alpha(120);
+        painter.rect_filled(
+            egui::Rect::from_min_max(image.min, egui::pos2(image.max.x, y0)),
+            0.0,
+            shade,
+        );
+        painter.rect_filled(
+            egui::Rect::from_min_max(egui::pos2(image.min.x, y1), image.max),
+            0.0,
+            shade,
+        );
+        painter.rect_filled(
+            egui::Rect::from_min_max(egui::pos2(image.min.x, y0), egui::pos2(x0, y1)),
+            0.0,
+            shade,
+        );
+        painter.rect_filled(
+            egui::Rect::from_min_max(egui::pos2(x1, y0), egui::pos2(image.max.x, y1)),
+            0.0,
+            shade,
+        );
+        painter.rect_stroke(
+            sel,
+            0.0,
+            egui::Stroke::new(2.0, dark::ACCENT_TEXT),
+            egui::StrokeKind::Inside,
+        );
+        let crop = if mode.drag_start.is_none()
+            && let Some(rect) = mode.rect
+        {
+            rect
+        } else {
+            screen_rect_to_crop_rect(sel, image, dw, dh).unwrap_or(CropRect {
+                x: 0,
+                y: 0,
+                w: 0,
+                h: 0,
+            })
+        };
+        let label = crate::i18n::tf("{} × {} px", &[&crop.w.to_string(), &crop.h.to_string()]);
+        let pos = egui::pos2(sel.min.x + 6.0, sel.min.y + 6.0);
+        let bg = egui::Rect::from_min_size(
+            pos - egui::vec2(4.0, 2.0),
+            egui::vec2(label.chars().count() as f32 * 7.0 + 12.0, 20.0),
+        );
+        painter.rect_filled(bg, 4.0, Color32::from_black_alpha(160));
+        painter.text(
+            pos,
+            Align2::LEFT_TOP,
+            label,
+            FontId::proportional(crate::ui::tokens::font_px(12.0)),
+            dark::TEXT,
+        );
+    }
+
+    fn viewer_crop_controls(
+        &mut self,
+        _ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        geom: ViewerGeometry,
+    ) {
+        let Some(mode) = self.crop_mode.as_ref() else {
+            return;
+        };
+        let mut aspect = mode.aspect;
+        let rect = mode.rect;
+        let mut apply_aspect = false;
+        let mut open_export = false;
+        let mut cancel = false;
+        let dw = geom.display_w.round().max(1.0) as u32;
+        let dh = geom.display_h.round().max(1.0) as u32;
+        let filmstrip = self.settings.filmstrip;
+        egui::Area::new(egui::Id::unique("viewer_crop_bar"))
+            .anchor(
+                Align2::CENTER_TOP,
+                egui::vec2(0.0, if filmstrip { STRIP_HEIGHT + 14.0 } else { 18.0 }),
+            )
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                apply_dark_visuals(ui);
+                egui::Frame::default()
+                    .fill(dark::PANEL)
+                    .stroke(egui::Stroke::new(1.0, dark::BORDER))
+                    .corner_radius(10)
+                    .inner_margin(egui::Margin::symmetric(10, 6))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            for (label, a) in [
+                                ("自由", CropAspect::Free),
+                                ("1:1", CropAspect::Square),
+                                ("4:3", CropAspect::Ratio4x3),
+                                ("3:2", CropAspect::Ratio3x2),
+                                ("16:9", CropAspect::Ratio16x9),
+                            ] {
+                                if ui.selectable_label(aspect == a, label).clicked() {
+                                    aspect = a;
+                                    apply_aspect = true;
+                                }
+                            }
+                            ui.separator();
+                            if ui
+                                .add_enabled(
+                                    rect.is_some(),
+                                    egui::Button::new(crate::i18n::t("裁剪并保存…")),
+                                )
+                                .clicked()
+                            {
+                                open_export = true;
+                            }
+                            if ui.button(crate::i18n::t("取消 (Esc)")).clicked() {
+                                cancel = true;
+                            }
+                        });
+                    });
+            });
+        if let Some(mode) = self.crop_mode.as_mut()
+            && (aspect != mode.aspect || apply_aspect)
+        {
+            mode.aspect = aspect;
+            if let Some(r) = mode.rect {
+                mode.rect = Some(apply_crop_aspect(r, aspect, dw, dh));
+            }
+        }
+        if cancel {
+            self.crop_mode = None;
+        }
+        if open_export {
+            self.open_export_from_crop(ctx);
         }
     }
 
@@ -2313,6 +2725,53 @@ mod tests {
         assert_eq!(top_left, egui::pos2(80.0, 80.0));
         let bottom_right = clamp_loupe_center(egui::pos2(795.0, 595.0), avail, 160.0);
         assert_eq!(bottom_right, egui::pos2(720.0, 520.0));
+    }
+
+    #[test]
+    fn crop_screen_rect_maps_and_roundtrips() {
+        let image_rect =
+            egui::Rect::from_min_size(egui::pos2(100.0, 50.0), egui::vec2(800.0, 400.0));
+        let sel = egui::Rect::from_min_size(egui::pos2(300.0, 150.0), egui::vec2(200.0, 100.0));
+        let crop = screen_rect_to_crop_rect(sel, image_rect, 4000, 2000).unwrap();
+        assert_eq!(
+            crop,
+            crate::export::CropRect {
+                x: 1000,
+                y: 500,
+                w: 1000,
+                h: 500
+            }
+        );
+        let screen = crop_rect_to_screen(crop, image_rect, 4000, 2000);
+        assert!((screen.left() - 300.0).abs() < 0.01 && (screen.top() - 150.0).abs() < 0.01);
+        assert!(
+            screen_rect_to_crop_rect(
+                egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(2.0, 2.0)),
+                image_rect,
+                4000,
+                2000
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn crop_aspect_adjusts_within_bounds() {
+        let display = (2000, 1000);
+        let rect = crate::export::CropRect {
+            x: 200,
+            y: 100,
+            w: 400,
+            h: 400,
+        };
+        let sq = apply_crop_aspect(rect, CropAspect::Square, display.0, display.1);
+        assert_eq!(sq.w, sq.h);
+        assert!(sq.x + sq.w <= display.0 && sq.y + sq.h <= display.1);
+        let wide = apply_crop_aspect(rect, CropAspect::Ratio16x9, display.0, display.1);
+        assert!((wide.w as f32 / wide.h as f32 - 16.0 / 9.0).abs() < 0.05);
+        assert!(wide.x + wide.w <= display.0 && wide.y + wide.h <= display.1);
+        let free = apply_crop_aspect(rect, CropAspect::Free, display.0, display.1);
+        assert_eq!(free, rect);
     }
 
     #[test]

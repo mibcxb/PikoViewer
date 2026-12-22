@@ -226,6 +226,7 @@ struct ImageBrowser {
     pan: Vec2,
     magnifier_pos: Option<egui::Pos2>,
     region_drag: Option<(egui::Pos2, egui::Pos2)>,
+    crop_mode: Option<ui::viewer::CropModeState>,
     rotation: u16,
     flip_h: bool,
     flip_v: bool,
@@ -436,6 +437,7 @@ impl ImageBrowser {
             pan: Vec2::ZERO,
             magnifier_pos: None,
             region_drag: None,
+            crop_mode: None,
             rotation: 0,
             flip_h: false,
             flip_v: false,
@@ -1352,6 +1354,7 @@ impl ImageBrowser {
         self.wheel_nav_accum = 0.0;
         self.magnifier_pos = None;
         self.region_drag = None;
+        self.crop_mode = None;
     }
 
     fn viewer_media(&self) -> Vec<PathBuf> {
@@ -1610,6 +1613,15 @@ impl ImageBrowser {
         let mods = ctx.input(|i| i.modifiers);
         let plain = !(mods.ctrl || mods.command || mods.alt);
         let pressed = |k: Key| ctx.input(|i| i.key_pressed(k));
+        if self.crop_mode.is_some() {
+            if pressed(Key::Escape) {
+                self.crop_mode = None;
+            }
+            if pressed(Key::Enter) {
+                self.open_export_from_crop(ctx);
+            }
+            return;
+        }
         if pressed(Key::Escape) {
             if self.region_drag.take().is_some() {
                 self.magnifier_pos = None;
@@ -1661,6 +1673,9 @@ impl ImageBrowser {
         }
         if plain && pressed(Key::S) {
             self.open_export_save_dialog(ctx);
+        }
+        if plain && pressed(Key::X) {
+            self.enter_crop_mode(ctx);
         }
         if plain
             && pressed(Key::E)
