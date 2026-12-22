@@ -689,6 +689,21 @@ impl ImageBrowser {
                 }
                 ui.end_row();
 
+                label(ui, crate::i18n::t("幻灯片顺序"));
+                if ui
+                    .checkbox(
+                        &mut self.settings.slideshow_shuffle,
+                        crate::i18n::t("幻灯片随机顺序"),
+                    )
+                    .changed()
+                {
+                    self.settings_dirty = true;
+                    if !self.settings.slideshow_shuffle {
+                        self.slideshow_bag.clear();
+                    }
+                }
+                ui.end_row();
+
                 label(ui, crate::i18n::t("视频音量"));
                 let mut volume_changed = false;
                 ui.horizontal(|ui| {

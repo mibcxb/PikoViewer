@@ -183,6 +183,8 @@ struct ImageBrowser {
     flip_v: bool,
     fullscreen: bool,
     slideshow_last: Option<Instant>,
+    slideshow_bag: Vec<PathBuf>,
+    slideshow_fade_start: Option<Instant>,
     wheel_nav_accum: f32,
     show_info: bool,
     strip_last_image: Option<PathBuf>,
@@ -366,6 +368,8 @@ impl ImageBrowser {
             flip_v: false,
             fullscreen: false,
             slideshow_last: None,
+            slideshow_bag: Vec::new(),
+            slideshow_fade_start: None,
             wheel_nav_accum: 0.0,
             show_info: false,
             strip_last_image: None,
@@ -1214,6 +1218,8 @@ impl ImageBrowser {
     }
 
     fn next_image(&mut self, delta: isize) {
+        self.slideshow_bag.clear();
+        self.slideshow_fade_start = None;
         let media = self.viewer_media();
         if media.is_empty() {
             return;
@@ -1225,6 +1231,53 @@ impl ImageBrowser {
             None => 0,
         };
         self.open_viewer(media[ni].clone());
+    }
+
+    fn toggle_slideshow(&mut self) {
+        if self.slideshow_last.is_some() {
+            self.slideshow_last = None;
+        } else {
+            self.slideshow_last = Some(Instant::now());
+        }
+        self.slideshow_bag.clear();
+        self.slideshow_fade_start = None;
+    }
+
+    fn fill_slideshow_bag(&mut self) {
+        let media = self.viewer_media();
+        let now_seed = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(1);
+        let path_seed = self
+            .view_image
+            .as_ref()
+            .and_then(|p| p.to_str())
+            .map(|s| {
+                s.bytes()
+                    .fold(0u64, |acc, b| acc.wrapping_mul(131).wrapping_add(b as u64))
+            })
+            .unwrap_or(0);
+        self.slideshow_bag = crate::model::shuffled_excluding(
+            &media,
+            self.view_image.as_deref(),
+            now_seed.wrapping_add(path_seed),
+        );
+    }
+
+    fn slideshow_advance(&mut self) {
+        if !self.settings.slideshow_shuffle {
+            self.next_image(1);
+            self.slideshow_fade_start = Some(Instant::now());
+            return;
+        }
+        if self.slideshow_bag.is_empty() {
+            self.fill_slideshow_bag();
+        }
+        if let Some(next) = self.slideshow_bag.pop() {
+            self.open_viewer(next);
+            self.slideshow_fade_start = Some(Instant::now());
+        }
     }
 
     fn next_folder(&mut self, delta: isize) {
@@ -1451,11 +1504,7 @@ impl ImageBrowser {
             self.show_info = !self.show_info;
         }
         if plain && pressed(Key::Space) {
-            self.slideshow_last = if self.slideshow_last.is_some() {
-                None
-            } else {
-                Some(Instant::now())
-            };
+            self.toggle_slideshow();
         }
         if plain && pressed(Key::Home) {
             let media = self.viewer_media();
@@ -1488,7 +1537,7 @@ impl ImageBrowser {
             let interval = Duration::from_millis(self.settings.slide_interval_ms.max(500));
             let now = Instant::now();
             if now.duration_since(last) >= interval {
-                self.next_image(1);
+                self.slideshow_advance();
                 self.slideshow_last = Some(now);
             } else {
                 ctx.request_repaint_after(interval.saturating_sub(now.duration_since(last)));
@@ -1884,6 +1933,7 @@ impl eframe::App for ImageBrowser {
             if single {
                 if let Some(p) = self.view_image.clone() {
                     self.single_view(ui, &p);
+                    self.draw_slideshow_fade(ui, &ctx);
                 }
             } else {
                 self.draw_footer(ui);

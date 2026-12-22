@@ -324,5 +324,7 @@
     "Alt+← / Alt+→  上一个 / 下一个文件夹": "Alt+← / Alt+→  Previous / next folder",
     "A 原始像素   B 适应窗口   L 逆时针旋转": "A Actual pixels   B Fit to window   L Rotate counterclockwise",
     "全屏信息叠加": "Fullscreen info overlay",
-    "全屏时显示文件信息叠加": "Show file info overlay in fullscreen"
+    "全屏时显示文件信息叠加": "Show file info overlay in fullscreen",
+    "幻灯片顺序": "Slideshow order",
+    "幻灯片随机顺序": "Random slideshow order"
 }

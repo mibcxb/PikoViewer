@@ -815,8 +815,30 @@ impl ImageBrowser {
         self.tile_tx.close();
         self.view_image = None;
         self.slideshow_last = None;
+        self.slideshow_bag.clear();
+        self.slideshow_fade_start = None;
         self.pan = Vec2::ZERO;
         self.zoom = 1.0;
+    }
+
+    pub(crate) fn draw_slideshow_fade(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let Some(start) = self.slideshow_fade_start else {
+            return;
+        };
+        let elapsed = start.elapsed().as_millis() as u64;
+        let alpha = crate::model::fade_overlay_alpha(elapsed);
+        if alpha == 0 || elapsed >= crate::model::SLIDE_FADE_MS {
+            self.slideshow_fade_start = None;
+            return;
+        }
+        let rect = ui.max_rect();
+        let canvas = dark::CANVAS;
+        ui.painter().rect_filled(
+            rect,
+            0.0,
+            Color32::from_rgba_unmultiplied(canvas.r(), canvas.g(), canvas.b(), alpha),
+        );
+        ctx.request_repaint_after(Duration::from_millis(16));
     }
 
     pub(crate) fn toggle_fullscreen(&mut self, ctx: &egui::Context) {
@@ -905,11 +927,7 @@ impl ImageBrowser {
             .on_hover_text(crate::i18n::t("幻灯片 (空格)"))
             .clicked()
         {
-            self.slideshow_last = if slideshow {
-                None
-            } else {
-                Some(Instant::now())
-            };
+            self.toggle_slideshow();
             ui.close();
         }
         if ui
@@ -1079,11 +1097,7 @@ impl ImageBrowser {
                         )
                         .clicked()
                         {
-                            self.slideshow_last = if slideshow {
-                                None
-                            } else {
-                                Some(Instant::now())
-                            };
+                            self.toggle_slideshow();
                         }
                         if Self::dark_button(
                             ui,
