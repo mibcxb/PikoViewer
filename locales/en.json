@@ -459,5 +459,6 @@
     "垂直翻转": "Flip vertical",
     "当前变换：{}": "Current transform: {}",
     "无": "None",
-    "裁剪区域：{} × {} px（{}, {}）": "Crop area: {} × {} px ({}, {})"
+    "裁剪区域：{} × {} px（{}, {}）": "Crop area: {} × {} px ({}, {})",
+    "无法创建临时文件": "Unable to create temporary file"
 }

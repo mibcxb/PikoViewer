@@ -98,6 +98,41 @@ fn path_exists(path: &Path) -> bool {
     fs::symlink_metadata(io_path(path)).is_ok()
 }
 
+fn reserve_temp_file(parent: &Path, prefix: &str) -> Option<PathBuf> {
+    for _ in 0..1024 {
+        let path = unique_temp_file(parent, prefix);
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(io_path(&path))
+        {
+            Ok(_) => return Some(path),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(_) => return None,
+        }
+    }
+    None
+}
+
+pub(crate) fn plan_from_inputs(
+    paths: &[PathBuf],
+    template: &str,
+    start: &str,
+    step: &str,
+) -> Result<BatchRenamePlan, String> {
+    let start = start
+        .trim()
+        .parse::<u32>()
+        .map_err(|_| crate::i18n::t("起始序号必须为非负整数"))?;
+    let step = step
+        .trim()
+        .parse::<u32>()
+        .ok()
+        .filter(|v| *v > 0)
+        .ok_or_else(|| crate::i18n::t("步长必须为正整数"))?;
+    plan_batch_rename(paths, template, start, step)
+}
+
 struct Candidate {
     source: PathBuf,
     target: PathBuf,
@@ -222,10 +257,20 @@ fn rollback_phase2(staged: &[(PathBuf, PathBuf, PathBuf)], failed_index: usize) 
             .parent()
             .or_else(|| source.parent())
             .unwrap_or_else(|| Path::new("."));
-        let rt = unique_temp_file(parent, "rollback");
+        let Some(rt) = reserve_temp_file(parent, "rollback") else {
+            errors.push(format!(
+                "{}: {}",
+                display_path(target),
+                crate::i18n::t("无法创建临时文件")
+            ));
+            continue;
+        };
         match fs::rename(io_path(target), io_path(&rt)) {
             Ok(()) => rollback_temps.push((rt, source.clone())),
-            Err(e) => errors.push(format!("{}: {}", display_path(target), e)),
+            Err(e) => {
+                let _ = fs::remove_file(io_path(&rt));
+                errors.push(format!("{}: {}", display_path(target), e));
+            }
         }
     }
     for (rt, source) in &rollback_temps {
@@ -259,8 +304,22 @@ pub(crate) fn execute_batch_rename(plan: &BatchRenamePlan) -> Result<usize, Stri
                 rollback_errors_suffix(&rollback_errors)
             ));
         };
-        let temp = unique_temp_file(parent, "rename");
+        let Some(temp) = reserve_temp_file(parent, "rename") else {
+            let detail = format!(
+                "{} → {}: {}",
+                display_path(source),
+                display_path(target),
+                crate::i18n::t("无法创建临时文件")
+            );
+            let rollback_errors = rollback_staged(&staged);
+            return Err(format!(
+                "{}{}",
+                crate::i18n::tf("重命名失败: {}", &[&detail]),
+                rollback_errors_suffix(&rollback_errors)
+            ));
+        };
         if let Err(e) = fs::rename(io_path(source), io_path(&temp)) {
+            let _ = fs::remove_file(io_path(&temp));
             let detail = format!("{} → {}: {}", display_path(source), display_path(target), e);
             let rollback_errors = rollback_staged(&staged);
             return Err(format!(
@@ -272,6 +331,24 @@ pub(crate) fn execute_batch_rename(plan: &BatchRenamePlan) -> Result<usize, Stri
         staged.push((temp, target.clone(), source.clone()));
     }
     for (i, (temp, target, source)) in staged.iter().enumerate() {
+        if path_exists(target) {
+            let target_name = target
+                .file_name()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_else(|| display_path(target));
+            let detail = format!(
+                "{} → {}: {}",
+                display_path(source),
+                display_path(target),
+                crate::i18n::tf("目标文件已存在：{}", &[&target_name])
+            );
+            let rollback_errors = rollback_phase2(&staged, i);
+            return Err(format!(
+                "{}{}",
+                crate::i18n::tf("重命名失败: {}", &[&detail]),
+                rollback_errors_suffix(&rollback_errors)
+            ));
+        }
         if let Err(e) = fs::rename(io_path(temp), io_path(target)) {
             let detail = format!("{} → {}: {}", display_path(source), display_path(target), e);
             let rollback_errors = rollback_phase2(&staged, i);
@@ -456,6 +533,27 @@ mod tests {
         assert_eq!(fs::read(dir.path().join("2.txt")).unwrap(), b"2");
         assert_eq!(fs::read(dir.path().join("3.txt")).unwrap(), b"3");
         assert!(dir.path().join("4.txt").join("keep").exists());
+    }
+
+    #[test]
+    fn execute_batch_rename_rejects_target_created_after_planning() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("a.txt");
+        let target = dir.path().join("a_1.txt");
+        fs::write(&source, b"source").unwrap();
+        let plan = plan_batch_rename(std::slice::from_ref(&source), "{name}_{n}", 1, 1).unwrap();
+        assert_eq!(plan.operations, vec![(source.clone(), target.clone())]);
+        fs::write(&target, b"external").unwrap();
+        let err = execute_batch_rename(&plan).unwrap_err();
+        assert!(err.contains("a_1.txt"), "unexpected error: {err}");
+        assert_eq!(fs::read(&source).unwrap(), b"source");
+        assert_eq!(fs::read(&target).unwrap(), b"external");
+        let leftovers: Vec<String> = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+            .filter(|n| n.contains(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "leftover temp files: {leftovers:?}");
     }
 
     #[test]

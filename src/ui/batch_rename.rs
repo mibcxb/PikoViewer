@@ -9,7 +9,7 @@ use egui::{Align2, Key, RichText};
 
 use crate::ImageBrowser;
 use crate::batch_rename::{
-    BatchRenamePlan, batch_rename_candidates, execute_batch_rename, plan_batch_rename,
+    BatchRenamePlan, batch_rename_candidates, execute_batch_rename, plan_from_inputs,
 };
 use crate::ui::tokens::{font_px, pal};
 
@@ -35,21 +35,7 @@ impl BatchRenameUi {
     }
 
     pub(crate) fn recompute(&mut self) {
-        let start = match self.start.trim().parse::<u32>() {
-            Ok(v) => v,
-            Err(_) => {
-                self.plan = Err(crate::i18n::t("起始序号必须为非负整数"));
-                return;
-            }
-        };
-        let step = match self.step.trim().parse::<u32>() {
-            Ok(v) if v > 0 => v,
-            _ => {
-                self.plan = Err(crate::i18n::t("步长必须为正整数"));
-                return;
-            }
-        };
-        self.plan = plan_batch_rename(&self.paths, &self.template, start, step);
+        self.plan = plan_from_inputs(&self.paths, &self.template, &self.start, &self.step);
     }
 }
 
@@ -183,9 +169,9 @@ impl ImageBrowser {
                 template,
                 start,
                 step,
-                plan,
+                plan: _,
             } = state;
-            match plan {
+            match plan_from_inputs(&paths, &template, &start, &step) {
                 Ok(plan) => {
                     let sources: Vec<PathBuf> =
                         plan.operations.iter().map(|(src, _)| src.clone()).collect();
