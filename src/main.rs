@@ -52,6 +52,8 @@ mod batch_rename;
 
 mod export;
 
+mod contact_sheet;
+
 mod remote;
 mod sftp;
 mod smb;
@@ -1139,21 +1141,30 @@ impl ImageBrowser {
     fn poll_export_results(&mut self, ctx: &egui::Context) {
         while let Ok(out) = self.export_rx.try_recv() {
             self.export_running = false;
-            match out.result {
-                Ok(()) => {
+            match (out.kind, out.result) {
+                (export::ExportKind::Image, Ok(())) => {
                     self.export_dialog = None;
                     self.toast = Some((crate::i18n::t("已导出"), Instant::now()));
                     if out.dest.parent() == Some(self.current_dir.as_path()) {
                         self.refresh_dir();
                     }
                 }
-                Err(e) => {
+                (export::ExportKind::ContactSheet, Ok(())) => {
+                    self.toast = Some((crate::i18n::t("已导出"), Instant::now()));
+                    if out.dest.parent() == Some(self.current_dir.as_path()) {
+                        self.refresh_dir();
+                    }
+                }
+                (export::ExportKind::Image, Err(e)) => {
                     if let Some(dialog) = self.export_dialog.as_mut() {
                         dialog.error = Some(e);
                         dialog.confirm_overwrite = false;
                     } else {
                         self.toast = Some((e, Instant::now()));
                     }
+                }
+                (export::ExportKind::ContactSheet, Err(e)) => {
+                    self.toast = Some((e, Instant::now()));
                 }
             }
             ctx.request_repaint();

@@ -397,11 +397,20 @@ pub(crate) fn execute_export(job: &ExportJob) -> Result<PathBuf, String> {
 
 pub(crate) enum ExportTask {
     Image(ExportJob),
+    #[allow(dead_code)]
+    ContactSheet(crate::contact_sheet::ContactSheetJob),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ExportKind {
+    Image,
+    ContactSheet,
 }
 
 #[derive(Clone, Debug)]
 pub(crate) struct ExportOutcome {
     pub(crate) dest: PathBuf,
+    pub(crate) kind: ExportKind,
     pub(crate) result: Result<(), String>,
 }
 
@@ -418,7 +427,20 @@ pub(crate) fn spawn_export_worker(
                     ExportTask::Image(job) => {
                         let dest = job.dest.clone();
                         let result = execute_export(&job).map(|_| ());
-                        ExportOutcome { dest, result }
+                        ExportOutcome {
+                            dest,
+                            kind: ExportKind::Image,
+                            result,
+                        }
+                    }
+                    ExportTask::ContactSheet(job) => {
+                        let dest = job.dest.clone();
+                        let result = crate::contact_sheet::execute_contact_sheet(&job).map(|_| ());
+                        ExportOutcome {
+                            dest,
+                            kind: ExportKind::ContactSheet,
+                            result,
+                        }
                     }
                 };
                 let _ = tx.send(outcome);

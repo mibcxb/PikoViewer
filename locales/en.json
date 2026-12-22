@@ -438,5 +438,9 @@
     "清除裁剪": "Clear crop",
     "{} × {} px": "{} × {} px",
     "S 另存为   X 裁剪": "S Save As   X Crop",
-    "取消 (Esc)": "Cancel (Esc)"
+    "取消 (Esc)": "Cancel (Esc)",
+    "联系表尺寸过大，请减少列数或缩略图宽度": "Contact sheet is too large; reduce columns or thumbnail width",
+    "无法加载图片：{}": "Unable to load image: {}",
+    "输出文件名不能与源图片相同": "Output file name must differ from all source images",
+    "没有可导出的图片": "No exportable images"
 }
