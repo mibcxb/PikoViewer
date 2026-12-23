@@ -2,6 +2,8 @@
 
 ## [Unreleased] - 2026-12-22
 
+- 版本号显示构建提交短哈希（如 `1.0.0_7efaeed`），About 与 Windows 产品版本同步；CI / Release 通过 `PIKOVIEWER_BUILD_COMMIT` 注入提交信息。
+
 第一档 FastStone 风格增强功能（不新增依赖，保持现有默认快捷键与滚轮缩放行为）。
 
 ### 新增

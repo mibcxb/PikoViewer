@@ -114,6 +114,20 @@ fn reset_slideshow_after_manual_navigation(bag: &mut Vec<PathBuf>, fade: &mut Op
     *fade = None;
 }
 
+pub(crate) fn version_display_with(version: &str, commit: Option<&str>) -> String {
+    match commit.map(str::trim).filter(|commit| !commit.is_empty()) {
+        Some(commit) => format!("{version}_{commit}"),
+        None => version.to_string(),
+    }
+}
+
+pub(crate) fn version_display() -> String {
+    version_display_with(
+        env!("CARGO_PKG_VERSION"),
+        option_env!("PIKOVIEWER_GIT_COMMIT"),
+    )
+}
+
 fn export_parent_matches(dest: &Path, current_dir: &Path) -> bool {
     dest.parent().is_some_and(|parent| {
         crate::paths::normalized_key(parent) == crate::paths::normalized_key(current_dir)
@@ -2601,6 +2615,16 @@ fn main() -> eframe::Result {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_display_appends_short_commit() {
+        assert_eq!(
+            version_display_with("1.0.0", Some("7efaeed")),
+            "1.0.0_7efaeed"
+        );
+        assert_eq!(version_display_with("1.0.0", Some("  ")), "1.0.0");
+        assert_eq!(version_display_with("1.0.0", None), "1.0.0");
+    }
 
     #[test]
     fn manual_viewer_navigation_resets_slideshow_state() {

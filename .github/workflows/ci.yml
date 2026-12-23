@@ -4,6 +4,9 @@ on:
   push:
   pull_request:
 
+env:
+  PIKOVIEWER_BUILD_COMMIT: ${{ github.sha }}
+
 jobs:
   test:
     strategy:

@@ -769,7 +769,8 @@ impl ImageBrowser {
                         )));
                         ui.add_space(2.0);
                         ui.heading(crate::i18n::t("微图 PikoViewer"));
-                        ui.label(crate::i18n::tf("版本 {}", &[env!("CARGO_PKG_VERSION")]));
+                        let version = crate::version_display();
+                        ui.label(crate::i18n::tf("版本 {}", &[&version]));
                     });
                     ui.add_space(4.0);
                     ui.label(crate::i18n::t("基于 Rust + egui/eframe 的极简跨平台图片浏览器。"));

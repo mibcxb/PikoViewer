@@ -13,6 +13,9 @@ on:
 permissions:
   contents: write
 
+env:
+  PIKOVIEWER_BUILD_COMMIT: ${{ github.sha }}
+
 jobs:
   windows:
     runs-on: windows-latest
