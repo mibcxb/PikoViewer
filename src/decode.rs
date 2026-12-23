@@ -50,7 +50,7 @@ impl Histogram {
 
 pub(crate) fn compute_histogram(rgba: &[u8]) -> Histogram {
     let mut h = Histogram::default();
-    for px in rgba.chunks_exact(4) {
+    for px in rgba.as_chunks::<4>().0 {
         let (r, g, b) = (px[0] as usize, px[1] as usize, px[2] as usize);
         h.r[r] += 1;
         h.g[g] += 1;
