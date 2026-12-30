@@ -6,3 +6,19 @@
 !docs/**/*.png
 !assets/branding/*.png
 .metrics/
+
+# Local agent / workspace files (not part of the repository)
+AGENTS.md
+.dsh/
+
+# Secrets and local environment files
+*.pfx
+*.p12
+*.pem
+*.key
+keys/
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
