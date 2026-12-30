@@ -47,6 +47,11 @@ jobs:
       - name: Tests
         run: cargo test --locked
 
+      - name: Test Windows signature verification script
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: ./scripts/test-verify-windows-signatures.ps1
+
       - name: Install cargo-llvm-cov
         if: runner.os == 'Linux'
         uses: taiki-e/install-action@bb786a897a93f5d9f6227becacf6794e6aee7b95 # cargo-llvm-cov
@@ -76,3 +81,6 @@ jobs:
 
       - name: Check tracked files for sensitive patterns
         run: bash scripts/check-sensitive-files.sh
+
+      - name: Test release publish script with stub gh
+        run: bash scripts/test-publish-release.sh

@@ -9,6 +9,10 @@ on:
         description: "Publish a GitHub Release for the current Cargo version"
         type: boolean
         default: false
+      allow_overwrite_release:
+        description: "Allow replacing assets on an existing GitHub Release (repair reruns only)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -59,7 +63,12 @@ jobs:
         env:
           WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
           WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+          PINNED_CERT_THUMBPRINT: ${{ vars.WINDOWS_CERT_THUMBPRINT }}
         run: |
+          $expected = if ($env:PINNED_CERT_THUMBPRINT) { ($env:PINNED_CERT_THUMBPRINT -replace "\s", "").ToUpperInvariant() } else { "" }
+          if ($expected -notmatch '^[0-9A-F]{40}$') {
+            throw "Repository variable WINDOWS_CERT_THUMBPRINT is missing or not a 40-character SHA-1 hex thumbprint. Set it to the expected signing certificate thumbprint before releasing."
+          }
           if (-not $env:WINDOWS_CERT_PFX_BASE64) {
             throw "WINDOWS_CERT_PFX_BASE64 is not configured. Refusing to publish an unsigned release."
           }
@@ -74,17 +83,25 @@ jobs:
           if (-not $cert.HasPrivateKey) {
             throw "Imported certificate has no private key."
           }
-          "WINDOWS_CERT_THUMBPRINT=$($cert.Thumbprint)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $actual = ($cert.Thumbprint -replace "\s", "").ToUpperInvariant()
+          if ($actual -ne $expected) {
+            throw "Imported certificate thumbprint $actual does not match repository variable WINDOWS_CERT_THUMBPRINT $expected."
+          }
+          Write-Host "Imported signing certificate matches pinned WINDOWS_CERT_THUMBPRINT=$expected"
 
       - name: Build release
         run: cargo build --release --locked
 
       - name: Sign and package Windows artifacts
         shell: pwsh
+        env:
+          WINDOWS_CERT_THUMBPRINT: ${{ vars.WINDOWS_CERT_THUMBPRINT }}
         run: ./scripts/package-windows.ps1 -Thumbprint $env:WINDOWS_CERT_THUMBPRINT -AllowSelfSigned
 
       - name: Verify signatures and timestamps
         shell: pwsh
+        env:
+          WINDOWS_CERT_THUMBPRINT: ${{ vars.WINDOWS_CERT_THUMBPRINT }}
         run: ./scripts/verify-windows-signatures.ps1 -Thumbprint $env:WINDOWS_CERT_THUMBPRINT -AllowSelfSigned
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -202,23 +219,11 @@ jobs:
         if: github.ref_type == 'tag' || inputs.publish_release == true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ALLOW_OVERWRITE: ${{ inputs.allow_overwrite_release == true && 'true' || 'false' }}
         run: |
           version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
           tag="${GITHUB_REF_NAME}"
           if [[ "${GITHUB_REF_TYPE}" != "tag" ]]; then
             tag="v${version}"
           fi
-          assets=(
-            dist/PikoViewer.exe
-            dist/PikoViewer-*.zip
-            dist/SHA256SUMS.txt
-            LICENSE
-            NOTICE
-            THIRD_PARTY_NOTICES.md
-            THIRD_PARTY_LICENSES.txt
-          )
-          if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" --clobber "${assets[@]}"
-          else
-            gh release create "$tag" --title "PikoViewer ${version}" --generate-notes "${assets[@]}"
-          fi
+          bash scripts/publish-release.sh "$tag" "$version" "$GITHUB_SHA" "$RELEASE_ALLOW_OVERWRITE"
