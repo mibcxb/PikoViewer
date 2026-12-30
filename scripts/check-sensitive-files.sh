@@ -8,7 +8,8 @@
 # are allowed), and id_rsa*/id_ed25519*/id_ecdsa*/id_dsa* (only the exact matching
 # id_rsa.pub/id_ed25519.pub/id_ecdsa.pub/id_dsa.pub public keys are allowed).
 # Content pattern: any tracked text file containing a PEM private key header
-# ("-----BEGIN ... PRIVATE KEY-----") or a PGP private key block header.
+# ("-----BEGIN ... PRIVATE KEY-----"), a PGP private key block header, or an
+# RFC4716 SSH2 private key header ("---- BEGIN SSH2 ... PRIVATE KEY ----").
 set -euo pipefail
 
 if [[ $# -gt 1 ]]; then
@@ -23,7 +24,7 @@ if ! git -C "$root" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   exit 2
 fi
 
-pem_header_re='-----BEGIN (PGP PRIVATE KEY BLOCK|([A-Z0-9 ]+ )?PRIVATE KEY)-----'
+pem_header_re='-----BEGIN (PGP PRIVATE KEY BLOCK|([A-Z0-9 ]+ )?PRIVATE KEY)-----|---- BEGIN SSH2 (ENCRYPTED )?PRIVATE KEY ----'
 
 bad=0
 checked=0
