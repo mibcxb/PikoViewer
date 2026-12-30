@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# Fail when git-tracked files match sensitive filename patterns.
+# Fail when git-tracked files look like secrets (filename or content).
 #
 # Usage: scripts/check-sensitive-files.sh [repo-root]
 #
-# Patterns: *.pfx, *.p12, *.pem, *.key, anything under keys/,
-# .env / .env.* (templates ending in .example/.sample/.template are allowed),
-# and common SSH private key file names.
+# Filename patterns: *.pfx, *.p12, *.pem, *.key, *.ppk, *.jks, *.keystore, *.p8,
+# anything under keys/, .env / .env.* (templates ending in .example/.sample/.template
+# are allowed), and id_rsa*/id_ed25519*/id_ecdsa*/id_dsa* (public *.pub keys allowed).
+# Content pattern: any tracked text file containing a PEM private key header
+# ("-----BEGIN ... PRIVATE KEY-----").
 set -euo pipefail
 
 if [[ $# -gt 1 ]]; then
@@ -20,6 +22,8 @@ if ! git -C "$root" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   exit 2
 fi
 
+pem_header_re='-----BEGIN ([A-Z0-9 ]+ )?PRIVATE KEY-----'
+
 bad=0
 checked=0
 while IFS= read -r path; do
@@ -31,6 +35,9 @@ while IFS= read -r path; do
   case "$lower" in
     *.pfx|*.p12|*.pem|*.key)
       hit="certificate or private key extension"
+      ;;
+    *.ppk|*.jks|*.keystore|*.p8)
+      hit="credential or keystore extension"
       ;;
     keys/*|*/keys/*)
       hit="keys/ directory"
@@ -47,10 +54,16 @@ while IFS= read -r path; do
           *) hit=".env file" ;;
         esac
         ;;
-      id_rsa|id_ecdsa|id_dsa|id_ed25519)
-        hit="SSH private key"
+      id_rsa*|id_ecdsa*|id_dsa*|id_ed25519*)
+        case "$base" in
+          *.pub) ;;
+          *) hit="SSH private key" ;;
+        esac
         ;;
     esac
+  fi
+  if [[ -z "$hit" && -f "$root/$path" ]] && grep -I -q -E -- "$pem_header_re" "$root/$path"; then
+    hit="PEM private key header"
   fi
   if [[ -n "$hit" ]]; then
     echo "ERROR: tracked sensitive file ($hit): $path" >&2
