@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Fail when git-tracked files match sensitive filename patterns.
+#
+# Usage: scripts/check-sensitive-files.sh [repo-root]
+#
+# Patterns: *.pfx, *.p12, *.pem, *.key, anything under keys/,
+# .env / .env.* (templates ending in .example/.sample/.template are allowed),
+# and common SSH private key file names.
+set -euo pipefail
+
+if [[ $# -gt 1 ]]; then
+  echo "usage: $0 [repo-root]" >&2
+  exit 2
+fi
+
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+root="${1:-$script_dir/..}"
+if ! git -C "$root" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  echo "error: $root is not a git work tree" >&2
+  exit 2
+fi
+
+bad=0
+checked=0
+while IFS= read -r path; do
+  [[ -n "$path" ]] || continue
+  checked=$((checked + 1))
+  lower="$(printf '%s' "$path" | tr '[:upper:]' '[:lower:]')"
+  base="${lower##*/}"
+  hit=""
+  case "$lower" in
+    *.pfx|*.p12|*.pem|*.key)
+      hit="certificate or private key extension"
+      ;;
+    keys/*|*/keys/*)
+      hit="keys/ directory"
+      ;;
+  esac
+  if [[ -z "$hit" ]]; then
+    case "$base" in
+      .env)
+        hit=".env file"
+        ;;
+      .env.*)
+        case "$base" in
+          *.example|*.sample|*.template) ;;
+          *) hit=".env file" ;;
+        esac
+        ;;
+      id_rsa|id_ecdsa|id_dsa|id_ed25519)
+        hit="SSH private key"
+        ;;
+    esac
+  fi
+  if [[ -n "$hit" ]]; then
+    echo "ERROR: tracked sensitive file ($hit): $path" >&2
+    bad=1
+  fi
+done < <(git -C "$root" -c core.quotepath=false ls-files)
+
+if [[ "$bad" -ne 0 ]]; then
+  echo "Sensitive file check failed." >&2
+  exit 1
+fi
+echo "Sensitive file check passed ($checked tracked files)."
