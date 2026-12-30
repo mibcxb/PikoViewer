@@ -5,9 +5,10 @@
 #
 # Filename patterns: *.pfx, *.p12, *.pem, *.key, *.ppk, *.jks, *.keystore, *.p8,
 # anything under keys/, .env / .env.* (templates ending in .example/.sample/.template
-# are allowed), and id_rsa*/id_ed25519*/id_ecdsa*/id_dsa* (public *.pub keys allowed).
+# are allowed), and id_rsa*/id_ed25519*/id_ecdsa*/id_dsa* (only the exact matching
+# id_rsa.pub/id_ed25519.pub/id_ecdsa.pub/id_dsa.pub public keys are allowed).
 # Content pattern: any tracked text file containing a PEM private key header
-# ("-----BEGIN ... PRIVATE KEY-----").
+# ("-----BEGIN ... PRIVATE KEY-----") or a PGP private key block header.
 set -euo pipefail
 
 if [[ $# -gt 1 ]]; then
@@ -22,7 +23,7 @@ if ! git -C "$root" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   exit 2
 fi
 
-pem_header_re='-----BEGIN ([A-Z0-9 ]+ )?PRIVATE KEY-----'
+pem_header_re='-----BEGIN (PGP PRIVATE KEY BLOCK|([A-Z0-9 ]+ )?PRIVATE KEY)-----'
 
 bad=0
 checked=0
@@ -56,14 +57,14 @@ while IFS= read -r path; do
         ;;
       id_rsa*|id_ecdsa*|id_dsa*|id_ed25519*)
         case "$base" in
-          *.pub) ;;
+          id_rsa.pub|id_ecdsa.pub|id_dsa.pub|id_ed25519.pub) ;;
           *) hit="SSH private key" ;;
         esac
         ;;
     esac
   fi
   if [[ -z "$hit" && -f "$root/$path" ]] && grep -I -q -E -- "$pem_header_re" "$root/$path"; then
-    hit="PEM private key header"
+    hit="private key header (PEM/PGP)"
   fi
   if [[ -n "$hit" ]]; then
     echo "ERROR: tracked sensitive file ($hit): $path" >&2

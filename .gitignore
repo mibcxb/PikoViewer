@@ -30,4 +30,7 @@ id_rsa*
 id_ed25519*
 id_ecdsa*
 id_dsa*
-!*.pub
+!id_rsa.pub
+!id_ed25519.pub
+!id_ecdsa.pub
+!id_dsa.pub
