@@ -8,6 +8,7 @@
 
 - [ ] 当前分支为 `master`，工作区没有待提交的源码/文档修改；不提交 `.dsh/`、`AGENTS.md`、`target/`、临时脚本或证书。
 - [ ] `Cargo.toml` `[package] version` 与计划发布版本一致（1.0.0）。
+- [ ] 仓库 Variable `WINDOWS_CERT_THUMBPRINT` 已存在且为预期签名证书的 40 位 SHA-1 十六进制指纹（当前自签证书：`3731ECF94DFD8EEC367B484BC4F75E38855830B9`）；缺失、格式非法或与导入证书不一致时 `release.yml` 的 Windows job 会直接失败（fail-closed）。
 - [ ] 阅读 `docs/CROSS_PLATFORM.md`、`docs/QUALITY.md`、`.github/workflows/ci.yml`、`.github/workflows/release.yml`。
 
 ## 2. 本地质量门
@@ -55,6 +56,9 @@ python scripts\smoke_screenshots.py --exe target\release\PikoViewer.exe
 
 - [ ] 经用户确认后，从 `master` 手动触发 `release.yml`（`publish_release=false`），确认 `guard`、`windows`、`macos (arm64)`、`macos (x64)`、`linux (x64)`、`linux (arm64)`、`release` 全部成功。
 - [ ] 下载 `release-bundle`，确认包含上述 6 个包 + `SHA256SUMS.txt`，哈希与文件一致。
+- [ ] 记录签名者 Subject、证书指纹（应与 `WINDOWS_CERT_THUMBPRINT` 完全一致）、时间戳与验签结果（含 `scripts/verify-windows-signatures.ps1 -Thumbprint <WINDOWS_CERT_THUMBPRINT> -AllowSelfSigned` 输出）：
+  - Subject：`____________`；指纹：`____________`；时间戳（含 RFC3161 计数签名）：`____________`；验签结果：`____________`
+- [ ] 发布 GitHub Release 时确认：Release 以触发提交创建（`--target "$GITHUB_SHA"`）；若 Release 已存在默认失败，不会无条件覆盖；仅在确需修复重跑且所有者确认后，手动触发并将 `allow_overwrite_release` 设为 `true` 才允许 `gh release upload --clobber` 替换资产。
 - [ ] 记录工作流 run id：`____________`
 
 ## 5. 发布动作确认门
@@ -63,8 +67,8 @@ python scripts\smoke_screenshots.py --exe target\release\PikoViewer.exe
 
 - [ ] 手动触发 `release.yml`（即使 `publish_release=false`）
 - [ ] 创建/推送 `v1.0.0` tag
-- [ ] 创建或修改 GitHub Release
-- [ ] 修改仓库 Secrets/Variables
+- [ ] 创建或修改 GitHub Release（含 `allow_overwrite_release=true` 覆盖已有 Release 资产）
+- [ ] 修改仓库 Secrets/Variables（含 `WINDOWS_CERT_THUMBPRINT`）
 - [ ] 运行不带 `-DryRun` 的 `scripts/deploy-download.ps1`
 
 ## 6. 下载区上传
@@ -109,6 +113,7 @@ powershell -ExecutionPolicy Bypass -File scripts\deploy-download.ps1 -DryRun `
 | 2026-12-30 发布前复核 | 本地 fmt/check/clippy/test 通过（`--locked`，`258 passed`）；CI 结果以 push 后 `ci.yml` 为准 |
 | release.yml 验证 run | 待用户确认后记录（`v1.0.0` tag 与 GitHub Release 尚未发布） |
 | GitHub Release `v1.0.0` | 待用户确认后记录（尚未发布） |
+| 签名者 Subject / 证书指纹（=`WINDOWS_CERT_THUMBPRINT`）/ 时间戳 / 验签结果 | 待用户确认后记录（当前 Windows 为自签过渡态，`-AllowSelfSigned` 校验，证书不受系统信任） |
 | 下载区/线上验证 | 待用户确认后记录（下载页已有 2026-12-23 上传的 1.0.0 命名文件，非 GitHub Release 产物） |
 
 发布后可以追加文档提交记录实际结果，不移动已创建的 `v1.0.0` tag。

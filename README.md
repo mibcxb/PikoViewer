@@ -148,7 +148,9 @@ cargo test --locked
 
 The repository includes a Windows / macOS / Ubuntu GitHub Actions CI matrix (`.github/workflows/ci.yml`); the Linux job also generates an LLVM coverage report. Windows, macOS (Apple Silicon) and Ubuntu 24.04 x86_64 have been built, tested and screenshot-smoke verified on real machines (Linux under Xvfb with software OpenGL).
 
-The release workflow (`.github/workflows/release.yml`) runs on `v*` tags or manually via `workflow_dispatch` and builds six packages: the signed Windows x64 executable and portable zip, macOS arm64/x64 app zips (ad-hoc signed `PikoViewer.app`), and Linux x64/arm64 zips, then generates `SHA256SUMS.txt`. Manual runs publish a GitHub Release only when the `publish_release` input is enabled; tag pushes publish automatically. Windows signing uses the repository secrets `WINDOWS_CERT_PFX_BASE64` and `WINDOWS_CERT_PASSWORD`.
+The release workflow (`.github/workflows/release.yml`) runs on `v*` tags or manually via `workflow_dispatch` and builds six packages: the signed Windows x64 executable and portable zip, macOS arm64/x64 app zips (ad-hoc signed `PikoViewer.app`), and Linux x64/arm64 zips, then generates `SHA256SUMS.txt`. Manual runs publish a GitHub Release only when the `publish_release` input is enabled; tag pushes publish automatically. A release is created at the triggering commit (`--target`); if the release already exists the workflow fails unless a manual run explicitly sets `allow_overwrite_release=true`. Windows signing uses the repository secrets `WINDOWS_CERT_PFX_BASE64` and `WINDOWS_CERT_PASSWORD`, and pins the expected signing certificate through the public repository variable `WINDOWS_CERT_THUMBPRINT` (the workflow fails closed if it is missing, malformed, or does not match the imported certificate).
+
+**Windows signing status (transitional):** the Windows executable is currently signed with a self-signed publisher certificate and verified with `-AllowSelfSigned`, so Windows does not trust it by default and other computers may show an unknown publisher / SmartScreen warning. Moving to a publicly trusted CA certificate with strict certificate-chain and timestamp verification (P1b) is pending owner decision; until then this remains a transitional setup and is not claimed to be trusted by Windows.
 
 ### Smoke Screenshot Mode (Developer)
 
@@ -210,7 +212,7 @@ scripts/         notice/font tools and download deployment script
 - Favorites, New Folder, in-app copy/cut/paste, external editors and sibling-folder jumps are local-only; the in-app file clipboard lives only for the current session and does not write to the OS file clipboard; the histogram is shown for static images only (large images use the overview approximation).
 - Remote archives/recursive search/auto-watching are not implemented for SMB/WebDAV/SFTP; remote video requires downloading to cache first. SFTP host keys use the current user's `~/.ssh/known_hosts` with TOFU on first connect; mismatched keys are rejected. On Linux without a Secret Service daemon (e.g. minimal window managers), saving remote passwords is unavailable.
 - Built-in UI translations cover Simplified Chinese and English; other languages require custom language packs, and right-to-left text is not fully supported. macOS arm64 and Linux x86_64 have been smoke-tested on real hardware (Linux headless via Xvfb); real desktop clipboard/wallpaper/IME and real remote-server behavior still need manual verification on each OS.
-- Windows may show SmartScreen warnings for newly built unsigned executables.
+- Windows release executables are currently signed with a self-signed publisher certificate and verified with `-AllowSelfSigned` as a transitional measure; the certificate is not trusted by Windows, so other computers may show an unknown publisher / SmartScreen warning. Public CA signing and stricter verification (P1b) are pending owner decision.
 
 ## Debugging
 

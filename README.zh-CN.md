@@ -148,7 +148,9 @@ cargo test --locked
 
 仓库包含 Windows / macOS / Ubuntu 三平台 GitHub Actions CI 矩阵（`.github/workflows/ci.yml`）；Linux job 还会生成 LLVM 覆盖率报告。Windows、macOS（Apple Silicon）与 Ubuntu 24.04 x86_64 均已在真实机器完成构建、测试与截图冒烟验证（Linux 在 Xvfb + 软件 OpenGL 下完成）。
 
-发布工作流（`.github/workflows/release.yml`）在推送 `v*` tag 或手动 `workflow_dispatch` 时构建 6 种包：Windows x64 签名可执行文件与便携 ZIP、macOS arm64/x64 的 `PikoViewer.app`（ad-hoc 签名）ZIP、Linux x64/arm64 ZIP，并生成 `SHA256SUMS.txt`。手动触发默认只构建产物，勾选 `publish_release` 才创建 GitHub Release；tag 推送会自动发布。Windows 签名使用仓库 Secrets `WINDOWS_CERT_PFX_BASE64` 与 `WINDOWS_CERT_PASSWORD`。
+发布工作流（`.github/workflows/release.yml`）在推送 `v*` tag 或手动 `workflow_dispatch` 时构建 6 种包：Windows x64 签名可执行文件与便携 ZIP、macOS arm64/x64 的 `PikoViewer.app`（ad-hoc 签名）ZIP、Linux x64/arm64 ZIP，并生成 `SHA256SUMS.txt`。手动触发默认只构建产物，勾选 `publish_release` 才创建 GitHub Release；tag 推送会自动发布。GitHub Release 以触发提交创建（`--target`）；若 Release 已存在，默认失败退出，只有手动触发时显式将 `allow_overwrite_release` 设为 `true` 才允许替换已有资产。Windows 签名使用仓库 Secrets `WINDOWS_CERT_PFX_BASE64` 与 `WINDOWS_CERT_PASSWORD`，并通过公开的仓库 Variable `WINDOWS_CERT_THUMBPRINT` 钉扎预期签名证书指纹（Variable 缺失、格式非法或与导入证书不匹配时工作流直接失败）。
+
+**Windows 签名状态（过渡方案）：** Windows 可执行文件当前使用自签发布者证书签名，并以 `-AllowSelfSigned` 校验，因此 Windows 默认不信任该证书，其他电脑可能显示未知发布者 / SmartScreen 警告。计划通过仓库 Variable 钉扎指纹与后续公开 CA 证书及严格证书链/时间戳校验（P1b，待所有者决策）演进；在完成前不宣称已被系统信任。
 
 ### 截图冒烟（开发用）
 
@@ -210,7 +212,7 @@ scripts/         许可/字体工具与下载文件部署脚本
 - 收藏夹、新建文件夹、应用内复制/剪切/粘贴、外部编辑器与同级文件夹跳转仅支持本地路径；应用内文件剪贴板仅保存在本次会话，不写入系统文件剪贴板；直方图仅对静态图片显示（大图基于概览图统计）。
 - SMB/WebDAV/SFTP 暂不支持远程压缩包、远程递归搜索/自动监听；远程视频需先下载到缓存再播放。SFTP 主机密钥使用当前用户 `~/.ssh/known_hosts` 校验（首次连接按 TOFU 记录，密钥不匹配时拒绝连接）。Linux 缺少 Secret Service 守护进程（如部分精简窗口管理器）时无法保存远程密码。
 - 内置界面翻译覆盖简体中文与英文，其他语言需通过自定义语言包扩展；从右到左（RTL）排版支持不完整。macOS arm64 与 Linux x86_64 已在真实机器完成冒烟验证（Linux 为 Xvfb 无头验证）；各系统真实桌面下的剪贴板/壁纸/输入法以及真实远程服务器仍需手动验证。
-- Windows 可能对新编译的未签名可执行文件弹出 SmartScreen 提示。
+- Windows 发布用可执行文件当前使用自签发布者证书签名并以 `-AllowSelfSigned` 校验，属过渡方案；证书未被 Windows 系统信任，其他电脑可能显示未知发布者 / SmartScreen 警告。公开 CA 签名与更严格校验（P1b）待所有者决策。
 
 ## 调试
 

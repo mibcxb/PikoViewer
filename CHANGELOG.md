@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### 发布流程与签名准备（P1a）
+
+- Windows 签名流程改用公开仓库 Variable `WINDOWS_CERT_THUMBPRINT`（40 位 SHA-1 指纹）钉扎预期证书；Variable 缺失、格式非法或与导入证书不匹配时直接失败，签名与验签步骤均以该 Variable 值作为 `-Thumbprint`，不再从 `GITHUB_ENV` 回填指纹。签名仍为自签过渡态（`-AllowSelfSigned` 行为未变，P1b 待决策）。
+- 新增 `scripts/test-verify-windows-signatures.ps1`（未签名、篡改、无时间戳、错误指纹、缺少指纹失败；有效时间戳自签样本通过），并接入 `ci.yml` 的 Windows job。
+- `release.yml` 创建 GitHub Release 时使用 `--target "$GITHUB_SHA"`；已存在的 Release 默认失败，不再无条件 `--clobber`，仅当 `workflow_dispatch` 显式设置 `allow_overwrite_release=true` 时才允许覆盖资产。发布逻辑抽至 `scripts/publish-release.sh`，并配有 stub `gh` 自测 `scripts/test-publish-release.sh`。
+- 敏感文件检查补充 PGP 私钥块头检测（如 `BEGIN PGP PRIVATE KEY BLOCK`），公钥豁免收窄为显式 `id_rsa.pub`/`id_ed25519.pub`/`id_ecdsa.pub`/`id_dsa.pub`（`.gitignore` 与检测脚本一致）。
+
 ## [1.0.0] - 2026-12-21
 
 首个 1.0 正式版，定位于“稳定、边界清晰、可重复发布”的跨平台图片浏览器。（条目起始日期为 2026-12-21；后续 1.0.0 功能与修复于 2026-12-22 至 2026-12-23 并入，本文档于 2026-12-30 发布前复核更新；下载页现有的 1.0.0 命名产物上传于 2026-12-23，`v1.0.0` tag 与 GitHub Release 尚未发布，状态见 `docs/RELEASE_CHECKLIST.md`。）
