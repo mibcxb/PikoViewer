@@ -7,7 +7,8 @@
 - Windows 签名流程改用公开仓库 Variable `WINDOWS_CERT_THUMBPRINT`（40 位 SHA-1 指纹）钉扎预期证书；Variable 缺失、格式非法或与导入证书不匹配时直接失败，签名与验签步骤均以该 Variable 值作为 `-Thumbprint`，不再从 `GITHUB_ENV` 回填指纹。签名仍为自签过渡态（`-AllowSelfSigned` 行为未变，P1b 待决策）。
 - 新增 `scripts/test-verify-windows-signatures.ps1`（未签名、篡改、无时间戳、错误指纹、缺少指纹失败；有效时间戳自签样本通过），并接入 `ci.yml` 的 Windows job。
 - `release.yml` 创建 GitHub Release 时使用 `--target "$GITHUB_SHA"`；已存在的 Release 默认失败，不再无条件 `--clobber`，仅当 `workflow_dispatch` 显式设置 `allow_overwrite_release=true` 时才允许覆盖资产。发布逻辑抽至 `scripts/publish-release.sh`，并配有 stub `gh` 自测 `scripts/test-publish-release.sh`。
-- 敏感文件检查补充 PGP 私钥块头检测（如 `BEGIN PGP PRIVATE KEY BLOCK`），公钥豁免收窄为显式 `id_rsa.pub`/`id_ed25519.pub`/`id_ecdsa.pub`/`id_dsa.pub`（`.gitignore` 与检测脚本一致）。
+- 敏感文件检查补充 PGP 私钥块头与 RFC4716 SSH2 私钥头检测，公钥豁免收窄为显式 `id_rsa.pub`/`id_ed25519.pub`/`id_ecdsa.pub`/`id_dsa.pub`（`.gitignore` 与检测脚本一致）。
+- `scripts/publish-release.sh` 仅将明确的 404 / release not found 视为 Release 不存在；其他 `gh release view` 错误（超时、5xx、权限、限流等）输出诊断并 fail-closed。发布前校验 `dist/` 恰好包含 5 个平台 zip 及 `SHA256SUMS.txt`、4 个声明文件；`allow_overwrite_release=true` 仅替换现有 Release 资产，不修改 tag target 与 release notes。
 
 ## [1.0.0] - 2026-12-21
 

@@ -58,7 +58,7 @@ python scripts\smoke_screenshots.py --exe target\release\PikoViewer.exe
 - [ ] 下载 `release-bundle`，确认包含上述 6 个包 + `SHA256SUMS.txt`，哈希与文件一致。
 - [ ] 记录签名者 Subject、证书指纹（应与 `WINDOWS_CERT_THUMBPRINT` 完全一致）、时间戳与验签结果（含 `scripts/verify-windows-signatures.ps1 -Thumbprint <WINDOWS_CERT_THUMBPRINT> -AllowSelfSigned` 输出）：
   - Subject：`____________`；指纹：`____________`；时间戳（含 RFC3161 计数签名）：`____________`；验签结果：`____________`
-- [ ] 发布 GitHub Release 时确认：Release 以触发提交创建（`--target "$GITHUB_SHA"`）；若 Release 已存在默认失败，不会无条件覆盖；仅在确需修复重跑且所有者确认后，手动触发并将 `allow_overwrite_release` 设为 `true` 才允许 `gh release upload --clobber` 替换资产。
+- [ ] 发布 GitHub Release 时确认：Release 以触发提交创建（`--target "$GITHUB_SHA"`）；若 Release 已存在默认失败，不会无条件覆盖；仅在确需修复重跑且所有者确认后，手动触发并将 `allow_overwrite_release` 设为 `true` 才允许 `gh release upload --clobber` 替换资产（仅替换现有 Release 资产，不修改 tag target 与 release notes）。发布脚本在调用 `gh` 前校验 `dist/` 恰好包含 5 个平台 zip（`windows-x64-portable`、`macos-arm64`、`macos-x64`、`linux-x64`、`linux-arm64`）及 `SHA256SUMS.txt` 与 4 个声明文件齐全，缺失/多余即失败；`gh release view` 仅将明确的 404 / release not found 视为不存在，其余错误（超时/5xx/权限/限流）诊断后失败。
 - [ ] 记录工作流 run id：`____________`
 
 ## 5. 发布动作确认门
