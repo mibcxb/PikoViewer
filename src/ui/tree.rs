@@ -377,7 +377,7 @@ impl ImageBrowser {
         let has_children = !loaded || !subs.is_empty();
         let is_remote = crate::remote::is_remote_path(path);
         let name = if is_remote {
-            crate::remote::display_path(path)
+            crate::remote::crumb_label(path)
         } else {
             path.file_name()
                 .and_then(|s| s.to_str())
