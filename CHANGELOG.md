@@ -4,7 +4,7 @@
 
 ## [1.0.0] - 2026-12-21
 
-首个 1.0 正式版，定位于“稳定、边界清晰、可重复发布”的跨平台图片浏览器。
+首个 1.0 正式版，定位于“稳定、边界清晰、可重复发布”的跨平台图片浏览器。（条目起始日期为 2026-12-21；后续 1.0.0 功能与修复于 2026-12-22 至 2026-12-23 并入，本文档于 2026-12-30 发布前复核更新；下载页现有的 1.0.0 命名产物上传于 2026-12-23，`v1.0.0` tag 与 GitHub Release 尚未发布，状态见 `docs/RELEASE_CHECKLIST.md`。）
 
 ### 功能
 
@@ -43,8 +43,8 @@
 ### 验证
 
 - 单元测试覆盖虚拟路径（含 Windows UNC）、归档、缩略图缓存、配置持久化、WebDAV mock 往返、SFTP known_hosts 行为，以及设置、收藏夹、直方图、同级文件夹、滚轮阈值、外部编辑器参数模板、文件操作、批量重命名、多图对比、查看器几何、导出管线、裁剪、联系表等。
-- Windows 本机 257 项测试全部通过，`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、release 构建与 GUI 冒烟脚本通过（冒烟覆盖新增批量重命名、对比、裁剪、导出对话框与联系表界面）。
-- 2026-12-30 发布前复核：`cargo fmt --check`、`cargo check --locked --workspace`、`cargo clippy --locked --workspace --all-targets -- -D warnings`、`cargo test --locked --workspace`（258 passed）通过。
+- 并入前（2026-12-22）历史记录：Windows 本机 257 项测试全部通过，`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、release 构建与 GUI 冒烟脚本通过（冒烟覆盖新增批量重命名、对比、裁剪、导出对话框与联系表界面）；257 为当时测试数，后续新增测试使当前为 258。
+- 2026-12-30 发布前复核：`cargo fmt --check`、`cargo check --locked --workspace`、`cargo clippy --locked --workspace --all-targets -- -D warnings`、`cargo test --locked --workspace`（Windows 258 passed）通过。
 
 ### 已知限制
 
