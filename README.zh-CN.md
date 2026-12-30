@@ -124,6 +124,8 @@ cargo run --release -- --debug "D:/Pictures"
 
 ### 发布下载文件
 
+**发布状态（2026-12-30）：** 包版本号为 `1.0.0`，但 `v1.0.0` git tag 与 GitHub Release 尚未发布（待所有者授权；GitHub Releases 页面当前没有任何 Release）。`https://apps.mibcxb.org/PikoViewer/` 下载页当前提供 2026-12-23 上传的 1.0.0 命名产物，由 `scripts/deploy-download.ps1` 独立上传，并不对应已发布的 GitHub Release；其余发布步骤仍以 `docs/RELEASE_CHECKLIST.md` 中的待办为准。
+
 网页统一放在 `apps.mibcxb.org` 项目维护；本仓库只负责上传发布程序和许可/声明文件：
 
 ```powershell
@@ -140,8 +142,8 @@ powershell -ExecutionPolicy Bypass -File scripts\deploy-download.ps1
 
 ```bash
 cargo fmt --check
-cargo clippy --all-targets -- -D warnings
-cargo test
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
 ```
 
 仓库包含 Windows / macOS / Ubuntu 三平台 GitHub Actions CI 矩阵（`.github/workflows/ci.yml`）；Linux job 还会生成 LLVM 覆盖率报告。Windows、macOS（Apple Silicon）与 Ubuntu 24.04 x86_64 均已在真实机器完成构建、测试与截图冒烟验证（Linux 在 Xvfb + 软件 OpenGL 下完成）。
@@ -221,7 +223,7 @@ PikoViewer 采用 **Apache License 2.0** 开源（见 [LICENSE](LICENSE) 与 [NO
 
 第三方 Rust crate 清单见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)，完整的许可与声明原文汇总在 [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt)。
 
-- `THIRD_PARTY_NOTICES.md` 覆盖 `Cargo.lock` 解析出的全部 **542** 个三方包（包括构建、开发及跨平台依赖），列出声明的许可与 PikoViewer 选择的许可。
+- `THIRD_PARTY_NOTICES.md` 覆盖 `Cargo.lock` 解析出的全部 **670** 个三方包（包括构建、开发及跨平台依赖），不含本包 `pikoviewer` 自身（`Cargo.lock` 共 671 个包，含本包），并逐项列出声明的许可与 PikoViewer 选择的许可。
 - 对于提供多个许可选项（`OR`）的 crate，PikoViewer 选择宽松许可（MIT / Apache-2.0 / BSD / BSL / ISC / Zlib / bzip2-1.0.6），不选择 GPL/LGPL 选项。
 - 内嵌的 `epaint_default_fonts` 字体保留 OFL-1.1 与 Ubuntu Font Licence 声明；内置界面字体是 Sarasa Gothic SC Regular 的 OFL-1.1 子集（内部改名为 `PikoViewer UI`，覆盖 GB2312 与当前界面文案，生僻字回退系统 CJK 字体）。其他额外 notice 文件（如 `cfg_aliases`、`crossbeam-channel`、`normpath`）均包含在许可文本汇总中。
 - **FFmpeg / ffprobe** 是可选外部程序，不随应用打包也不链接进二进制，由用户按自身许可单独安装。

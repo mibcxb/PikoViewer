@@ -2,6 +2,8 @@
 
 用于 PikoViewer 正式版本发布前的一致验证。所有发布动作（tag、GitHub Release、下载区上传、页面发布、Secrets 修改）都必须先获得用户明确确认。
 
+**当前状态（2026-12-30）：** `Cargo.toml` 版本号为 `1.0.0`；`v1.0.0` git tag 与 GitHub Release 尚未发布（待所有者授权；远程仅 `master` 分支、无任何 tag，GitHub Releases 为空）。下载页 `https://apps.mibcxb.org/PikoViewer/` 当前展示 2026-12-23 上传的 1.0.0 命名产物（6 个下载文件均可访问），这些文件由 `scripts/deploy-download.ps1` 独立上传，并非来自已发布的 GitHub Release；下列待办项仍待完成。
+
 ## 1. 预检
 
 - [ ] 当前分支为 `master`，工作区没有待提交的源码/文档修改；不提交 `.dsh/`、`AGENTS.md`、`target/`、临时脚本或证书。
@@ -12,15 +14,15 @@
 
 ```powershell
 cargo fmt --check
-cargo clippy --all-targets -- -D warnings
-cargo test
-cargo build --release
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+cargo build --release --locked
 python scripts\smoke_screenshots.py --exe target\release\PikoViewer.exe
 ```
 
 - [x] fmt 通过
 - [x] clippy 通过（警告即错误）
-- [x] 测试通过：Windows `144 passed`；macOS/Linux 预期 `140 passed`（4 个 Windows 专属路径/UNC 测试不在 Unix 运行）
+- [x] 测试通过：Windows `258 passed`（`cargo test --locked --workspace`，2026-12-30 复核）；macOS/Linux 预期 `254 passed`（4 个 Windows 专属路径/UNC 测试不在 Unix 运行）
 - [x] release 构建成功
 - [x] GUI 冒烟六场景通过（browse / single / tar_archive / narrow_archive / empty_folder / settings_smb）
 
@@ -47,10 +49,11 @@ python scripts\smoke_screenshots.py --exe target\release\PikoViewer.exe
 - `PikoViewer-1.0.0-linux-x64.zip`
 - `PikoViewer-1.0.0-linux-arm64.zip`
 - 汇总产物：`SHA256SUMS.txt`
+- 说明：这里的 Windows 产物是已签名 EXE（绿色便携程序本身）+ 便携 ZIP，仓库当前不生成 Windows 安装器。
 
 验证步骤：
 
-- [ ] 经用户确认后，手动触发 `release.yml`（`publish_release=false`），确认 `windows`、`macos (arm64)`、`macos (x64)`、`linux (x64)`、`linux (arm64)`、`release` 全部成功。
+- [ ] 经用户确认后，从 `master` 手动触发 `release.yml`（`publish_release=false`），确认 `guard`、`windows`、`macos (arm64)`、`macos (x64)`、`linux (x64)`、`linux (arm64)`、`release` 全部成功。
 - [ ] 下载 `release-bundle`，确认包含上述 6 个包 + `SHA256SUMS.txt`，哈希与文件一致。
 - [ ] 记录工作流 run id：`____________`
 
@@ -66,7 +69,7 @@ python scripts\smoke_screenshots.py --exe target\release\PikoViewer.exe
 
 ## 6. 下载区上传
 
-1. 从已发布的 `v1.0.0` GitHub Release 下载 **完全一致的 6 个资产** 与 `SHA256SUMS.txt` 到临时目录。
+1. 待 `v1.0.0` GitHub Release 发布后，从该 Release 下载 **完全一致的 6 个包文件** 与 `SHA256SUMS.txt` 到临时目录（Release 同时附带 `LICENSE`、`NOTICE`、`THIRD_PARTY_NOTICES.md`、`THIRD_PARTY_LICENSES.txt` 四个声明文件，不属于这 6 个包）。
 2. 逐项校验 SHA-256 与 `SHA256SUMS.txt` 一致，不使用本地 `target/release` 的旧产物。
 3. 先预演（路径按实际临时目录替换）：
 
@@ -103,8 +106,9 @@ powershell -ExecutionPolicy Bypass -File scripts\deploy-download.ps1 -DryRun `
 | WebDAV mock | 通过（`webdav_client_roundtrip_against_mock_server`） |
 | SFTP mock + known_hosts | 通过（Paramiko mock：首次学习、二次匹配、换密钥拒绝且 known_hosts 行数不变） |
 | 真实 SMB/WebDAV/SFTP 服务 | 未完成真实服务验收（当前环境无真实 NAS/服务器端点） |
-| release.yml 验证 run | 待用户确认后记录 |
-| GitHub Release `v1.0.0` | 待用户确认后记录 |
-| 下载区/线上验证 | 待用户确认后记录 |
+| 2026-12-30 发布前复核 | 本地 fmt/check/clippy/test 通过（`--locked`，`258 passed`）；CI 结果以 push 后 `ci.yml` 为准 |
+| release.yml 验证 run | 待用户确认后记录（`v1.0.0` tag 与 GitHub Release 尚未发布） |
+| GitHub Release `v1.0.0` | 待用户确认后记录（尚未发布） |
+| 下载区/线上验证 | 待用户确认后记录（下载页已有 2026-12-23 上传的 1.0.0 命名文件，非 GitHub Release 产物） |
 
 发布后可以追加文档提交记录实际结果，不移动已创建的 `v1.0.0` tag。

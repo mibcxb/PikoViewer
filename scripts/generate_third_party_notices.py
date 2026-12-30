@@ -639,7 +639,7 @@ def main() -> int:
     lines.append("")
     lines.append(
         "The inventory is generated from `Cargo.lock` (including build, development and cross-platform "
-        "dependencies). For crates that offer a choice of licenses (`OR`), PikoViewer uses the permissive "
+        "dependencies; PikoViewer itself is excluded from the package count). For crates that offer a choice of licenses (`OR`), PikoViewer uses the permissive "
         "option(s) listed under **Selected licenses** below; GPL/LGPL alternatives are not elected. "
         "All full license and notice texts are bundled in [`THIRD_PARTY_LICENSES.txt`](THIRD_PARTY_LICENSES.txt)."
     )

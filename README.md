@@ -124,6 +124,8 @@ Release output is a single executable (`target\release\PikoViewer.exe` on Window
 
 ### Publishing Downloads
 
+**Release status (2026-12-30):** the crate version is `1.0.0`, but the `v1.0.0` git tag and GitHub Release have not been published yet (pending owner authorization; the GitHub Releases page currently lists no releases). The download page at `https://apps.mibcxb.org/PikoViewer/` currently serves 1.0.0-named artifacts dated 2026-12-23 uploaded through `scripts/deploy-download.ps1`; they are not backed by a GitHub Release, and the remaining release steps are tracked as pending in `docs/RELEASE_CHECKLIST.md`.
+
 Web pages are maintained in the `apps.mibcxb.org` project; this repository only uploads release binaries and notices:
 
 ```powershell
@@ -140,8 +142,8 @@ Put `ffmpeg` / `ffprobe` (`ffmpeg.exe` / `ffprobe.exe` on Windows) on `PATH`, or
 
 ```bash
 cargo fmt --check
-cargo clippy --all-targets -- -D warnings
-cargo test
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
 ```
 
 The repository includes a Windows / macOS / Ubuntu GitHub Actions CI matrix (`.github/workflows/ci.yml`); the Linux job also generates an LLVM coverage report. Windows, macOS (Apple Silicon) and Ubuntu 24.04 x86_64 have been built, tested and screenshot-smoke verified on real machines (Linux under Xvfb with software OpenGL).
@@ -221,7 +223,7 @@ PikoViewer is licensed under the **Apache License 2.0** (see [LICENSE](LICENSE) 
 
 Third-party Rust crates are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), with the complete license and notice texts collected in [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt).
 
-- `THIRD_PARTY_NOTICES.md` covers all **542** third-party packages resolved in `Cargo.lock` (including build, dev and platform-specific dependencies), with declared and elected licenses.
+- `THIRD_PARTY_NOTICES.md` covers all **670** third-party packages resolved in `Cargo.lock` (including build, dev and platform-specific dependencies), with declared and elected licenses. PikoViewer itself is excluded from that count; `Cargo.lock` lists 671 packages including `pikoviewer`.
 - Where a crate offers multiple options (`OR`), PikoViewer elects permissive options (MIT / Apache-2.0 / BSD / BSL / ISC / Zlib / bzip2-1.0.6); GPL/LGPL alternatives are not elected.
 - Bundled `epaint_default_fonts` fonts retain their OFL-1.1 and Ubuntu Font Licence notices; the bundled UI font is an OFL-1.1 subset of Sarasa Gothic SC Regular (internally renamed `PikoViewer UI`, covering GB2312 and current UI strings; rare glyphs fall back to system CJK fonts). Additional notice files (for example `cfg_aliases`, `crossbeam-channel`, `normpath`) are included in the bundle.
 - **FFmpeg / ffprobe** are optional external executables, not bundled or linked; users install them separately under their own license.
